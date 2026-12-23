@@ -1,0 +1,45 @@
+From dfd0d1497987ce8e26122ad6bac2fb626a38b736 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:49:57 +0100
+Subject: [PATCH] Wall decals receive ambient occlusion (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/background/PalaceMaterials.h | 6 ++++++
+ game/graphics/opengl_renderer/background/Shrub.cpp         | 3 +++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index e0afbcda..1d15b8d5 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -16,6 +16,12 @@
+ // characters and other levels sharing the shader programs keep their own path.
+ class PalaceMaterials {
+  public:
++  // taches, fissures, impacts et dessins poses a plat sur les murs (dessines avec les plantes)
++  bool is_decal(int texture) const {
++    if (texture < 0 || size_t(texture) >= m_names.size()) return false;
++    const auto& n = m_names[texture];
++    return n.find("-overlay-") != std::string::npos || n.find("-stain-") != std::string::npos || n.find("-blotch-") != std::string::npos;
++  }
+   void load(const tfrag3::Level& level) {
+     m_kinds.clear();
+     m_grass_region = level.level_name == "wascitya" ? 1 : (level.level_name == "wascityb" ? 2 : 0);
+diff --git a/game/graphics/opengl_renderer/background/Shrub.cpp b/game/graphics/opengl_renderer/background/Shrub.cpp
+index 039e002f..017a05d6 100644
+--- a/game/graphics/opengl_renderer/background/Shrub.cpp
++++ b/game/graphics/opengl_renderer/background/Shrub.cpp
+@@ -386,6 +386,9 @@ void Shrub::render_tree(int idx,
+ 
+     auto double_draw = setup_tfrag_shader(render_state, draw.mode, ShaderId::SHRUB);
+     m_palace_materials.bind(render_state->shaders[ShaderId::SHRUB].id(),draw.tree_tex_id,render_state);
++    // taches et impacts poses a plat sur les murs : ce ne sont pas des plantes, l'ombrage de contact du mur les couvre aussi
++    if (render_state->version == GameVersion::Jak3)
++      glStencilMask(m_palace_materials.is_decal(draw.tree_tex_id) ? 0x00 : 0x80);
+ 
+     prof.add_draw_call();
+     prof.add_tri(draw.num_triangles);
+-- 
+2.54.0.windows.1
+

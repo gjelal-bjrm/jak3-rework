@@ -554,3 +554,5 @@ dans `qa/memoire-log.txt`.
   rivetées). `author_arena.py girder` ne refait que la matière demandée (secondes au lieu de 83 s).
 - **Roche rouge de la ville** (`strata`, `stone_city.glsl`) : les couches d'un mètre arrondies faisaient des « boudins ».
   Remplacées par des bancs de grès de 15 à 70 cm, cassés, plus ou moins en retrait, couleurs moins vives. Vu entrée et marché.
+- **Rectangles clairs autour des pointes et des impacts** (murs de la ville) : les taches passent par le programme des plantes,
+  que l'ombrage de contact épargne (bit 0x80 du stencil). `is_decal` (`PalaceMaterials.h`) les en exclut.
