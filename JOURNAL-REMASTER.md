@@ -571,3 +571,13 @@ dans `qa/memoire-log.txt`.
 - Hasard précalculé (`noise_map`, unité 18). Marché, 11 h : carte graphique à 85 % contre 74 % avec l'ancien sol.
 - Piège : ne jamais projeter avec une direction qui varie par pixel (coordonnées de centaines de mètres : grésillement).
 - Piège : une capture ratée laissait l'ancienne image en place. `qa/sol.sh` efface les siennes avant de commencer.
+
+### 37. Murs de Spargus refaits, grésillement de près supprimé (23/12)
+
+- **Maçonnerie** : joints noirs et profonds (effet « gaufre ») remplacés par du mortier de terre presque à fleur, tombé par endroits ;
+  pierres de longueurs inégales (`masonry`, `stone_city.glsl`).
+- **Enduit** : deux couches, sous-couche brune puis chaux. Il tombe par grandes plaques groupées et non par miettes ;
+  fissures fines, badigeons successifs (`plasterMask`, `stonePlane`).
+- **Grésillement des surfaces proches, dans tous les lieux** : l'orientation des surfaces était calculée avec des positions de
+  plusieurs centaines de mètres, trop peu précises de près. Elle l'est maintenant par rapport à la caméra (`eye_rel`, `tfrag3.vert`).
+- Vérifié au marché, 11 h et 22 h, en taille réelle.
