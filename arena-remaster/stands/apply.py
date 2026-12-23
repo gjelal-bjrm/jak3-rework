@@ -52,6 +52,7 @@ def clad(s, P, mats, thin):
         if not len(ids): continue
         m = mats[ids[0]]; ref = n[ids[np.argmax(area[ids])]]; N = unit((n[ids] * np.sign(n[ids] @ ref)[:, None] * area[ids, None]).sum(0)); u, v = frame(N, V[T[ids]]); p = V[T[ids]].reshape(-1, 3); uv = np.stack([p @ u, p @ v], 1)
         if m in ('plate', 'rust') and area[ids].sum() / 2 > 7: m = 'hull'; uv = uv + s.rng.uniform(0, 20, 2)      # grandes surfaces : tolerie de 20 m, pas une tache repetee
+        if m == 'iron' and area[ids].sum() / 2 > 3: m = 'girder'; uv = uv + s.rng.uniform(0, 20, 2)               # ossature : plaques rivetees, pas du fer martele etire
         s.add(m, p, uv, np.repeat(n[ids], 3, 0), np.arange(len(p)).reshape(-1, 3))
         if m in ('timber', 'deck') or area[ids].sum() / 2 < 14: continue
         # couvre-joints : bandes de fer verticales dans le plan du panneau, coupees au contour, avec leurs rivets

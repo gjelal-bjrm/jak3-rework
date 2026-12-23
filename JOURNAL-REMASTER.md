@@ -550,3 +550,5 @@ dans `qa/memoire-log.txt`.
   flammes et lampes percent la grisaille. Vérifié à la plage, 14 h.
 - **Rochers posés sur la lave de l'arène** : pierre rose lisse remplacée par du basalte poreux, pied rougi et fissures
   incandescentes (`lava_rock.glsl`, dans `shrub` et `tfrag3`). Vérifié à 14 h.
+- **Arches et ossature des tribunes** : fer martelé étiré remplacé par `arn-girder` (acier noirci, vert-de-gris, plaques
+  rivetées). `author_arena.py girder` ne refait que la matière demandée (secondes au lieu de 83 s).
