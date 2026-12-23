@@ -552,3 +552,5 @@ dans `qa/memoire-log.txt`.
   incandescentes (`lava_rock.glsl`, dans `shrub` et `tfrag3`). Vérifié à 14 h.
 - **Arches et ossature des tribunes** : fer martelé étiré remplacé par `arn-girder` (acier noirci, vert-de-gris, plaques
   rivetées). `author_arena.py girder` ne refait que la matière demandée (secondes au lieu de 83 s).
+- **Roche rouge de la ville** (`strata`, `stone_city.glsl`) : les couches d'un mètre arrondies faisaient des « boudins ».
+  Remplacées par des bancs de grès de 15 à 70 cm, cassés, plus ou moins en retrait, couleurs moins vives. Vu entrée et marché.
