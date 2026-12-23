@@ -369,3 +369,9 @@ demandé (« arrête-toi dès que tu as fini ces catacombes v2 »).
   `InteriorLights.h`, `background/PalaceMaterials.h`. Nettoyage : l'ancien rendu des vitres (14/10) est retiré.
 - Outil de contrôle : `qa_compare.py` partait parfois avant l'arrivée dans le lieu (première vue sur l'océan de
   Spargus) quand un ancien lanceur écrivait encore dans le journal de lancement : corrigé.
+
+### 22. Démarrage au bon endroit (23/12, ton retour : Jak tombait dans le vide)
+
+- Intro et grande cascade : Jak était posé là où il n'y a pas de sol (ou pas encore chargé). Corrigé ; le lancement cherche
+  maintenant le sol et vérifie que Jak tient debout, sinon il annonce un échec.
+- Les 24 lieux du lanceur contrôlés un par un. Règles et méthode : `DEMARRAGE-DES-LIEUX.md`.

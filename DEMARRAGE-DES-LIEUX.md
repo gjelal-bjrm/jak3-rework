@@ -1,0 +1,44 @@
+# Démarrer le jeu au bon endroit
+
+À lire **avant** de lancer le jeu, d'ajouter un lieu ou de prendre des captures. Écrit le 23/12/2026 après que Jak
+tombait dans le vide à chaque lancement de l'intro.
+
+## Règles
+
+1. **Lancer par les lieux du lanceur** (`lanceur.pyw`, liste `PLACES`), jamais par des coordonnées inventées ni une
+   caméra libre. En ligne de commande : `python launch.py remaster --replace --scene <lieu>`.
+2. **Un lieu n'est validé qu'après deux contrôles** : `python qa_demarrages.py <lieu>` répond `OK`, **et** l'image
+   `qa/live-demarrage-<lieu>-00.png` a été regardée. Le chiffre seul ne suffit pas : à la cascade, Jak tenait debout
+   mais à l'intérieur de la chute d'eau.
+3. Si le journal affiche `ECHEC PLACEMENT`, ne pas prendre de captures : corriger le lieu d'abord.
+4. **Un seul jeu de test à la fois.** Avant de lancer : `fermer-jeu-de-test.ps1` (code 2 = partie de Gjelal en cours,
+   attendre), puis `nettoyer-goalc.ps1`.
+
+## Ce qui n'allait pas
+
+| Symptôme | Cause | Correction |
+|---|---|---|
+| Intro : Jak tombe dans le noir, meurt, recommence | Le point du jeu `wasintro-start` (2,5 ; 0 ; −13,1) sert aux cinématiques. Il est hors du sol solide, qui commence vers x > 0 et z > 0 | Arrivée en (60 ; 110), dans les dunes |
+| Grande cascade : chute à −69 m | Jak était téléporté à 520 m du point d'arrivée, avant que le décor soit chargé : pas encore de sol | Jak est maintenu en l'air jusqu'à ce que le sol existe ; point déplacé sur la berge (2250 ; 1698), face à la chute |
+| Le script annonçait « Jak est placé » pendant la chute | Aucune vérification de la hauteur | Trois relevés de hauteur ; sinon `ECHEC PLACEMENT` |
+| Lancement bloqué ou piloté par le mauvais compilateur | Un ancien `goalc.exe` (le compilateur du jeu) gardait le port 8189 | `nettoyer-goalc.ps1` |
+
+## Comment le placement fonctionne
+
+`launch.py`, fonction `put_on_ground` : aller au point de reprise du jeu, tenir Jak au point voulu, chercher le sol avec
+la fonction du jeu `find-collision-below`, le poser, puis vérifier qu'il ne descend pas.
+
+Lieu où Jak doit **nager** (côte) : il n'y a pas de fond solide. Mettre `'water': hauteur` dans `CITY_SCENES` ; le contrôle
+vérifie alors qu'il flotte à cette hauteur.
+
+État au 23/12/2026 : les 24 lieux du lanceur contrôlés un par un, mesure et image, tous bons.
+
+## Ajouter ou corriger un lieu
+
+1. Trouver un point de reprise (`continue-point`) dans `engine-src/goal_src/jak3/engine/level/level-info.gc`.
+   Attention : `trans` est en unités du jeu, 4096 = 1 mètre. Un point avec `y` absent (donc 0) est suspect.
+2. Jeu ouvert dans la zone, sonder le sol : `python qa_sol.py X,Z --grille 40,4` (pas de 40 m, 4 pas de chaque côté).
+3. Choisir un point dégagé, l'écrire dans `CITY_SCENES` de `launch.py` (`viewpoint` en mètres, `face` = point regardé).
+4. Contrôler avec les deux vérifications de la règle 2.
+
+Résultats de tous les contrôles : `qa/demarrages.txt`.

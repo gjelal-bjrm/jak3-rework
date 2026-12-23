@@ -59,14 +59,15 @@ CITY_SCENES = {
     'market': {'continue': 'wascityb-start', 'arrival': (1776.4, -375.5), 'viewpoint': (1821.1, 29.6, -359.6),
                'label': 'devant la maison sud du marche (fenetre habitee)'},
     'coast': {'continue': 'wascityb-start', 'arrival': (1776.4, -375.5), 'viewpoint': (1685.0, 20.0, -440.0),
-              'face': (1450.0, -600.0), 'label': 'sur la cote de Spargus, face au large'},
+              'face': (1450.0, -600.0), 'water': 6.0, 'label': 'sur la cote de Spargus, face au large'},
     # Port de Haven (ctyport-start, level-info.gc) : eau native pour l'instant, le nouveau rendu de mer
     # n'est actif que dans la region de Spargus.
     'port': {'continue': 'ctyport-start', 'arrival': (193.0, 1754.0), 'viewpoint': (193.0, 17.3, 1754.0),
              'label': 'au port de Haven, point de reprise ctyport-start (eau native)'},
     # Desert : debut de l'histoire (Jak abandonne dans le desert), porte du desert de Spargus, grand desert.
-    'intro': {'continue': 'wasintro-start', 'arrival': (2.5, -13.1), 'viewpoint': (2.5, 2.0, -13.1),
-              'label': "dans le desert de l'intro (point de depart de l'histoire)"},
+    'intro': {'continue': 'wasintro-start', 'arrival': (2.5, -13.1), 'viewpoint': (60.0, 2.0, 110.0),
+              'face': (300.0, 400.0),   # le point du jeu (2.5, 0, -13.1) est hors du sol solide : reserve aux cinematiques
+              'label': "dans le desert de l'intro (terrain jouable)"},
     'wasdoors': {'continue': 'wasdoors-desert', 'arrival': (2266.8, 167.0), 'viewpoint': (2266.8, 33.0, 167.0),
                  'label': 'a la porte du desert de Spargus (garage des vehicules)'},
     'desert': {'continue': 'desert-start', 'arrival': (2266.4, 258.1), 'viewpoint': (2266.4, 33.0, 258.1),
@@ -85,7 +86,7 @@ CITY_SCENES = {
                 'label': 'arrivee au volcan'},
     'volcanoa': {'continue': 'volcanoa-start', 'arrival': (-46.1, -354.9), 'viewpoint': (-46.1, 22.1, -354.9),
                  'label': 'interieur du volcan (vegetation, lave)'},
-    'cascade': {'continue': 'desert-nest-exit', 'arrival': (2210.0, 2218.2), 'viewpoint': (2150.0, 40.0, 1700.0),
+    'cascade': {'continue': 'desert-nest-exit', 'arrival': (2210.0, 2218.2), 'viewpoint': (2250.0, 13.5, 1698.0), 'face': (2110.0, 1625.0),
                 'label': 'devant la grande cascade du desert (riviere)'},
     'oasis': {'continue': 'desert-nest-exit', 'arrival': (2210.0, 2218.2), 'viewpoint': (2210.0, 22.3, 2218.2),
               'label': 'sortie du nid, centre du desert'},
@@ -153,9 +154,11 @@ if args.prepare_only:
 # ---------------------------------------------------------------------------
 # Scene "city" : pilotage du jeu par goalc (nREPL, port 8181)
 # ---------------------------------------------------------------------------
+from launch_sol import ground_form
 GOALC = ROOT.parents[1] / 'versions/official/v0.3.6/goalc.exe'
 NREPL_PORT = 8189                      # port dedie : evite un goalc oublie sur le 8181 par defaut
 GOALC_LOG = ROOT / 'city-goalc.log'
+GROUND_TAG = 0
 POS_PATTERN = re.compile(r'VILLE-POS (\d+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)')
 
 
@@ -301,6 +304,52 @@ def capture_in_scene(game, game_log):
     return goalc
 
 
+def ground_height(sock, game, game_log, x, y, z, depth=60.0, timeout=4.0):
+    """Hauteur du sol solide sous le point (m), ou None. Une absence de reponse compte comme « pas de sol »."""
+    global GROUND_TAG
+    GROUND_TAG += 1
+    nrepl_send(sock, ground_form(GROUND_TAG, x, y, z, depth))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if game.poll() is not None: sys.exit("Le jeu s'est ferme pendant la mise en place.")
+        time.sleep(.2)
+        found = re.search(rf'SOL {GROUND_TAG} (oui|non) (-?[\d.]+)', log_text(game_log))
+        if found: return float(found[2]) if found[1] == 'oui' else None
+    return None
+
+
+def put_on_ground(sock, game, game_log, viewpoint, say, timeout=60.0, water=None):
+    """Pose Jak au point voulu SEULEMENT quand un sol existe, puis verifie qu'il y tient. Retourne sa position ou None.
+    Un decor lointain met du temps a charger : Jak est maintenu au point (repose chaque demi-seconde) en attendant."""
+    x, y, z = viewpoint
+    if water is not None:                                   # Jak nage : pas de fond solide, il doit flotter a cette hauteur
+        for _ in range(4):
+            move_jak(sock, x, water + 2.0, z); time.sleep(4)
+            position = probe_position(sock, game, game_log, int(time.monotonic() * 1000) % 10**9, 8)
+            if position and abs(position[1] - water) < 2.5: return position
+            say(f'Jak ne flotte pas encore ({position}) : nouvel essai')
+        return None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        move_jak(sock, x, y, z)
+        ground = ground_height(sock, game, game_log, x, y + 1.0, z)
+        if ground is None:                                  # hauteur donnee trop basse : chercher depuis plus haut
+            ground = ground_height(sock, game, game_log, x, y + 80.0, z, 160.0)
+        if ground is None:
+            time.sleep(.5); continue
+        level = y if 0.0 <= y - ground <= 20.0 else ground + .5
+        move_jak(sock, x, level, z)
+        heights = []
+        for _ in range(3):                                  # trois releves : une chute fait plusieurs metres par seconde
+            tag = int(time.monotonic() * 1000) % 10**9
+            position = probe_position(sock, game, game_log, tag, 8)
+            if position is None: break
+            heights.append(position[1])
+        if len(heights) == 3 and min(heights) > ground - 2.0: return position
+        say(f'Jak ne tient pas (sol {ground:.1f} m, hauteurs {heights}) : nouvel essai')
+    return None
+
+
 def place_jak_in_city(game, game_log, capture):
     scene = CITY_SCENES[args.scene]
     started = time.monotonic()
@@ -329,20 +378,12 @@ def place_jak_in_city(game, game_log, capture):
     # 4. Placer Jak dans la rue devant les maisons pilotes (meme logique que le lot herbe,
     #    ecrite sans macros pour rester lisible par un compilateur neuf : 1 m = 4096 unites).
     viewpoint = tuple(float(v) for v in args.viewpoint.split(',')) if args.viewpoint else scene['viewpoint']
-    x, y, z = (value * 4096.0 for value in viewpoint)
-    nrepl_send(sock, '(when (and *target* (-> *target* control)) '
-                     "(let ((destination (new 'stack-no-clear 'vector))) "
-                     f'(set! (-> destination x) {x!r}) '
-                     f'(set! (-> destination y) {y!r}) '
-                     f'(set! (-> destination z) {z!r}) '
-                     '(set! (-> destination w) 1.0) '
-                     '(move-to-point! (-> *target* control) destination) '
-                     '(vector-copy! (-> *target* root trans) destination) '
-                     '(vector-copy! (-> *target* control transv) *zero-vector*)))')
-    time.sleep(3)
-    tag += 1
-    position = probe_position(sock, game, game_log, tag, 10)
-    say(f'Jak est place {scene["label"]}, position {position}')
+    position = put_on_ground(sock, game, game_log, viewpoint, say, water=None if args.viewpoint else scene.get('water'))
+    if position is None:
+        say(f"ECHEC PLACEMENT : pas de sol sous Jak ({scene['label']}). Voir DEMARRAGE-DES-LIEUX.md.")
+        if args.quit: game.kill()
+        return goalc
+    say(f'Jak est place {scene["label"]}, debout et verifie, position {position}')
     face = tuple(float(v) for v in args.face.split(',')) if args.face else scene.get('face')
     if face and position:
         face_jak(sock, position, face)
