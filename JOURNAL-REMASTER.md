@@ -500,3 +500,10 @@ dans `qa/memoire-log.txt`.
   chute unique alors que la falaise tourne. Vérifiée jour et nuit (`bash qa/tour_cascade.sh <nom>`).
 - `shadeWaterfall` (`tfrag3.frag`, cascades du temple et des grottes) reçoit la même nappe : **pas encore vue en jeu**.
 
+### 32. Pluie et flaques (23/12)
+
+- Gouttes plus longues, plus épaisses, tête brillante ; visibles la nuit (avant : presque invisibles, plus sombres que le décor).
+- Flaques : sable saturé d'eau autour, bord progressif, sol visible au travers, jamais noires la nuit ; impacts sur tout le sol mouillé.
+- Reste à voir pour les liquides : cascades du temple et des grottes, petites cascades du palais de près, vue sous l'eau,
+  eau de Haven vue de haut.
+

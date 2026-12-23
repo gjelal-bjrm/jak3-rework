@@ -1,0 +1,106 @@
+From 4c3ade9f60bdc20e49e53a3b2e451132b5101a09 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:24:22 +0100
+Subject: [PATCH] Visible rain and softer puddles (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/ModernWeather.h   |  6 ++++--
+ .../shaders/modern_weather_particles.frag       |  2 ++
+ .../shaders/modern_weather_particles.vert       |  2 +-
+ .../opengl_renderer/shaders/tfrag3.frag         | 17 +++++++++++------
+ 4 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/ModernWeather.h b/game/graphics/opengl_renderer/ModernWeather.h
+index 97491b97..8b8ead08 100644
+--- a/game/graphics/opengl_renderer/ModernWeather.h
++++ b/game/graphics/opengl_renderer/ModernWeather.h
+@@ -190,8 +190,10 @@ class ModernWeather {
+       };
+       // deux couches : gouttes proches denses (bien visibles) et rideau lointain
+       if (rain > .01f) {
+-        draw(0, 0, rain, 12.f, 10.f, 12.f, 16000, .42f, m_drop_color);
+-        draw(0, 1, rain, 44.f, 28.f, 44.f, 60000, .34f, m_drop_color);
++        // la nuit, les gouttes accrochent les lueurs de la ville : plancher bleute, sinon pluie invisible
++        const V3 drop{std::max(m_drop_color.x, .20f), std::max(m_drop_color.y, .235f), std::max(m_drop_color.z, .32f)};
++        draw(0, 0, rain, 12.f, 10.f, 12.f, 16000, .60f, drop);
++        draw(0, 1, rain, 44.f, 28.f, 44.f, 60000, .46f, drop);
+       }
+       if (snow > .01f) {
+         draw(1, 0, snow, 12.f, 10.f, 12.f, 6000, .9f, m_drop_color * 1.35f + m_sun_color * .25f);
+diff --git a/game/graphics/opengl_renderer/shaders/modern_weather_particles.frag b/game/graphics/opengl_renderer/shaders/modern_weather_particles.frag
+index 5c86f063..23587e98 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_weather_particles.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_weather_particles.frag
+@@ -15,6 +15,8 @@ void main(){
+     float across=1.-local.x*local.x;
+     float along=smoothstep(0.,.3,local.y)*smoothstep(1.,.55,local.y);
+     a=across*along;
++    // goutte : tete brillante, traine qui s'efface (au lieu d'un trait uniforme)
++    if(wx_kind==0)a*=mix(1.35,.45,local.y);
+   }
+   a*=wx_alpha*fade;
+   if(a<.002)discard;
+diff --git a/game/graphics/opengl_renderer/shaders/modern_weather_particles.vert b/game/graphics/opengl_renderer/shaders/modern_weather_particles.vert
+index 4263b944..67ffbd37 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_weather_particles.vert
++++ b/game/graphics/opengl_renderer/shaders/modern_weather_particles.vert
+@@ -27,7 +27,7 @@ void main(){
+   vec3 vel;float len,width;
+   if(wx_kind==0){        // pluie : 7 a 9,5 m/s, trainee = flou de mouvement
+     vel=vec3(wx_wind.x*.9,-mix(7.,9.5,s),wx_wind.y*.9);
+-    len=mix(.45,.75,s2);width=mix(.0018,.003,s);
++    len=mix(.55,1.05,s2);width=mix(.0030,.0062,s*s);
+   }else if(wx_kind==1){  // neige : chute lente, derive
+     vel=vec3(wx_wind.x*.8,-mix(.65,1.35,s),wx_wind.y*.8);
+     len=0.;width=mix(.012,.028,s2*s2);
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index d20ea591..f7eb0cdc 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -751,20 +751,25 @@ vec3 weatherSurface(vec3 color,vec3 lit,vec3 P,vec3 N){
+     // flaques dans les creux : bruit a grande echelle, seulement sur le plat
+     float n=wxNoise(P.xz*.23)*.62+wxNoise(P.xz*.9+3.7)*.38;
+     float th=mix(.80,.58,weather_puddles);
+-    float puddle=smoothstep(th,th+.06,n)*smoothstep(.93,.985,N.y)*smoothstep(.05,.3,weather_puddles);
++    // bord progressif : sable sature d'eau, puis eau franche (plus de decoupe nette)
++    n+=(wxNoise(P.xz*4.3+1.9)-.5)*.05;
++    float soaked=smoothstep(th-.16,th+.02,n)*smoothstep(.90,.98,N.y)*smoothstep(.05,.3,weather_puddles);
++    color*=mix(1.,.74,soaked);
++    float puddle=smoothstep(th-.01,th+.08,n)*smoothstep(.93,.985,N.y)*smoothstep(.05,.3,weather_puddles);
+     // ronds de pluie dans les flaques (plus faibles sur le sol simplement mouille)
+     vec3 Nw=N;float crest=0.;
+     float near=1.-smoothstep(12.,30.,dist);
+     if(weather_rain>.02&&near>0.){
+       vec3 rp=wxRipples(P.xz,weather_time)*weather_rain*near;
+       Nw=normalize(N+vec3(rp.x,0.,rp.y)*mix(.12,.35,puddle));
+-      crest=rp.z*mix(.25*porous,1.,puddle);
++      crest=rp.z*mix(.55*porous*up,1.25,puddle);
+     }
+     float NdV=max(dot(Nw,V),0.);
+     float fres=.02+.98*pow(1.-NdV,5.);
+     vec3 R=reflect(-V,Nw);
+     // ciel reflechi : plus sombre vers l'horizon (facades), plus clair au zenith : les rides se voient
+-    vec3 sky=weather_sky*(.45+1.05*clamp(R.y,0.,1.));
++    // plancher bleute la nuit : une flaque renvoie toujours un peu de ciel (sinon trou noir dans le sol)
++    vec3 sky=max(weather_sky,vec3(.085,.105,.165))*(.45+1.05*clamp(R.y,0.,1.));
+     // flaques proches : vrai reflet des batiments, des personnages et du ciel
+     if(weather_reflect!=0&&puddle>.02&&dist<70.){
+       vec4 ss=wxReflect(P+N*.03,R);
+@@ -772,10 +777,10 @@ vec3 weatherSurface(vec3 color,vec3 lit,vec3 P,vec3 N){
+     }
+     float spec=pow(max(dot(R,normalize(weather_sun_dir)),0.),mix(60.,600.,puddle));
+     // eau stagnante : fond assombri, reflet presque miroir aux angles rasants
+-    color=mix(color,color*.62,puddle);
+-    float refl=mix(fres*.55*porous,mix(.42,.95,fres),puddle);
++    color=mix(color,color*.70,puddle);
++    float refl=mix(fres*.55*porous,mix(.30,.95,pow(1.-NdV,3.)),puddle);
+     color=mix(color,sky,clamp(refl,0.,1.));
+-    color+=weather_sky*crest*.28;
++    color+=max(weather_sky,vec3(.10,.12,.18))*crest*.34;
+     color+=weather_sun_color*spec*(porous*.25+puddle*1.4);
+     color+=vec3(.7,.75,.9)*weather_flash*refl*.15;
+   }
+-- 
+2.54.0.windows.1
+
