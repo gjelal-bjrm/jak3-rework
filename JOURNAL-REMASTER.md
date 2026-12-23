@@ -525,6 +525,20 @@ dans `qa/memoire-log.txt`.
 - Nageur : plus d'écume de crête ni de voile laiteux sur le corps immergé de Jak.
 - Lieux fermés : la pierre près des feux n'est plus brûlée (`tfrag3.frag`). Nouveau lieu du lanceur : « Temple : corniche et cascade ».
 - Vu : plage (jour, soir, nuit), nage, temple ; port de Haven avant la retouche du voile. 0 erreur de shader.
-- **Reste** : vue de très haut (`templex-top`), légère marche de couleur et faibles rideaux juste sous l'horizon, taches noires au
-  loin à droite ; plateformes trop claires près des feux de la corniche (autre shader) ; mer sous l'orage à revoir ;
-  cascade du temple toujours pas vue en jeu.
+- **Reste** : mer sous l'orage à revoir ; cascade du temple toujours pas vue en jeu.
+
+### 34. Eau vue de loin et de haut, port d'Abriville, lumière du planeur (23/12)
+
+- Retour de l'utilisateur : « vue de très haut ou de très loin, on dirait de l'eau de l'époque, il n'y a pas de lumière dessus » ;
+  à Abriville, « on dirait encore l'ancienne eau ».
+- Cause : les vaguelettes plus petites qu'un pixel étaient effacées sans remplacer la lumière qu'elles renvoient.
+- `modern_ocean_surface.frag` : miroitement du soleil et de la lune selon la rugosité moyenne (Cox et Munk, `oceanRoughGlint`),
+  éclats groupés et lents (`oceanSparkle`), houle visible de haut (`oceanMacroSlope`), risées (`oceanGusts`), quelques moutons.
+- L'étoile du jour (astre violet) se reflète dans l'eau, jour et nuit (`ocean_star`).
+- Abriville = bassin abrité : miroir plus lisse, reflets des quais, tours et projecteurs jusqu'à 600 m, eau plus sombre.
+- Brume du large calculée dans le vertex shader (plus de rideaux) ; bas du ciel fondu dans l'horizon ; trous noirs au loin comblés.
+- **Lumière qui s'éteignait en planeur** : défaut du jeu d'origine. `templex-mood.gc` posait au-dessus de la mer la brume sombre de
+  l'intérieur du temple. `liquids-v3/apply_glider_light.py` garde la lumière du désert en vol (TEMX.DGO).
+- **Lumière étrange au lancement** : l'heure choisie est posée avant l'arrivée (`launch.py`), et l'exposition n'est plus déréglée
+  par l'écran noir de chargement (`modern_tone.frag`).
+- Pierre éclairée par un feu : arrondie aussi dans la passe de lumière des flammes (`modern_fire_light.frag`).

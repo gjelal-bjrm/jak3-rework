@@ -1,0 +1,363 @@
+From cb75e0d517b007ee5140f851e7a9f8db5a5f7240 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:06:50 +0100
+Subject: [PATCH] Water seen from afar and above, Haven harbour mirror, star
+ glint, exposure after black (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/ocean/ModernOcean.h       |   6 +-
+ .../shaders/modern_fire_light.frag            |   6 +-
+ .../shaders/modern_ocean_surface.frag         | 127 ++++++++++++++----
+ .../shaders/modern_ocean_surface.vert         |  30 +++++
+ .../opengl_renderer/shaders/modern_tone.frag  |   3 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   5 +-
+ 6 files changed, 146 insertions(+), 31 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/ocean/ModernOcean.h b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+index f4b6dc5b..28898a3e 100644
+--- a/game/graphics/opengl_renderer/ocean/ModernOcean.h
++++ b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+@@ -36,7 +36,7 @@ inline const OceanRegion OCEAN_SPARGUS{"spargus", "was", 9.f, -60.f, 180.f,
+ // tire vers le bleu a la demande de l'utilisateur.
+ inline const OceanRegion OCEAN_HAVEN{"haven", "cty", OceanCoastMaskCity::LEVEL, -80.f, 260.f,
+   OceanCoastMaskCity::ORIGIN_X, OceanCoastMaskCity::ORIGIN_Z, OceanCoastMaskCity::SIZE, OceanCoastMaskCity::cell, OceanCoastMaskCity::contains,
+-  {.07f, .27f, .38f}, {.015f, .075f, .15f}, {.09f, .19f, .29f}, {.70f, .34f, .16f}, {.86f, .92f, 1.f}, {.02f, .06f, .14f}, .7f};
++  {.07f, .27f, .36f}, {.012f, .060f, .105f}, {.07f, .155f, .225f}, {.70f, .34f, .16f}, {.86f, .92f, 1.f}, {.02f, .06f, .14f}, .7f};
+ 
+ // Desert : mer autour du desert, oasis et riviere (carte *ocean-map-desert*). Eau de Spargus un peu plus turquoise
+ // (lagons facon Genshin), houle moderee.
+@@ -116,6 +116,10 @@ class ModernOcean {
+     glUniform1f(glGetUniformLocation(shader,"ocean_gloom"),wx_gloom);
+     glUniform3fv(glGetUniformLocation(shader,"ocean_sun"),1,sun.data());
+     glUniform1f(glGetUniformLocation(shader,"ocean_sun_strength"),strength);
++    { std::lock_guard<std::mutex> guard(SkyState::mutex);
++      const auto& star=SkyState::day_star;
++      glUniform4f(glGetUniformLocation(shader,"ocean_star"),star[0],star[1],star[2],
++                  valid && SkyState::day_star_on ? .35f+.65f*std::clamp(wx_sun,0.f,1.f) : 0.f); }
+     { std::lock_guard<std::mutex> guard(WeatherLook::mutex);
+       glUniform3fv(glGetUniformLocation(shader,"ocean_moon"),1,WeatherLook::sun_dir.data()); }
+     OceanWave::publish(r->swell,wx_sea,eye[0],eye[2],LiquidSnapshot::seconds());
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+index 33695668..7bab7d10 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+@@ -71,5 +71,9 @@ void main() {
+   vec2 shifted = clamp(uv + haze / vec2(textureSize(tex_T25, 0)), vec2(.001), vec2(.999));
+   if (abs(length(unproject(shifted, texture(tex_T26, shifted).r) - eye) - length(P - eye)) < 1.)
+     scene = texture(tex_T25, shifted).rgb;
+-  color = vec4(scene + scene * light, 1.);
++  // la pierre eclairee par une flamme n'est pas une source : arrondie sous le blanc, elle garde son grain et ses joints
++  vec3 lit = scene + scene * light;
++  float before = max(scene.r, max(scene.g, scene.b)), after = max(lit.r, max(lit.g, lit.b));
++  if (after > .66 && after > before) lit *= max(min(before, mix(before, .80, smoothstep(.02, .15, light.r))), .66 + .28 * (1. - exp(-(after - .66) / .60))) / after;
++  color = vec4(lit, 1.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index be67da14..20c51c03 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -364,22 +364,19 @@ vec3 oceanSky(vec3 ray) {
+   sky=mix(sky,sampled,.88*smoothstep(-.025,.015,ray.y)*confidence);
+   return sky*ocean_reflection_tint+oceanSunReflection(ray);
+ }
+-// Couleur de la brume au loin : moyenne large du ciel autour de la direction regardee (+/- 32 degres, deux hauteurs).
+-// Une seule direction recopiait chaque nuage en colonne jusqu'en bas de la mer (rideaux verticaux vus de haut).
++// Couleur de la brume au loin : trois moyennes larges du ciel (gauche, centre, droite) calculees une fois par triangle dans
++// le vertex shader, puis fondues. Echantillonnee par pixel, elle recopiait nuages et sommets en rideaux verticaux.
++flat in vec4 ocean_haze[3];
++flat in vec2 ocean_forward;
+ vec3 oceanHorizonSky(vec3 away) {
+-  vec2 d=normalize(away.xz+vec2(1e-5));vec3 total=vec3(0);float weight=0.;
+-  for(int i=-6;i<=6;i++) {
+-    float a=float(i)*.093,c=cos(a),s=sin(a),w=exp(-float(i*i)*.055);
+-    for(int k=0;k<2;k++) {
+-      vec3 q=normalize(vec3(d.x*c-d.y*s,k==0 ? .012 : .030,d.x*s+d.y*c));
+-      vec3 uv=oceanProject(ocean_eye+q*3000.);
+-      vec2 e=min(uv.xy,1.-uv.xy);float inside=smoothstep(.0,.06,min(e.x,e.y));
+-      if(inside<=0. || !oceanSkyDepth(texture(tex_T26,uv.xy).r))continue;
+-      total+=texture(tex_T25,uv.xy).rgb*w*inside;weight+=w*inside;
+-    }
++  vec2 d=normalize(away.xz+vec2(1e-5));
++  float a=atan(ocean_forward.x*d.y-ocean_forward.y*d.x,dot(ocean_forward,d));
++  vec3 total=vec3(0);float weight=0.,open=0.;
++  for(int i=0;i<3;i++) {
++    float t=(a-float(i-1)*.55)/.50,w=exp(-t*t);
++    total+=ocean_haze[i].rgb*w*ocean_haze[i].a;open+=w*ocean_haze[i].a;weight+=w;
+   }
+-  float confidence=smoothstep(.05,1.2,weight);
+-  return mix(oceanSkyFallback(away)*ocean_reflection_tint,total/max(weight,1e-4),confidence);
++  return mix(oceanSkyFallback(away)*ocean_reflection_tint,total/max(open,1e-5),smoothstep(0.,.25,open/max(weight,1e-5)));
+ }
+ // Reflet adouci (3x3, pas de 3 px) : les bords des rochers refletes ne font pas d'escaliers.
+ vec3 blurredScene(vec2 uv) {
+@@ -394,10 +391,13 @@ vec3 blurredScene(vec2 uv) {
+ // Reflet : ciel par defaut, scene proche par lancer de rayon ecran (rochers, batiments, Jak).
+ vec3 oceanReflection(vec3 p,vec3 n,vec3 v) {
+   vec3 r=reflect(-v,n),sky=oceanSky(r);
+-  if(length(p-ocean_eye)>220.)return sky;
+-  float lo=.12;
++  float away=length(p-ocean_eye);
++  if(away>600.)return sky;
++  // Au loin, le rayon avance a plus grands pas : les quais et les tours d'en face se refletent aussi
++  float stride=1.+away*.045,slack=stride*mix(3.5,1.,smoothstep(.7,.8,ocean_swell_scale));
++  float lo=.12*stride;
+   for(int i=0;i<32;i++) {
+-    float hi=lo+.15+float(i)*.075;
++    float hi=lo+(.15+float(i)*.075)*stride;
+     vec3 ray=p+n*.065+r*hi,uv=oceanProject(ray);
+     if(any(lessThan(uv.xy,vec2(.006))) || any(greaterThan(uv.xy,vec2(.994))))break;
+     float z=texture(tex_T26,uv.xy).r;
+@@ -410,9 +410,9 @@ vec3 oceanReflection(vec3 p,vec3 n,vec3 v) {
+       ray=p+n*.065+r*((a+b)*.5);uv=oceanProject(ray);
+       vec3 hit=oceanUnproject(uv.xy,texture(tex_T26,uv.xy).r);
+       float error=length(hit-ray);
+-      float confidence=(1.-smoothstep(.12,.65,error))*smoothstep(p.y+.03,p.y+.4,hit.y);
++      float confidence=(1.-smoothstep(.12*slack,.65*slack,error))*smoothstep(p.y+.03,p.y+.4,hit.y);
+       confidence*=smoothstep(.006,.075,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
+-      if(confidence>.001)return mix(sky,blurredScene(uv.xy),confidence*.72);
++      if(confidence>.001)return mix(sky,blurredScene(uv.xy),confidence*mix(.92,.72,smoothstep(.7,.8,ocean_swell_scale)));
+     }
+     lo=hi;
+   }
+@@ -428,6 +428,43 @@ float plungeAmount(vec2 xz) {
+           min(segmentDistance(xz,vec2(2125.,1593.),vec2(2133.,1588.)),segmentDistance(xz,vec2(2138.,1586.),vec2(2141.,1579.))));
+   return 1.-smoothstep(2.,22.,d);
+ }
++// ---- Eau vue de loin ou de haut : les vaguelettes plus petites qu'un pixel ne se voient plus une a une, mais elles
++// continuent de renvoyer la lumiere. Leur rugosite moyenne (Cox et Munk) elargit le reflet du soleil en trainee miroitante.
++// Risees : grandes plages ou le vent fronce plus ou moins la surface (0 lisse et sombre .. 1 froncee et claire).
++float oceanGusts(vec2 xz) {
++  vec2 wd=vec2(.936,.352),q=vec2(dot(xz,wd),dot(xz,vec2(-wd.y,wd.x)))*vec2(.55,1.)-vec2(ocean_time*1.6,0.);
++  q+=14.*vec2(oceanNoise(q*.017),oceanNoise(q*.017+7.3));
++  return smoothstep(.22,.80,oceanNoise(q*.0068)*.5+oceanNoise(q*.019+3.7)*.32+oceanNoise(q*.052+9.1)*.18);
++}
++// Etoile du jour (astre violet) : elle brille jour et nuit, son reflet aussi. w = force.
++uniform vec4 ocean_star;
++// Houle moyenne visible de haut (90 a 3 m), filtree selon la taille du pixel.
++vec2 oceanMacroSlope(vec2 xz,float foot) {
++  vec2 slope=vec2(0),p=xz-vec2(1700.,-350.);
++  const mat2 turn=mat2(.82,.572,-.572,.82);mat2 m=mat2(1.);
++  float k=.011;
++  for(int i=0;i<6;i++) {
++    vec2 q=(m*p)*vec2(1.,.38)*k+ocean_time*vec2(.10,.03)*sqrt(k*30.)+float(i)*vec2(5.7,11.9);
++    vec3 w=swellNoise(q);float s=2.*w.x-1.;
++    slope-=(transpose(m)*(w.yz*vec2(1.,.38)))*clamp(s*4.,-1.,1.)*(i<2 ? .026 : .052)*(1.-smoothstep(.25,.9,foot*k*2.));
++    m=(i%2==0 ? turn : transpose(turn)*transpose(turn))*m;k*=2.05;
++  }
++  return slope;
++}
++// Grappes d'eclats a taille d'ecran constante (3 a 6 pixels), lentes : la trainee vit sans clignoter.
++float oceanSparkle(vec2 xz,float foot) {
++  float level=log2(max(foot,.02)*5.),base=floor(level),f=level-base;
++  float a=oceanNoise(xz/exp2(base)+ocean_time*vec2(.42,.27)),b=oceanNoise(xz/exp2(base+1.)+ocean_time*vec2(.42,.27)+3.1);
++  float s=mix(a,b,f);
++  return .35+2.2*smoothstep(.42,.86,s);
++}
++// Part de lumiere renvoyee vers l'oeil par une surface de pente moyenne s2.
++float oceanRoughGlint(vec3 n,vec3 v,vec3 l,float s2) {
++  vec3 h=normalize(l+v);float c=max(dot(n,h),.05),c2=c*c;
++  float d=exp(-(1.-c2)/(c2*s2))/(3.14159*s2*c2*c2);
++  float f=.02+.98*pow(1.-clamp(dot(v,h),0.,1.),5.);
++  return d*f/(4.*max(v.y,.12))*smoothstep(-.02,.10,l.y);
++}
+ vec3 shadeModernOcean() {
+   vec2 screen=gl_FragCoord.xy/vec2(textureSize(tex_T25,0));
+   vec3 p=ocean_world;
+@@ -446,7 +483,10 @@ vec3 shadeModernOcean() {
+   // Empreinte moyenne du pixel : en vue rasante, le grand axe seul effacerait toutes les vagues des 30 m.
+   float footMean=sqrt(footprint*min(length(dFdx(p.xz)),length(dFdy(p.xz))))*1.4;
+   vec2 unusedDir;float chopVariance;
+-  slopeRipple+=oceanChop(p.xz,footMean,chopVariance)*mix(.6,1.,ocean_swell_scale)*smoothstep(1.,14.,shoreSigned(p.xz,unusedDir));
++  slopeRipple+=oceanChop(p.xz,footMean,chopVariance)*mix(.42,1.,smoothstep(.7,.8,ocean_swell_scale))*smoothstep(1.,14.,shoreSigned(p.xz,unusedDir));
++  float afar=smoothstep(.05,.55,footMean);                              // part des vaguelettes devenues invisibles
++  float gusts=afar>0. ? oceanGusts(p.xz) : .5;
++  if(range>25.)slopeRipple+=oceanMacroSlope(p.xz,footMean)*smoothstep(25.,140.,range)*mix(.55,1.,ocean_swell_scale)*(.55+.9*gusts);
+   // ---- Meteo : mer hachee par le vent ; pluie qui crible la surface (anneaux resolus de pres seulement)
+   float storm=oceanStormLocal();
+   slopeRipple*=1.+1.4*storm;
+@@ -496,7 +536,10 @@ vec3 shadeModernOcean() {
+   float through=pow(max(dot(-v,oceanSunDirection),0.),3.)*.8+.25;
+   body+=ocean_shallow*vec3(.75,1.15,1.)*smoothstep(.02,.32,length(slope))*smoothstep(-.25,.5,swell.x)*through*.55*ocean_day;
+   float far=smoothstep(80.,700.,range);
+-  body=mix(body,ocean_far,far*.55);
++  body=mix(body,ocean_far,far*.55*(1.-smoothstep(.06,.40,v.y)));                            // vue plongeante : la couleur reste profonde
++  // De haut, la lumiere rediffusee par la masse d'eau et les risees dessinent la surface
++  body*=1.+afar*(.30*ocean_day+(gusts-.5)*.26);
++  body+=ocean_shallow*afar*(.07+.045*gusts)*ocean_day*(1.-ocean_gloom*.7);
+   body*=mix(vec3(.75,.88,1.35),vec3(1.),ocean_day);                                         // la nuit, l'eau ne luit pas d'elle-meme
+   // Ciel d'orage : eau plus sombre et plus grise
+   body*=mix(1.,.62,ocean_gloom);
+@@ -505,13 +548,16 @@ vec3 shadeModernOcean() {
+   // Sans cela, vue du dessus, l'eau devient un plan uni ou les vagues n'existent plus.
+   // La nuit (force 0), l'ombrage des vaguelettes devient neutre : pas de faces "au soleil" sous un ciel noir.
+   float shade=mix(.5,dot(n,oceanSunDirection)*.5+.5,ocean_sun_strength);
+-  body*=mix(.72,1.30,shade);
++  body*=mix(.72,1.30,mix(shade,clamp(.5+(shade-.5-oceanSunDirection.y*.5*ocean_sun_strength)*4.2+oceanSunDirection.y*.22,0.,1.3),afar*ocean_sun_strength));
+   // ---- Reflet : le ciel (avec soleil) et le decor proche ; Fresnel releve pour une surface bien miroir
+   float facing=max(dot(n,v),0.);
+   // Surface rugueuse au loin : miroir rasant attenue, et reflet pris plus haut dans le ciel
+   float rough=sqrt(chopVariance);
+-  float fresnel=.045+.955*pow(1.-facing,5.)/(1.+9.*rough);
+-  vec3 reflection=oceanReflection(p,normalize(n+vec3(v.x,0.,v.z)*rough*.55),v);
++  float fresnel=.045+.955*pow(1.-facing,5.)/(1.+mix(1.6,9.,smoothstep(.7,.8,ocean_swell_scale))*rough);   // bassin de Haven : plus miroir
++  // Port abrite : le miroir garde l'image des quais et des tours, etiree par les vagues au lieu d'etre hachee par pixel
++  float basin=1.-smoothstep(.7,.8,ocean_swell_scale);
++  vec3 mirror=normalize(mix(n+vec3(v.x,0.,v.z)*rough*.55,vec3(0,1,0),basin*mix(.35,.88,smoothstep(6.,70.,range))));
++  vec3 reflection=oceanReflection(p,mirror,v);
+   // Pluie au loin : la surface criblee de gouttes renvoie un reflet plus terne et plus laiteux
+   float rainMatte=ocean_rain*(1.-rainNear*.7);
+   reflection=mix(reflection,vec3(dot(reflection,vec3(.3,.59,.11)))*1.05,rainMatte*.35);
+@@ -524,6 +570,20 @@ vec3 shadeModernOcean() {
+   float glitter=pow(max(dot(nGlitter,h),0.),900.);
+   float sheen=pow(max(dot(n,h),0.),70.);
+   result+=oceanSunColor*(glitter*2.2+sheen*.14)*sunVis*mix(1.,.6,far);
++  // Miroitement du soleil et de la lune sur les vaguelettes trop petites pour etre vues
++  if(afar>0.) {
++    float s2=(.010+.034*gusts)*(1.+1.5*storm),sparkle=mix(1.,oceanSparkle(p.xz,footMean),.75);
++    float sunGlint=oceanRoughGlint(n,v,oceanSunDirection,s2)*7.*(1.-ocean_gloom*.85);
++    float moonGlint=oceanRoughGlint(n,v,normalize(ocean_moon),s2)*2.2*(1.-ocean_day)*(1.-ocean_gloom*.8);
++    vec3 glow=oceanSunColor*sunGlint+oceanMoonColor*moonGlint;
++    glow*=sparkle*afar;
++    result+=glow/(1.+.75*max(glow.r,max(glow.g,glow.b)));                                   // brillant, jamais aveuglant
++  }
++  if(ocean_star.w>0.) {
++    float s2=mix(.009,.008+.016*gusts,afar)*(1.+1.5*storm);
++    float star=oceanRoughGlint(n,v,normalize(ocean_star.xyz),s2)*mix(1.,oceanSparkle(p.xz,max(footMean,.03)),.75)*.42*ocean_star.w*(1.-ocean_gloom*.8);
++    result+=vec3(.80,.72,1.)*star/(1.+2.4*star);
++  }
+   // Trainee de lune : lobe large casse par les vagues, stable (pas de points qui clignotent)
+   vec3 hm=normalize(ocean_moon+v);
+   float moon=max(dot(n,hm),0.);
+@@ -546,6 +606,14 @@ vec3 shadeModernOcean() {
+   float crestFoam=(1.-swimmer)*smoothstep(.45,.9,crest)*smoothstep(5.,1.2,thickness)*foamNoise*.7;
+   float beachFoam=max(max(foamLace(p.xz,clamp(shore.y,0.,1.)*.95,footMean)*.95,foamLace(p.xz*1.2,shore.z*.62,footMean)*.80),shore.w*.95);
+   float foam=clamp(max(shoreFoam,max(crestFoam,beachFoam)),0.,.92);
++  // Au large, quelques moutons epars dans les risees (moyennes quand ils sont plus petits qu'un pixel)
++  if(afar>0. && ocean_swell_scale>.75) {
++    vec2 cw=vec2(dot(p.xz,vec2(.55,.835)),dot(p.xz,vec2(-.835,.55)));              // courtes cretes en travers du vent
++    cw+=2.*vec2(oceanNoise(cw*.21),oceanNoise(cw*.21+5.));
++    float caps=smoothstep(.80,.97,oceanNoise(cw*vec2(.62,.21)-vec2(ocean_time*.35,0.)))*smoothstep(.45,.75,oceanNoise(cw*.05+4.));
++    caps=mix(caps,.02,smoothstep(.7,2.6,footMean))*smoothstep(.45,.95,gusts)*afar;
++    foam=max(foam,caps*.40);
++  }
+   // Mer forte : moutons sur les cretes et trainees d'ecume etirees dans le sens du vent
+   if(storm>.01) {
+     vec2 wd=vec2(.936,.352),ws=vec2(dot(p.xz,wd),dot(p.xz,vec2(-wd.y,wd.x)));
+@@ -585,11 +653,13 @@ vec4 shadeOceanHorizon() {
+   vec3 ray=normalize(ocean_world);
+   float pixelAngle=max(fwidth(ray.y),.00001);
+   float band=abs(ray.y)/pixelAngle;
+-  if(band>8.)discard;
++  if(ray.y<0. && band>8.)discard;
++  if(ray.y>.07)discard;
+   float behind=texture(ocean_geometry_depth,screen).r;
+   if(!oceanSkyDepth(behind))discard;               // decor lointain (montagnes) : jamais recouvert
+   vec3 sky=oceanHorizonSky(ray);
+-  float coverage=1.-smoothstep(5.,8.,band);
++  // Au-dessus de la ligne, le bas du ciel (nuages coupes net) se fond dans la meme brume sur quelques degres.
++  float coverage=ray.y<0. ? 1.-smoothstep(5.,8.,band) : pow(1.-smoothstep(0.,.07,ray.y),1.6);
+   vec3 current=texture(tex_T25,screen).rgb;
+   return vec4(mix(current,sky,coverage),1.);
+ }
+@@ -598,7 +668,10 @@ void main() {
+   gl_FragDepth=gl_FragCoord.z;
+   if(ocean_horizon_pass!=0)color=shadeOceanHorizon();
+   else {
+-    if(!oceanContainsPoint(ocean_world.xz))discard;
++    // Au loin, une terre dont le decor n'est pas charge laissait un trou noir : la brume du large le remplit.
++    if(!oceanContainsPoint(ocean_world.xz) &&
++       (length(ocean_world.xz-ocean_eye.xz)<900. ||
++        !oceanSkyDepth(texture(tex_T26,gl_FragCoord.xy/vec2(textureSize(tex_T26,0))).r)))discard;
+     gl_FragDepth=oceanVisibleDepth(gl_FragCoord.z);
+     color=vec4(shadeModernOcean(),1.);
+   }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
+index 132b65dc..e9a008f3 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
+@@ -189,7 +189,37 @@ float radius(int row) {
+   // The former 10,208 m edge exposed the legacy far-ocean fill behind it.
+   return exp2(mix(log2(2016.),20.,float(row-160)/32.));
+ }
++// Ciel moyen au-dessus de l'horizon, vers la gauche, le centre et la droite de la vue (rgb, part de ciel visible).
++uniform sampler2D tex_T25;
++uniform sampler2D tex_T26;
++uniform vec4 fluid_viewport;
++flat out vec4 ocean_haze[3];
++flat out vec2 ocean_forward;
++void oceanHazeColors() {
++  vec4 h=inverse(-ocean_camera)*vec4(0.,.25,.5,1.);
++  ocean_forward=normalize(h.xz/h.w+vec2(1e-5));
++  const float s24=1./16777215.;
++  for(int side=0;side<3;side++) {
++    vec3 total=vec3(0);float weight=0.,full=0.;
++    for(int i=-5;i<=5;i++)for(int k=0;k<4;k++) {
++      float a=float(side-1)*.55+float(i)*.085,c=cos(a),s=sin(a),w=exp(-float(i*i)*.06);full+=w;
++      vec2 d=vec2(ocean_forward.x*c-ocean_forward.y*s,ocean_forward.x*s+ocean_forward.y*c);
++      vec4 p=-ocean_camera*vec4(normalize(vec3(d.x,.012+float(k)*.022,d.y))*3000.*4096.,1.);
++      p.y*=(512./416.)*.5;
++      if(p.w<=0.)continue;
++      vec2 uv=(fluid_viewport.xy+(p.xy/p.w*.5+.5)*fluid_viewport.zw)/vec2(textureSize(tex_T25,0));
++      vec2 e=min(uv,1.-uv);float inside=smoothstep(0.,.06,min(e.x,e.y));
++      if(inside<=0.)continue;
++      float z=textureLod(tex_T26,uv,0.).r;
++      if(!(z<=1.5*s24||abs(z-400.*s24)<=1.5*s24))continue;
++      total+=textureLod(tex_T25,uv,0.).rgb*w*inside;weight+=w*inside;
++    }
++    ocean_haze[side]=vec4(total/max(weight,1e-4),weight/full);
++  }
++}
+ void main() {
++  ocean_haze[0]=ocean_haze[1]=ocean_haze[2]=vec4(0);ocean_forward=vec2(0,1);
++  if(gl_VertexID%3==2)oceanHazeColors();   // seul le dernier sommet du triangle fournit les valeurs "flat"
+   if(ocean_horizon_pass!=0) {
+     vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+     vec2 clip=p*2.-1.;
+diff --git a/game/graphics/opengl_renderer/shaders/modern_tone.frag b/game/graphics/opengl_renderer/shaders/modern_tone.frag
+index 2c738f11..cb7ad471 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_tone.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_tone.frag
+@@ -46,7 +46,8 @@ void main() {
+     color = vec4(l / 16.);
+   } else if (tone_pass == 4) {
+     float now = textureLod(tone_input, vec2(.5), 20.).r, old = texture(tone_extra, vec2(.5)).r;
+-    color = vec4(mix(old, now, tone_blend));
++    // sortie d'un ecran noir (chargement, fondu) : l'oeil est deja regle, l'image n'arrive pas trop claire
++    color = vec4(old < -3.6 ? now : mix(old, now, tone_blend));
+   } else {
+     vec3 c = max(texture(tone_scene, uv).rgb, vec3(0.));
+     if (tone_on < .5) { color = vec4(min(c, vec3(1.)), 1.); return; }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 7b8e468a..3330c5fa 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1042,6 +1042,7 @@ vec3 interiorGrade(vec3 c) {
+   return c * (1. + .06 * k);
+ }
+ 
++float texture_vivid = 1.;   // purete de la couleur de la texture (vitre, voyant = 1 ; pierre = faible)
+ void main() {
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+   vec3 surface_normal = normalize(cross(dFdx(arena_world),dFdy(arena_world)));
+@@ -1051,6 +1052,8 @@ void main() {
+                                                                                  : surface_normal;
+     vec4 T0 = palace_world_uv != 0 ? arenaWorldTexture(arena_world, world_uv_normal)
+                                    : texture(tex_T0, tex_coord.xy);
++    float tmx = max(T0.r, max(T0.g, T0.b));
++    texture_vivid = (tmx - min(T0.r, min(T0.g, T0.b))) / max(tmx, .02);
+     if (fluid_kind == 1) {
+       color = vec4(lava_maps != 0 ? lavaV2(arena_world, arena_light) : shadeModernLava(arena_world),1.0);
+     } else if (fluid_kind == 3) {
+@@ -1109,7 +1112,7 @@ void main() {
+     float mx = max(color.r, max(color.g, color.b)), mn = min(color.r, min(color.g, color.b));
+     if (mx > .66) {
+       float capped = .66 + .32 * (1. - exp(-(mx - .66) / .62));
+-      color.rgb *= mix(capped / mx, 1., smoothstep(.72, .88, (mx - mn) / mx));
++      color.rgb *= mix(capped / mx, 1., smoothstep(.72, .88, min((mx - mn) / mx, texture_vivid)));
+     }
+   }
+ 
+-- 
+2.54.0.windows.1
+

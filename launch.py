@@ -365,6 +365,8 @@ def place_jak_in_city(game, game_log, capture):
     goalc, sock, position, tag = attach_repl(game, game_log, say)
     if sock is None: return goalc
 
+    # L'heure choisie est posee avant d'arriver : la lumiere ne change plus d'un coup quelques secondes apres.
+    if args.hour is not None or args.time_ratio is not None: set_time(sock, args.hour, args.time_ratio)
     # 3. Aller en ville par le point de reprise natif de la scene.
     nrepl_send(sock, f'(start \'play (get-continue-by-name *game-info* "{scene["continue"]}"))')
     deadline = time.monotonic() + 120
