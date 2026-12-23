@@ -542,3 +542,11 @@ dans `qa/memoire-log.txt`.
 - **Lumière étrange au lancement** : l'heure choisie est posée avant l'arrivée (`launch.py`), et l'exposition n'est plus déréglée
   par l'écran noir de chargement (`modern_tone.frag`).
 - Pierre éclairée par un feu : arrondie aussi dans la passe de lumière des flammes (`modern_fire_light.frag`).
+
+### 35. Orage cohérent et rochers de lave (23/12)
+
+- **Orage** : cailloux, plantes, palmiers et personnages restaient en plein soleil. Ils sont maintenant mouillés donc plus sombres
+  (`weather_wet` dans `shrub`, `tie_wind`, `merc2`), et toute la scène baisse avec le ciel (`wx_gloom`, `modern_weather_fog.frag`) ;
+  flammes et lampes percent la grisaille. Vérifié à la plage, 14 h.
+- **Rochers posés sur la lave de l'arène** : pierre rose lisse remplacée par du basalte poreux, pied rougi et fissures
+  incandescentes (`lava_rock.glsl`, dans `shrub` et `tfrag3`). Vérifié à 14 h.

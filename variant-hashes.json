@@ -304,13 +304,14 @@
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fb7fcc8f9208e8192496e9fdd3a6d47beac9d3494ad26424758d3dbd8a773d19",
     "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843",
-    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008"
+    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008",
+    "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "f3e08b6441f573d6bc4d414aa21096d36bfb9a7e610fc0bc478e2fe30b2d3783"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "7e1b3747f803f508cbf4bd204efc4910a3a3a1268627ac6e2fddb02c23107a42",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "8947620f22a3a466acf21be03a61f28b5f9209696628283cb44c384b788c4bec",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "229bc2e33d76cef9549e8d929d4e32d263f4bc1958bc3bdd9e3ebfef21559f5a",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
-    "game/graphics/opengl_renderer/shaders/tie_wind.frag": "e090d25fd90f2e5ec1b957336a3c7b6e5c30e7987be3e9e3e7c2fd82fd7c0e46",
+    "game/graphics/opengl_renderer/shaders/tie_wind.frag": "a4eb11239678e214610efcd045fc9e3d05dc2a2fe8d4780dd9b2a7ede75848a0",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "19aa9c7b268b862c903ee06b49a10fe7efe30fc1cc37cfeadb318f946e45a612",
     "game/graphics/opengl_renderer/shaders/etie_base.frag": "8b4cba74fd5c3e513e4c517179d7cb8f16e50f65dfdd2a134052a49619c019b0",
     "out/jak3/fr3/wasstada.fr3": "a257b60089190029f7ba2968192fe9c77e56714181f25599b3791dd95fc322ec",
@@ -320,7 +321,7 @@
     "out/jak3/fr3/waspala.fr3": "e37b276e28cea875eba5671071c8248ec7c1ef89a37c71dc58ffd0451f7c89ac",
     "out/jak3/iso/WASPALA.DGO": "9edaea731c4941aa9fa223db7ff21379295fe94c3329707f6523a88ef076127b",
     "game/graphics/opengl_renderer/shaders/generic.frag": "d1a30734fddb01574b699f8c1f12a44b3bb92abc87e86e9870418c9435fba512",
-    "game/graphics/opengl_renderer/shaders/merc2.frag": "8a5619f0586b5a95b13b78a23cfda57fe2f9489e5cdad84a113aa416b84d17b2",
+    "game/graphics/opengl_renderer/shaders/merc2.frag": "47e3e5ac4525f6a8e2fbdaecb970b1e5cc88043810394eb112ec3eee62e02228",
     "game/graphics/opengl_renderer/shaders/liquid_bloom.vert": "85a2f798822e737c65e6edc20aa76828e7889139820b8d06cd199e5decda4576",
     "game/graphics/opengl_renderer/shaders/liquid_bloom.frag": "a0dc3ae39033599e3cecf42f62e36a9e30b7b36a772194092366d27c63e8288a",
     "game/graphics/opengl_renderer/shaders/water_spray.vert": "9bc77c92608fdf9ab368e520d66cccdf48dcccc9983ba0ff581b68c2b334b679",
@@ -336,11 +337,11 @@
     "game/graphics/opengl_renderer/shaders/fire_embers.vert": "503e270a77de4af9c6f04f4ea6d95d9787ea3bb8c2d587dd91d61ea71220f445",
     "game/graphics/opengl_renderer/shaders/fire_embers.frag": "26413440dfffc4d7623c7cca911d8cb92947e3bd6a6f63550230f809b526c047",
     "game/graphics/opengl_renderer/shaders/shrub.vert": "d330e0429e955eb5da06a96277ff155341b93d063b5d9631c37f2e88a59e4cfc",
-    "game/graphics/opengl_renderer/shaders/shrub.frag": "fc5aa62724a06142af2a0691001e140bf03e3faa53e27ceceef858f243bc035d",
+    "game/graphics/opengl_renderer/shaders/shrub.frag": "3949c459749cb30ec247c4e09228ee9de6a5f08fa8f6aca6bebe9e34a01044d8",
     "game/graphics/opengl_renderer/shaders/ocean_common.frag": "ca7daf116835a7d6d672e4b855061e6b9dd43a304ab501a4835278d692afc6a6",
     "game/graphics/opengl_renderer/shaders/direct_basic_textured.frag": "65b9bd704200df99ea4b652754555f54e26a710dd6da3f273c8d7aa47811f4ae",
     "game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert": "0069beea7c286eb3769e732bbe60cd3620aa517d7594b43a7a0aff8a9634e97c",
-    "game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag": "9f2cf6d553e61ad8306d199bbcc5bab51c02cadadb92f732c90a64cf7344ac10",
+    "game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag": "a242d4caf58ba2ed05844276e6e0b8f0f2534bc9e6c19dcd5a9f3cfb68de638b",
     "game/graphics/opengl_renderer/shaders/ocean_underwater.vert": "88459cbc1824b6cf6a65dbc9fd8654122a92524a7c3bb099045971ad5bc15d2a",
     "game/graphics/opengl_renderer/shaders/ocean_underwater.frag": "368f500680b97d42083b06257fc180b46767dd08027d0820d3d685f59c4b6f0b",
     "game/graphics/opengl_renderer/shaders/coast_spray.vert": "703350e8da29ff342278ff14879033014920d7b19c8b5432d832b278efe1f971",
@@ -426,7 +427,7 @@
     "game/graphics/opengl_renderer/shaders/modern_clouds.vert": "96bb93d037c1ae704974140e27d39a6c9dff877224c8c4bb65c6956d25c4d3ad",
     "game/graphics/opengl_renderer/shaders/modern_clouds.frag": "fd390a0625f5096c7e4752738a37318c5238088a17b1bb6efff035628c44b54b",
     "game/graphics/opengl_renderer/shaders/modern_weather_fog.vert": "488f0780da18b1b28c4725e7f2566d10ca036e3fd1da0f2bfb94616469bfbb1c",
-    "game/graphics/opengl_renderer/shaders/modern_weather_fog.frag": "b08991579ccee2e9ceaef9b197acd0c66a4155653b4882b126b07ce9316a9639",
+    "game/graphics/opengl_renderer/shaders/modern_weather_fog.frag": "7b2e6e09b3ef49ac1bb6f36f54ffbc5a33f5578f00b9d5fcab9e22a6ba2aa9a8",
     "game/graphics/opengl_renderer/shaders/modern_weather_particles.vert": "c3599b566100f4d480e259149bf0c6292c469e65b626039e3d53f47acdd3c761",
     "game/graphics/opengl_renderer/shaders/modern_weather_particles.frag": "ddff1aff9cd756033e56095ddbfafe89a6481963fad41d416f7695e14321e711",
     "game/graphics/opengl_renderer/shaders/fountain_mist.vert": "c97d672e7b6879ba5679bd2acac1ce317c4f9f5121e07a972e355bf4d7b5bef0",
@@ -611,7 +612,8 @@
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "60c00edaac329acdc2464d719448fb1cc9712c0f3a5bf0f022b3e913468dfc1f",
     "game/graphics/opengl_renderer/shaders/stone_city.glsl": "3b289f1065895c6f87d0968b6d71252753af056660a083df92e7809ab9ed98d8",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6",
-    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4"
+    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4",
+    "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -918,6 +920,7 @@
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fb7fcc8f9208e8192496e9fdd3a6d47beac9d3494ad26424758d3dbd8a773d19",
     "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843",
-    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008"
+    "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008",
+    "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "f3e08b6441f573d6bc4d414aa21096d36bfb9a7e610fc0bc478e2fe30b2d3783"
   }
 }

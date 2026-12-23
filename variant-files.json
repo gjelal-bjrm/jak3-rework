@@ -302,6 +302,7 @@
   "out/jak3/iso/RAILA.DGO",
   "game/graphics/opengl_renderer/shaders/materials_v2.glsl",
   "game/graphics/opengl_renderer/shaders/lava_v2.glsl",
+  "game/graphics/opengl_renderer/shaders/lava_rock.glsl",
   "game/graphics/opengl_renderer/shaders/water_v2.glsl",
   "game/graphics/opengl_renderer/shaders/post_processing.frag"
 ]

@@ -1,0 +1,224 @@
+From 682740c97c5dd48b9dc8e6b526529b187432e0fa Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:27:19 +0100
+Subject: [PATCH] Storm light on props, basalt lava rocks (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/ModernShadows.h |  2 ++
+ game/graphics/opengl_renderer/ModernWeather.h |  4 ++-
+ .../opengl_renderer/shaders/lava_rock.glsl    | 31 +++++++++++++++++++
+ .../opengl_renderer/shaders/merc2.frag        |  2 ++
+ .../shaders/modern_ocean_surface.frag         |  2 +-
+ .../shaders/modern_weather_fog.frag           | 10 +++++-
+ .../opengl_renderer/shaders/shrub.frag        |  9 ++++++
+ .../opengl_renderer/shaders/tfrag3.frag       |  3 ++
+ .../opengl_renderer/shaders/tie_wind.frag     |  3 ++
+ 9 files changed, 63 insertions(+), 3 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/lava_rock.glsl
+
+diff --git a/game/graphics/opengl_renderer/ModernShadows.h b/game/graphics/opengl_renderer/ModernShadows.h
+index db05617e..deb5ed99 100644
+--- a/game/graphics/opengl_renderer/ModernShadows.h
++++ b/game/graphics/opengl_renderer/ModernShadows.h
+@@ -31,6 +31,8 @@ inline void shadow_bind(GLuint program) {
+   glUniform1i(glGetUniformLocation(program, "shadow_map"), 29);   // toujours : pas de conflit avec l'unite 0
+   const bool on = ShadowState::valid && ShadowState::strength > .01f;
+   glUniform1i(glGetUniformLocation(program, "shadow_on"), on ? 1 : 0);
++  { std::lock_guard<std::mutex> guard(WeatherState::mutex);   // personnages et objets mouilles par la pluie
++    glUniform1f(glGetUniformLocation(program, "weather_wet"), WeatherState::wetness * WeatherState::outdoor); }
+   if (!on) return;
+   glUniformMatrix4fv(glGetUniformLocation(program, "shadow_matrix"), 1, GL_FALSE, ShadowState::matrix);
+   glUniform1f(glGetUniformLocation(program, "shadow_strength"), ShadowState::strength);
+diff --git a/game/graphics/opengl_renderer/ModernWeather.h b/game/graphics/opengl_renderer/ModernWeather.h
+index 8b8ead08..524a7bdc 100644
+--- a/game/graphics/opengl_renderer/ModernWeather.h
++++ b/game/graphics/opengl_renderer/ModernWeather.h
+@@ -109,7 +109,8 @@ class ModernWeather {
+     // ville de Spargus : meme brume de profondeur, plus legere (hors arene, qui a sa brume de lave)
+     if (ModernOcean::level_loaded(state, "wascity"))
+       desert = std::max(desert, .65f * (1.f - arena) * (1.f - std::clamp(fog + sand, 0.f, 1.f) * .6f) * outdoor);
+-    if (rain < .01f && snow < .01f && sand < .01f && fog < .01f && arena < .01f && desert < .01f) return;
++    const float gloom = p.darkness * outdoor * m_day;
++    if (gloom < .01f && rain < .01f && snow < .01f && sand < .01f && fog < .01f && arena < .01f && desert < .01f) return;
+     hot_reload();
+ 
+     GLint program, old_vao, depth_func, old_active, viewport[4];
+@@ -166,6 +167,7 @@ class ModernWeather {
+       glUniform1f(glGetUniformLocation(id, "wx_heat"), heat);
+       glUniform1f(glGetUniformLocation(id, "wx_dsky"), desert_sky);
+       glUniform1f(glGetUniformLocation(id, "wx_day"), m_day);
++      glUniform1f(glGetUniformLocation(id, "wx_gloom"), gloom);
+       glDrawArrays(GL_TRIANGLES, 0, 3);
+     }
+ 
+diff --git a/game/graphics/opengl_renderer/shaders/lava_rock.glsl b/game/graphics/opengl_renderer/shaders/lava_rock.glsl
+new file mode 100644
+index 00000000..6cc49a25
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/lava_rock.glsl
+@@ -0,0 +1,31 @@
++// Rochers poses sur la lave de l'arene (surface a 10,4 m) : basalte noir et poreux, brulant au ras de la lave.
++// Remplace la pierre rose lisse d'origine ; plus haut (12 a 16 m), fondu vers le gres des falaises.
++float lavaRockAmount(vec3 P) {
++  float radial = 1. - smoothstep(92., 108., length(P.xz - vec2(2324.2, -446.8)));
++  float edge = palaceNoiseGradient(P * .55).x * 2.2 + palaceNoiseGradient(P * 1.9 + 7.).x * .8;
++  return radial * smoothstep(4., 7., P.y) * (1. - smoothstep(11.2, 14.6, P.y - edge));
++}
++vec3 lavaRock(vec3 color, vec3 P, vec3 N) {
++  float amount = lavaRockAmount(P);
++  if (amount <= 0.) return color;
++  float foot = max(length(dFdx(P)), length(dFdy(P)));
++  vec4 a = palaceNoiseGradient(P * 1.3), b = palaceNoiseGradient(P * 4.1 + 3.), c = palaceNoiseGradient(P * 13. + 9.);
++  float kb = 1. - smoothstep(.08, .30, foot), kc = 1. - smoothstep(.025, .09, foot);
++  vec3 g = a.yzw * .34 + b.yzw * .30 * kb + c.yzw * .20 * kc;
++  vec3 n = normalize(N - (g - N * dot(g, N)));
++  float grain = .5 * a.x + .3 * mix(.5, b.x, kb) + .2 * mix(.5, c.x, kc);
++  float pores = kc * smoothstep(.70, .82, palaceNoiseGradient(P * 21. + 4.).x);
++  vec3 rock = mix(vec3(.070, .058, .054), vec3(.215, .180, .160), grain * grain * 1.5) * (1. - .6 * pores);
++  rock = mix(rock, vec3(.24, .115, .065), .45 * smoothstep(.56, .78, a.x));            // oxydes de fer
++  float sun = max(dot(n, normalize(vec3(.50, .814, .296))), 0.), sky = n.y * .5 + .5;
++  vec3 lit = rock * (vec3(.42, .40, .42) + vec3(.55, .56, .60) * sky + vec3(1.20, 1.02, .76) * sun);
++  // chaleur : lueur venue d'en bas, et fissures incandescentes qui montent de la lave
++  float h = max(P.y - 10.4, 0.);
++  lit += rock * vec3(3.4, .85, .14) * exp(-h / 1.2) * smoothstep(.75, -.4, N.y);
++  float ridge = abs(palaceNoiseGradient(P * 1.05 + 21.).x - .5) + .35 * abs(b.x - .5) * kb;
++  float side = 1. - smoothstep(.35, .85, N.y);                                        // le dessus a refroidi
++  float crack = (1. - smoothstep(.006, .034, ridge)) * (.35 + .65 * side);
++  lit += vec3(1.25, .30, .045) * crack * exp(-h / .75);
++  lit += vec3(.85, .17, .02) * exp(-h / .22) * side;                                    // pied rougi
++  return mix(color, lit, amount);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/merc2.frag b/game/graphics/opengl_renderer/shaders/merc2.frag
+index 0ad49440..5f8b3ba8 100644
+--- a/game/graphics/opengl_renderer/shaders/merc2.frag
++++ b/game/graphics/opengl_renderer/shaders/merc2.frag
+@@ -414,6 +414,7 @@ vec3 shadeModernWater(vec3 P, vec3 geometricNormal, vec4 legacyTexture) {
+ }
+ 
+ uniform float weather_day;
++uniform float weather_wet;
+ #include "water_v2.glsl"
+ 
+ void main() {
+@@ -459,6 +460,7 @@ void main() {
+     float shade = (1. - mercSunVisibility(merc_world)) * shadow_strength;
+     color.rgb *= mix(vec3(1.), vec3(.70, .73, .81), shade);
+   }
++  color.rgb *= mix(1., .80, weather_wet);   // mouille : plus sombre, comme le decor autour
+   // remaster : lampe (phare, voyant) : elle brille par elle-meme, sans ombre ni eclairage ; centre presque blanc
+   if (merc_emissive != 0 && gfx_hack_no_tex == 0) {
+     vec3 t = texture(tex_T0, vtx_st).rgb * 2.;
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index 20c51c03..d04e5d5e 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -542,7 +542,7 @@ vec3 shadeModernOcean() {
+   body+=ocean_shallow*afar*(.07+.045*gusts)*ocean_day*(1.-ocean_gloom*.7);
+   body*=mix(vec3(.75,.88,1.35),vec3(1.),ocean_day);                                         // la nuit, l'eau ne luit pas d'elle-meme
+   // Ciel d'orage : eau plus sombre et plus grise
+-  body*=mix(1.,.62,ocean_gloom);
++  body*=mix(1.,.80,ocean_gloom);   // (le voile de meteo assombrit deja toute la scene)
+   body=mix(body,vec3(dot(body,vec3(.3,.59,.11))),ocean_gloom*.35);
+   // Ombrage des ondulations : la face des vaguelettes tournee vers le soleil s'eclaire, l'autre s'assombrit.
+   // Sans cela, vue du dessus, l'eau devient un plan uni ou les vagues n'existent plus.
+diff --git a/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag b/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
+index 18c89f3e..cf1ee41b 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
+@@ -31,6 +31,7 @@ uniform float wx_arena_level;       // m : niveau de la lave
+ uniform float wx_desert;            // 0..1 : brume chaude du desert (perspective aerienne facon Genshin)
+ uniform float wx_heat;              // 0..1 : air chaud du desert en plein jour (ondulation des lointains, mirage)
+ uniform float wx_dsky;             // 0..1 : ciel du desert (pas la ville : ses nuages restent intacts)
++uniform float wx_gloom;           // 0..1 : jour couvert, le soleil ne passe plus (tout le decor baisse ensemble)
+ uniform float wx_day;              // 0..1 : soleil assez haut (pas d'effet a l'aube, au couchant ni la nuit)
+ 
+ bool skyDepth(float d){const float s=1./16777215.;return d<=1.5*s||abs(d-400.*s)<=1.5*s;}
+@@ -98,7 +99,14 @@ void main(){
+     float hz=1.-smoothstep(0.,.25,e);
+     scene+=wx_dsky*dayF*hz*hz*.30*pow(mu0,4.)*vec3(1.,.90,.72);
+   }
+-  bool replace=heat||desertSky;
++  bool gloom=wx_gloom>.01&&!sky;
++  if(gloom){
++    if(!heat) scene=texture(tex_T25,uv).rgb;
++    float peak=max(scene.r,max(scene.g,scene.b)),lum=dot(scene,vec3(.2126,.7152,.0722));
++    vec3 dull=mix(scene,vec3(lum),.18)*vec3(.70,.73,.80);
++    scene=mix(scene,dull,wx_gloom*(1.-smoothstep(1.02,1.5,peak)));   // les flammes et les lampes percent la grisaille
++  }
++  bool replace=heat||desertSky||gloom;
+   // voile uniforme (1/m) : pluie ~ 2 km de visibilite, neige ~ 1 km
+   float haze=.00030*wx_fog+.0011*wx_rain+.0022*wx_snow;
+   float tauFog=haze*dist;
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 032f81e8..5f498921 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -140,6 +140,9 @@ vec3 genshinGrade(vec3 c) {
+   return c * (1. + .07 * k);
+ }
+ // GENSHIN_LOOK_END
++uniform float weather_wet;   // 0..1 : pierres et plantes mouillees par la pluie
++
++#include "lava_rock.glsl"
+ 
+ void main() {
+   if (gfx_hack_no_tex == 0) {
+@@ -152,6 +155,12 @@ void main() {
+     color = light * T0;
+     color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+     if (genshin_look > 0.) color.rgb = genshinGrade(color.rgb);
++    { vec3 fn = normalize(cross(dFdx(arena_world), dFdy(arena_world)));
++      color.rgb = lavaRock(color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn); }
++    if (weather_wet > .003) {
++      float wy = dot(color.rgb, vec3(.2126, .7152, .0722));
++      color.rgb = mix(color.rgb, vec3(wy), .22 * weather_wet) * mix(1., .58, weather_wet);
++    }
+     if (palace_material==4) color.a *= mix(.48,1.0,smoothstep(.36,.49,T0.a));
+   } else {
+     color = fragment_color;
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 3330c5fa..b8af1583 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1042,6 +1042,7 @@ vec3 interiorGrade(vec3 c) {
+   return c * (1. + .06 * k);
+ }
+ 
++#include "lava_rock.glsl"
+ float texture_vivid = 1.;   // purete de la couleur de la texture (vitre, voyant = 1 ; pierre = faible)
+ void main() {
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+@@ -1086,6 +1087,8 @@ void main() {
+     if (sand_ground >= 10) color.rgb = cityStone(base_light, arena_world, world_uv_normal, tex_coord.y);
+     else if (sand_ground != 0) color.rgb = citySand(base_light, arena_world, world_uv_normal);
+     else color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
++    { vec3 rn = world_uv_normal; if (dot(rn, cam_trans.xyz / 4096. - arena_world) < 0.) rn = -rn;
++      color.rgb = lavaRock(color.rgb, arena_world, rn); }
+     vec3 shadow_normal = dot(surface_normal, shadow_eye-arena_world) < 0. ? -surface_normal : surface_normal;
+     color.rgb = applySunShadow(color.rgb, arena_world, shadow_normal);   // ombres portees du soleil
+     if (palace_material==4) color.a *= mix(.48,1.0,smoothstep(.36,.49,T0.a));
+diff --git a/game/graphics/opengl_renderer/shaders/tie_wind.frag b/game/graphics/opengl_renderer/shaders/tie_wind.frag
+index a30086f0..5bcc6db3 100644
+--- a/game/graphics/opengl_renderer/shaders/tie_wind.frag
++++ b/game/graphics/opengl_renderer/shaders/tie_wind.frag
+@@ -157,6 +157,7 @@ vec3 shadePalaceMaterial(vec3 existing,vec3 albedo,vec3 p) {
+   return max(result,vec3(0));
+ }
+ // PALACE_MATERIAL_END
++uniform float weather_wet;   // 0..1 : feuillage mouille par la pluie
+ 
+ void main() {
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+@@ -165,6 +166,8 @@ void main() {
+     vec4 T0 = texture(tex_T0, tex_coord.xy);
+     color = vec4(arena_light, fragment_color.a) * T0;
+     color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
++    float wy = dot(color.rgb, vec3(.2126, .7152, .0722));
++    color.rgb = mix(color.rgb, vec3(wy), .28 * weather_wet) * mix(1., .60, weather_wet);
+     if (palace_material==4) color.a *= mix(.48,1.0,smoothstep(.36,.49,T0.a));
+   } else {
+     color = fragment_color/2;
+-- 
+2.54.0.windows.1
+
