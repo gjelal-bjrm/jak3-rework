@@ -8,10 +8,11 @@ if '--shaders' not in sys.argv:
     if r.returncode or 'FAILED' in r.stdout: sys.exit('\n'.join(l for l in (r.stdout + r.stderr).splitlines() if 'error' in l.lower())[:3000] or r.stderr[-2000:])
 close()
 src, dst = ROOT / 'engine-src' / S, ROOT / 'data' / S
-names = [f.name for f in src.iterdir() if f.is_file() and not ((dst / f.name).exists() and filecmp.cmp(f, dst / f.name, shallow=False))]
+ref = ROOT / 'variants/remaster' / S     # data/ contient la derniere variante lancee (parfois l'original) : ne pas s'y fier
+names = [f.name for f in src.iterdir() if f.is_file() and not ((ref / f.name).exists() and filecmp.cmp(f, ref / f.name, shallow=False))]
 listed = (ROOT / 'variant-files.json').read_text(encoding='utf-8')
 names = [n for n in names if f'{S}/{n}' in listed]
 for n in names: shutil.copy2(src / n, dst / n)          # tout copier d'abord : la synchronisation verifie l'ensemble
-for n in names: subprocess.run([sys.executable, 'sync_variant.py', f'{S}/{n}'], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+if names: subprocess.run([sys.executable, 'sync_variant.py', *(f'{S}/{n}' for n in names)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 print('shaders :', ', '.join(names) or 'aucun')
 if '--shaders' not in sys.argv: subprocess.run([sys.executable, 'update_runtime.py'], cwd=ROOT, check=True)

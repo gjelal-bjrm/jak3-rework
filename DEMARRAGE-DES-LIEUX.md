@@ -45,3 +45,8 @@ vérifie alors qu'il flotte à cette hauteur.
 4. Contrôler avec les deux vérifications de la règle 2.
 
 Résultats de tous les contrôles : `qa/demarrages.txt`.
+
+## Faire marcher Jak pendant un test
+
+`python qa_marche.py <lieu> <nom> [--dir 160] [--force 0.5] [--duree 3] [--hour 22] [--ouvert]` lance le lieu, tient le stick
+dans le moteur (ni clavier, ni focus de fenêtre) et prend deux images : pendant et après la marche.

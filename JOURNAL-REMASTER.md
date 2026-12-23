@@ -402,3 +402,23 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
    personnages, des meubles et des pièces, profondeur, lumière chaude crédible.
 4. **Formes et structures** : échafaudages de l'arène d'abord, puis le reste de l'arène, puis les autres lieux. Remodeler
    en mieux (logique, propre, beau) sans dénaturer le jeu ; les textures seules ne suffisent pas.
+
+### 24. Sable vivant (23/12)
+
+- Rides basses et douces à la place des lignes de 20 cm « gravées dans la roche ». Grumeaux et grains visibles de près.
+- **Empreintes** de Jak : creux et bourrelet, posées au moment où le pied s'arrête, effacées par le vent en 75 s. Grains et
+  petit nuage soulevés. Vu dans l'intro, le grand désert et la ville, de jour ; en ville aussi de nuit.
+- Paillettes : points d'un pixel au lieu de gros losanges blancs.
+- Le jeu déclare une partie du sable du désert « métal » : c'est le shader du sable qui décide où une empreinte se voit.
+- Intro : la mer d'origine flottait à l'horizon, au-dessus du sable (la fameuse bande vert sombre). Retirée. Ciel de jour en
+  dégradé d'azur, désert prolongé jusqu'à l'horizon.
+- Reste : traces des véhicules, empreintes des autres personnages, intro de nuit, cailloux d'origine trop colorés sous les pas.
+
+### 25. Ville de Spargus : sol, murs, dalles, roche rouge (23/12)
+
+- Les textures « HD » du sol et des murs étaient celles de 2004 agrandies (pixels visibles, motif répété). Remplacées par des
+  matières calculées en mètres, sans répétition : sable, enduit écaillé sur maçonnerie, dalles usées, grès rouge en strates.
+- Fichiers : `sand_city.glsl`, `stone_city.glsl`, liste des textures concernées dans `PalaceMaterials.h` (`city_ground`).
+- Charge graphique au marché : 71 % avant, 80 % après (fréquence maximale de la carte).
+- Comparaison en jeu : `pc-remaster-lighting 24583` = anciens sable et murs, `7` = nouveaux.
+- Reste : métaux et bois de la ville, toits, contrôle de nuit des nouveaux murs, puis intérieurs des maisons.
