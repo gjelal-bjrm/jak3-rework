@@ -31,7 +31,7 @@ GEOMETRY = {
     'wasstada': {'base': AO / 'wasstada-before-objects.fr3',
                  'patches': [AO / 'braziers-patch.json', AO / 'spikes-patch.json',
                              ROOT / 'arena-remaster/rocks/rocks-patch.json', ROOT / 'arena-remaster/uv/uv-patch-wasstada.json']},
-    'wasstadb': {'base': AO / 'wasstadb-before-textures.fr3', 'patches': [ROOT / 'arena-remaster/uv/uv-patch-wasstadb.json']},
+    'wasstadb': {'base': AO / 'wasstadb-before-textures.fr3', 'patches': [ROOT / 'arena-remaster/scaffolds/uv-rest.json', ROOT / 'arena-remaster/scaffolds/scaffolds-patch.json']},
     'wasstadc': {'base': AO / 'wasstadc-before-textures.fr3', 'patches': []},
 }
 # patchs de geometrie ajoutes par les chantiers suivants (ville, desert...) : fichier registre
@@ -135,6 +135,7 @@ def main(args):
                 assert k not in seen, ('remplacements qui se chevauchent', level, p)
                 seen.add(k)
             patch['remove'] += part['remove']; patch['add'] += part['add']
+            patch.setdefault('add_bin', []).extend(part.get('add_bin', []))
             for t in part.get('new_textures', []):             # textures neuves (ex. folioles des palmiers)
                 if all(x['name'] != t['name'] for x in patch.setdefault('new_textures', [])): patch['new_textures'].append(t)
             del part

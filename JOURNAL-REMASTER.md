@@ -435,3 +435,18 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
 - Pierraille du sol en traînées au lieu d'un semis de points ; strates rouges continues d'une face à l'autre.
 - Contrôlé : entrée de ville et marché (jour, nuit), désert, arène. Chambres et cuisines pas encore vues de près.
 
+### 27. Échafaudages de l'arène redessinés (23/12)
+
+- Les 14 pièces de `wasstadb` (1 990 exemplaires) sont **remodelées** aux mêmes appuis et encombrements : poteaux équarris
+  cerclés de fer, faisceaux liés par des cordages, contreventements boulonnés, toles ondulées en vraie géométrie sur cadre,
+  parois en plaques rivetées, piles gainées, plancher en tôle striée, passerelles en madriers. Collisions inchangées.
+- Fichiers : `arena-remaster/scaffolds/` (`kit.py` atelier, `pieces.py` dessins, `apply.py` pose, `views.py` aperçu).
+  Refaire : `apply.py` (Python de Blender) puis `python remaster-build/build.py wasstadb`.
+- Matières neuves : `materials-v2/author_arena.py` (bois, tôle, acier peint, rouille, tôle striée, fer, corde) ; elles
+  reçoivent maintenant le soleil et les ombres (`mv2_outdoor`).
+- Pont : format compact `add_bin` (1,5 million de triangles en 79 Mo au lieu de plusieurs Go de texte).
+- **Carte d'ombre redessinée seulement si nécessaire** (caméra 6 m, soleil 0,1 degré, niveau chargé) au lieu de chaque image.
+  Charge graphique : arène 90 -> 57 %, marché 80 -> 61 %. Mesure : `python qa/gpu.py`.
+- Seul le niveau de détail 0 (celui du jeu par défaut) est refait. Lances et échelles gardées d'origine.
+- Reste dans l'arène : tribunes, trône, trappes, lave, colonnes turquoise mal plaquées au loin.
+

@@ -2,7 +2,7 @@
   "base": "OpenGOAL v0.3.6",
   "revision": "Prototype liquides V3",
   "runtime": "runtime/liquids-v3/gk.exe",
-  "sha256": "45080e744623aa4d257eb2bdcf7e37ece65e363305a34a093479aa272834480c",
+  "sha256": "aefb1d45d48fd592a3e2f9180310fd63c2bdbce0ad52bf3cca6fd2db3c1c1173",
   "routes": {
     "arena": "0426e05916013ab156a4a135c4e02bea28654b11ba855ecdc4fb594419b88ba2",
     "palace": "7ad97dbd3ef644714147940ce4814eb06fffbbe08f327cba7629533362dd58b4"

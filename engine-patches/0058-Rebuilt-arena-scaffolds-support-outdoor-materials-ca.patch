@@ -1,0 +1,220 @@
+From dbad051f61214436e1fa4bb60eee861076dc0540 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:22:04 +0100
+Subject: [PATCH] Rebuilt arena scaffolds support, outdoor materials, cached
+ shadow map (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/ModernShadows.h | 19 +++++++++
+ .../background/PalaceMaterials.h              |  8 +++-
+ .../opengl_renderer/shaders/etie_base.frag    |  2 +
+ .../opengl_renderer/shaders/materials_v2.glsl | 12 ++++++
+ .../opengl_renderer/shaders/tfrag3.frag       |  5 +++
+ tools/palace_mesh_bridge.cpp                  | 40 +++++++++++++++++++
+ 6 files changed, 85 insertions(+), 1 deletion(-)
+
+diff --git a/game/graphics/opengl_renderer/ModernShadows.h b/game/graphics/opengl_renderer/ModernShadows.h
+index 3cdeab9f..db05617e 100644
+--- a/game/graphics/opengl_renderer/ModernShadows.h
++++ b/game/graphics/opengl_renderer/ModernShadows.h
+@@ -75,6 +75,23 @@ class ModernShadows {
+ 
+     // matrices : lumiere orthographique centree sur la camera, calee sur la grille des texels (pas de scintillement)
+     const float cx = state->camera_pos[0] / 4096.f, cy = state->camera_pos[1] / 4096.f, cz = state->camera_pos[2] / 4096.f;
++    // le decor ne bouge pas : la carte n'est redessinee que si la camera a change de zone (6 m), si le soleil a tourne
++    // de 0,1 degre ou si un niveau est arrive / parti (auparavant a chaque image : un tiers du temps de la carte)
++    std::vector<u64> levels;
++    for (const auto* level : state->loader->get_in_use_levels())
++      if (level && level->level) {
++        levels.push_back(level->load_id); levels.push_back(level->tfrag_vertex_data[0].size()); levels.push_back(level->tie_data[0].size());
++      }
++    const float dx = cx - m_drawn[0], dy = cy - m_drawn[1], dz = cz - m_drawn[2];
++    const float turn = sun[0] * m_drawn_sun[0] + sun[1] * m_drawn_sun[1] + sun[2] * m_drawn_sun[2];
++    if (dx * dx + dy * dy + dz * dz < 36.f && turn > .9999985f && levels == m_drawn_levels) {
++      GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
++      glActiveTexture(GL_TEXTURE29); glBindTexture(GL_TEXTURE_2D, m_depth); glActiveTexture(active);
++      ShadowState::eye[0] = cx; ShadowState::eye[1] = cy; ShadowState::eye[2] = cz;
++      ShadowState::strength = strength; ShadowState::valid = true;
++      return;
++    }
++    m_drawn = {cx, cy, cz}; m_drawn_sun = sun; m_drawn_levels = levels;
+     float up[3] = {0.f, 1.f, 0.f};
+     if (std::abs(sun[1]) > .98f) { up[1] = 0.f; up[2] = 1.f; }
+     float f[3] = {-sun[0], -sun[1], -sun[2]};                       // direction de visee (vers le sol)
+@@ -169,6 +186,8 @@ class ModernShadows {
+   }
+ 
+  private:
++  std::array<float, 3> m_drawn{1e9f, 1e9f, 1e9f}, m_drawn_sun{};
++  std::vector<u64> m_drawn_levels;
+   using Key = std::tuple<u64, int, size_t>;
+   struct TreeCache {
+     GLuint vao = 0, own_ibo = 0;
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index bdd9e61b..890599f5 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -62,7 +62,7 @@ class PalaceMaterials {
+         m_v2[i].grain = find(std::string("mv2-grain-") + family); m_v2[i].macro = find(std::string("mv2-macro-") + family);
+         m_v2[i].env = find(std::string("mv2-env-") + family);
+         if (m_v2[i].grain < 0 || m_v2[i].macro < 0 || m_v2[i].env < 0) continue;
+-        m_v2[i].mode = lamp ? 2 : 1; m_has_v2 = true;
++        m_v2[i].mode = lamp ? 2 : 1; m_has_v2 = true; m_v2[i].outdoor = std::string(family) == "arena";
+       }
+       if (m_has_v2) lg::info("Materiaux v2 [{}] : {} textures avec cartes de matiere", level.level_name,
+                              std::count_if(m_v2.begin(), m_v2.end(), [](const V2& v) { return v.mode != 0; }));
+@@ -118,6 +118,11 @@ class PalaceMaterials {
+         glActiveTexture(GL_TEXTURE0);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        if (v2->outdoor) {   // matieres repetees en metres, meme si le dessin d'origine bloquait la repetition
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++        }
++        glUniform1f(glGetUniformLocation(program, "mv2_outdoor"), v2->outdoor ? 1.f : 0.f);
+         glUniform4f(glGetUniformLocation(program, "mv2_world"), v2->grain_tile, v2->macro_tile, 1.f, 1.f);
+         glUniform3f(glGetUniformLocation(program, "mv2_eye"), state->camera_pos[0] / 4096.f,
+                     state->camera_pos[1] / 4096.f, state->camera_pos[2] / 4096.f);
+@@ -291,6 +296,7 @@ class PalaceMaterials {
+   struct V2 {
+     int mode = 0, normal = -1, matter = -1, grain = -1, macro = -1, env = -1;
+     float grain_tile = 1.f, macro_tile = 8.f;
++    bool outdoor = false;            // famille de plein air (arene) : soleil, ombres portees
+   };
+   std::vector<V2> m_v2;
+   bool m_has_v2 = false;
+diff --git a/game/graphics/opengl_renderer/shaders/etie_base.frag b/game/graphics/opengl_renderer/shaders/etie_base.frag
+index a52bec1e..173ad10c 100644
+--- a/game/graphics/opengl_renderer/shaders/etie_base.frag
++++ b/game/graphics/opengl_renderer/shaders/etie_base.frag
+@@ -158,6 +158,8 @@ vec3 shadePalaceMaterial(vec3 existing,vec3 albedo,vec3 p) {
+ }
+ // PALACE_MATERIAL_END
+ 
++uniform float weather_day;
++uniform vec3 weather_sun_dir;
+ #include "materials_v2.glsl"
+ 
+ void main() {
+diff --git a/game/graphics/opengl_renderer/shaders/materials_v2.glsl b/game/graphics/opengl_renderer/shaders/materials_v2.glsl
+index a2dc981d..34253542 100644
+--- a/game/graphics/opengl_renderer/shaders/materials_v2.glsl
++++ b/game/graphics/opengl_renderer/shaders/materials_v2.glsl
+@@ -18,6 +18,7 @@ uniform vec4 mv2_world;          // metres par repetition du grain fin, de la va
+ uniform vec3 mv2_eye;            // camera (m)
+ uniform float mv2_time;
+ uniform int mv2_light_count;
++uniform float mv2_outdoor;       // 1 : lieu a ciel ouvert (soleil, lueur de la lave), 0 : lieu ferme
+ uniform vec4 mv2_light_a[24];    // extremite A du tube (m), portee
+ uniform vec4 mv2_light_b[24];    // extremite B, demi-epaisseur
+ uniform vec3 mv2_light_colour[24];
+@@ -145,6 +146,17 @@ vec3 mv2Surface(vec4 T0, vec3 baked, vec2 uv, vec3 P, vec3 Ng) {
+   // lampes : la lumiere precalculee sert d'ombre (un endroit que le jeu laisse noir ne recoit pas de reflet)
+   float vis = smoothstep(.03, .30, mv2Luma(baked)) * mix(.5, 1., ao);
+   vec3 lights = mv2Lights(P, N, V, albedoLin, mix(rough, max(rough, .62), graze), metal, 0.) * vis;
++  if (mv2_outdoor > 0.) {
++    // plein air : le soleil dessine le relief (ecart entre la surface fine et la face lisse) et fait briller le metal
++    vec3 L = normalize(weather_sun_dir), H = normalize(L + V);
++    float nl = max(dot(N, L), 0.), ngl = max(dot(Ng, L), 0.);
++    base *= clamp((.42 + .85 * nl) / (.42 + .85 * ngl), .45, 1.7);
++    float a2 = max(rough * rough, .06); a2 *= a2;
++    float nh = max(dot(N, H), 0.), den = nh * nh * (a2 - 1.) + 1.;
++    vec3 fs = f0 + (1. - f0) * pow(1. - max(dot(V, H), 0.), 5.);
++    base += min(a2 / (3.14159 * den * den) * .25, 1.2) * fs * nl * smoothstep(0., .15, ngl) * bakedLin * weather_day * .9 * ao;
++    env *= .55;
++  }
+   vec3 c = base + env + lights + albedoLin * bakedLin * mat.b * 3.;
+   return mv2Gam(mv2Tone(c));
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 8993975d..256bec3d 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1036,6 +1036,11 @@ void main() {
+       color = vec4(mv2_mode == 2 ? mv2Lamp(arena_light, tex_coord.xy, arena_world, world_uv_normal)
+                                  : mv2Surface(T0, arena_light, tex_coord.xy, arena_world, world_uv_normal),
+                    fragment_color.a * T0.a);
++      if (mv2_outdoor > 0.) {
++        vec3 sn = dot(surface_normal, shadow_eye - arena_world) < 0. ? -surface_normal : surface_normal;
++        color.rgb = applySunShadow(color.rgb, arena_world, sn);
++        color.rgb = weatherSurface(color.rgb, arena_light, arena_world, surface_normal);
++      }
+     } else {
+       vec3 base_light = genshin_look > 0. ? genshinLight(arena_light) : arena_light;
+       if (interior_look > 0.) base_light = interiorLight(base_light);
+diff --git a/tools/palace_mesh_bridge.cpp b/tools/palace_mesh_bridge.cpp
+index e1090658..424f0143 100644
+--- a/tools/palace_mesh_bridge.cpp
++++ b/tools/palace_mesh_bridge.cpp
+@@ -6,6 +6,7 @@
+ #include <map>
+ #include <set>
+ #include <cmath>
++#include <cstring>
+ #include "common/custom_data/pack_helpers.h"
+ #include "common/texture/texture_slots.h"
+ #include <type_traits>
+@@ -408,6 +409,23 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+       for(const auto& face:patch.at("add"))
+         if(face.value("tree_type",std::string("tie"))==type && face.at("geom")==geom && face.at("tree")==ti)
+           additions[{face.at("draw").get<size_t>(),face.at("group").get<size_t>()}].push_back(face);
++      // « add_bin » : geometrie deja indexee (sommets partages, une seule couleur native par sommet) ; un enregistrement
++      // par (dessin, groupe, texture) : u32 draw,group,texture,nv,ni ; nv x {3f p, 2f uv, 3f n, u32 couleur} ; ni x u32
++      struct BinBlock{int texture;std::vector<std::array<float,8>> v;std::vector<u32> color,index;};
++      std::map<std::pair<size_t,size_t>,std::vector<BinBlock>> bin_additions;
++      if(tie&&patch.contains("add_bin"))for(const auto& bin:patch.at("add_bin"))if(bin.at("geom")==geom&&bin.at("tree")==ti) {
++        const auto raw=file_util::read_binary_file(bin.at("file").get<std::string>());size_t at=0;
++        auto take=[&](void* out,size_t n){if(at+n>raw.size())throw std::runtime_error("Truncated binary geometry");std::memcpy(out,raw.data()+at,n);at+=n;};
++        while(at<raw.size()) {
++          u32 head[5];take(head,20);BinBlock block;block.texture=texture_ids.at(bin.at("textures").at(head[2]).get<std::string>());
++          block.v.resize(head[3]);block.color.resize(head[3]);block.index.resize(head[4]);
++          for(u32 i=0;i<head[3];i++){take(block.v[i].data(),32);take(&block.color[i],4);}
++          take(block.index.data(),size_t(head[4])*4);
++          for(u32 i:block.index)if(i>=head[3])throw std::runtime_error("Binary geometry index out of range");
++          for(u32 c:block.color)if(c>=tree.colors.color_count)throw std::runtime_error("Binary geometry colour out of range");
++          bin_additions[{head[0],head[1]}].push_back(std::move(block));
++        }
++      }
+       if(remove.empty())return;
+       tree.unpack();
+       const size_t original_vertex_count=tree.unpacked.vertices.size();
+@@ -504,6 +522,7 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+         bool touched=false;
+         for(const auto& r:remove)if(r.first==di)touched=true;
+         for(const auto& a:additions)if(a.first.first==di)touched=true;
++        for(const auto& a:bin_additions)if(a.first.first==di)touched=true;
+         if(!touched)continue;
+         auto& draw=draws[di];std::vector<u32> replacement;
+         size_t offset=draw.unpacked.idx_of_first_idx_in_full_buffer;
+@@ -559,6 +578,27 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+             }
+             ++added_triangles;
+           }
++          if constexpr(tie)for(const auto& block:bin_additions[{di,gi}]) {
++            const u32 first=u32(tree.packed_vertices.color_indices.size());
++            for(size_t i=0;i<block.v.size();i++) {
++              const auto& s=block.v[i];tfrag3::PackedTieVertices::Vertex v{};
++              v.x=s[0]*4096.f;v.y=s[1]*4096.f;v.z=s[2]*4096.f;v.s=s[3];v.t=s[4];
++              v.nx=s8(std::lround(s[5]*127.f));v.ny=s8(std::lround(s[6]*127.f));v.nz=s8(std::lround(s[7]*127.f));v.r=v.g=v.b=v.a=128;
++              tree.packed_vertices.vertices.push_back(v);tree.packed_vertices.color_indices.push_back(u16(block.color[i]));
++            }
++            auto key=std::make_pair(di,block.texture);auto found=material_draws.find(key);
++            if(found==material_draws.end()) {
++              tfrag3::StripDraw target=draw;target.runs.clear();target.plain_indices.clear();target.num_triangles=0;target.tree_tex_id=block.texture;
++              for(auto& g:target.vis_groups){g.num_inds=0;g.num_tris=0;}
++              found=material_draws.emplace(key,std::move(target)).first;
++            }
++            auto& target=found->second;const u32 count=u32(block.index.size()/3);
++            for(size_t i=0;i+2<block.index.size();i+=3) {
++              for(int k=0;k<3;k++)target.plain_indices.push_back(first+block.index[i+k]);
++              if(tree.use_strips)target.plain_indices.push_back(UINT32_MAX);
++            }
++            target.vis_groups[gi].num_inds+=count*(tree.use_strips?4:3);target.vis_groups[gi].num_tris+=count;target.num_triangles+=count;added_triangles+=count;
++          }
+           group.num_inds=replacement.size()-start;
+           group.num_tris=group.num_inds/(tree.use_strips?4:3);
+           draw.num_triangles+=group.num_tris;offset+=old_count;
+-- 
+2.54.0.windows.1
+

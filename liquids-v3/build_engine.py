@@ -11,7 +11,7 @@ env = {key.upper(): value for key, value in os.environ.items()}
 env['CL'] = '/MP6'
 with (ROOT / 'liquids-v3/build-engine.log').open('w', encoding='utf-8') as log:
     result = subprocess.run([str(CMAKE), '--build', str(ROOT / 'engine-build'),
-                             '--config', 'Release', '--target', 'gk', '--parallel', '6'],
+                             '--config', 'Release', '--target', 'gk', 'palace_mesh_bridge', '--parallel', '6'],
                             env=env, stdout=log, stderr=subprocess.STDOUT)
 log_tail = (ROOT / 'liquids-v3/build-engine.log').read_text(encoding='utf-8', errors='replace').splitlines()[-35:]
 print(chr(10).join(log_tail).encode('ascii', errors='replace').decode())   # console Windows : pas de plantage sur les accents
