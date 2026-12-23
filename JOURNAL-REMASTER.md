@@ -493,3 +493,10 @@ démarrage, « ZSTD error ») alors que le disque était intact quelques minutes
 48 Go n'a rien trouvé. `lecture_sure.py` (utilisé par `launch.py`) relit le disque, revérifie et note tout nouvel incident
 dans `qa/memoire-log.txt`.
 
+### 31. Grande cascade du désert (23/12)
+
+- C'est le **terrain** qui la dessine (`hfrag.frag`, `terrainWater`), pas `tfrag3`. Refaite : rideaux qui se déchirent, roche
+  mouillée en strates entre eux, filets d'écume modelés, brume au pied, bord net. Les chevrons venaient d'une direction de
+  chute unique alors que la falaise tourne. Vérifiée jour et nuit (`bash qa/tour_cascade.sh <nom>`).
+- `shadeWaterfall` (`tfrag3.frag`, cascades du temple et des grottes) reçoit la même nappe : **pas encore vue en jeu**.
+

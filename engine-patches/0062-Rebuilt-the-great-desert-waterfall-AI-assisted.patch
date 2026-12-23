@@ -1,0 +1,178 @@
+From 6f7a161f0ba159057b92687a05311c4dfe70a5f2 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:15:58 +0100
+Subject: [PATCH] Rebuilt the great desert waterfall (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/shaders/hfrag.frag        | 65 +++++++++++++------
+ .../opengl_renderer/shaders/tfrag3.frag       | 47 +++++++++-----
+ 2 files changed, 78 insertions(+), 34 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index cca7f75b..52a3deb7 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -359,30 +359,56 @@ vec3 genshinSand(vec3 c0) {
+ // (couleurs des sommets : bleu/rouge ~1,4, contre ~0,7 pour le sable). On y dessine de l'eau vive : filets blanc-
+ // turquoise qui tombent vite le long de la pente, ecume au pied (riviere a 9 m) et sur les filets clairs.
+ // Les couleurs d'eau sont reperees sur la palette de midi (Hfrag.cpp : water_mask), pas sur la couleur du moment.
+-// filets d'eau : bruit etire le long de l'ecoulement (valeurs 0..1)
+-float waterStreaks(float across, float along) {
+-  float s1 = sandNoise(vec2(across * 1.1, along * .08)) * .5 + .5;
+-  float s2 = sandNoise(vec2(across * 3.1 + 11., along * .20)) * .5 + .5;
+-  float s3 = sandNoise(vec2(across * 7.5 + 5., along * .45)) * .5 + .5;
+-  return s1 * .5 + s2 * .3 + s3 * .2;
++// v2 : la nappe est calculee dans deux plans fixes du monde (est-ouest, nord-sud) melanges selon l'orientation de la
++// falaise (une seule direction fixe donnait des chevrons la ou la paroi tourne). Rideaux qui se dechirent, roche
++// mouillee entre eux, corniches ou l'eau rebondit, brume au pied. x : ecume, y : epaisseur de la nappe.
++float fallNoise(vec2 p) { return sandNoise(p) * .5 + .5; }
++vec2 fallSheet(float across, float y, float foot) {
++  float T = sand_time;
++  across += sandNoise(vec2(across * .11, y * .05)) * 1.6;
++  float channel = fallNoise(vec2(across * .085 + 3., y * .010));                     // grands rideaux, fixes
++  float a = fallNoise(vec2(across * .28 + 7., (y + T * 10.) * .035));
++  float b = fallNoise(vec2(across * .95 + 1., (y + T * 12.) * .085));
++  float c = fallNoise(vec2(across * 2.9 + 11., (y + T * 13.) * .24));
++  float d = fallNoise(vec2(across * 8.1 + 5., (y + T * 14.) * .70));
++  c = mix(c, .5, smoothstep(.12, .45, foot)); d = mix(d, .5, smoothstep(.04, .15, foot));
++  float body = a * .28 + b * .32 + c * .26 + d * .14;
++  float sheet = smoothstep(.31, .52, channel * .66 + a * .34);
++  float ledge = smoothstep(.62, .80, fallNoise(vec2(across * .16 + 9., y * .23)));   // corniche : l'eau y blanchit
++  return vec2(clamp(smoothstep(.42, .66, body + (sheet - .5) * .12) + ledge * .35 * sheet, 0., 1.), sheet);
+ }
+ vec3 terrainWater(vec3 vc) {
+   vec3 P = world_pos;
+   vec3 n = duneNormal(P.xz);
+-  float steep = 1. - smoothstep(.40, .62, n.y);
+-  // filets verticaux partout (direction fixe dans le plan : plus d'inversion sur les aretes du terrain, qui faisait
+-  // des chevrons) ; sur les parties peu pentues, eau plus calme (filets attenues)
+-  float fallS = waterStreaks(dot(P.xz, vec2(.62, .78)), P.y + sand_time * 7.5);
+-  float streak = mix(.5 + (fallS - .5) * .35, fallS, smoothstep(.25, .75, steep));
+-  float foamBottom = 1. - smoothstep(9., 26., P.y);
+-  float foam = clamp(smoothstep(.60, .82, streak) * (.35 + .65 * steep) + foamBottom * (.65 + .35 * streak), 0., 1.);
+-  vec3 water = mix(vec3(.22, .55, .62), vec3(.55, .84, .90), streak);
+-  vec3 col = mix(water, vec3(.97, .99, 1.), foam);
+-  float light = clamp(luma(vc * 2.) * 1.35, .25, 1.15);   // heure du jour (couleur precalculee du jeu)
+-  return col * light;
++  float foot = max(length(dFdx(P)), length(dFdy(P)));
++  float steep = 1. - smoothstep(.45, .78, n.y);
++  vec2 w = pow(abs(n.xz) + 1e-3, vec2(5.)); w /= w.x + w.y;
++  vec2 f = fallSheet(P.z, P.y, foot) * w.x + fallSheet(P.x + 37., P.y, foot) * w.y;
++  float light = clamp(luma(vc * 2.) * 1.6, .16, 1.0);   // heure du jour (couleur precalculee du jeu)
++  // roche mouillee : strates sombres, plus claires sur les aretes
++  float warp = sandNoise(P.xz * .06) * 2.5;
++  float strata = fallNoise(vec2(P.y * .55 + warp, (P.x + P.z) * .035)) * .6 + fallNoise(vec2(P.y * 1.7 + warp * 2., (P.x - P.z) * .12)) * .4;
++  vec3 rock = mix(vec3(.17, .125, .085), vec3(.46, .34, .22), smoothstep(.22, .78, strata));
++  vec3 water = mix(vec3(.12, .32, .38), vec3(.34, .60, .66), f.x);
++  // ecume modelee : filets eclatants et creux bleutes, au lieu d'un aplat blanc
++  float ax = w.x > w.y ? P.z : P.x + 37.;
++  float strands = fallNoise(vec2(ax * 5.3, (P.y + sand_time * 13.) * .33)) * .6 + fallNoise(vec2(ax * 13., (P.y + sand_time * 14.) * .9)) * .4;
++  strands = mix(strands, .55, smoothstep(.10, .35, foot));
++  vec3 white = mix(vec3(.60, .78, .86), vec3(1.08, 1.12, 1.13), smoothstep(.28, .66, strands));
++  vec3 col = mix(water, white, f.x * f.x * (3. - 2. * f.x));
++  float amount = clamp(f.y * (.52 + .48 * f.x) + f.x * .22, 0., .97);
++  col = mix(rock, col, mix(.90, amount, steep));          // replat : nappe continue
++  // pied de la chute (riviere a 9 m) : gerbes et brume en volutes lentes
++  float puff = fallNoise(vec2((P.x + P.z) * .10, P.y * .12 - sand_time * .35)) * .6
++             + fallNoise(vec2((P.x - P.z) * .26 + 4., P.y * .30 - sand_time * .6)) * .4;
++  float mist = 1. - smoothstep(0., 22., P.y - 9. + (puff - .5) * 20.);
++  col = mix(col, vec3(.94, 1.0, 1.03), mist * .92 * smoothstep(.1, .5, steep + .25));
++  // la nuit : bleutee, sans luire
++  return col * light * mix(vec3(.62, .78, 1.12), vec3(1.), weather_day);
+ }
+ 
+ void main() {
++  float wet = 0.;
+   if (gfx_hack_no_tex == 0) {
+     vec4 T0 = texture(tex_T0, tex_coord);
+     if ((sand_detail & 1) != 0) {
+@@ -402,7 +428,8 @@ void main() {
+     color = fragment_color * T0 * 2;
+     if ((sand_detail & 1) != 0) {
+       color.rgb = genshinSand(color.rgb);
+-      float wet = smoothstep(.05, .95, water_mask) * (1. - sand_intro);   // reperee sur la palette de midi (Hfrag.cpp)
++      // bord irregulier et net (le masque est un degrade de 8 m, un sommet du terrain sur l'autre)
++      wet = smoothstep(.38, .56, water_mask + sandNoise(world_pos.xz * .35 + world_pos.y * .2) * .16) * (1. - sand_intro);   // reperee sur la palette de midi (Hfrag.cpp)
+       if (wet > 0.) color.rgb = mix(color.rgb, terrainWater(fragment_color.rgb), wet);
+     }
+     if (sand_detail == 0) color.rgb = vec3(1., 0., 1.);   // test : toutes les options du sable coupees -> magenta
+@@ -416,6 +443,6 @@ void main() {
+   }
+ 
+    vec3 far_color = mix(fog_color.rgb, vec3(.74, .79, .82), sand_intro * weather_day);
+-   color.rgb = mix(color.rgb, far_color, clamp(fogginess * fog_color.a, 0, 1));
++   color.rgb = mix(color.rgb, far_color, clamp(fogginess * fog_color.a, 0, 1) * (1. - .80 * wet));
+    if (sand_debug != 0) color = vec4(fragment_color.rgb, 1.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index cf47a86e..d20ea591 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -829,25 +829,42 @@ vec3 weatherSurface(vec3 color,vec3 lit,vec3 P,vec3 N){
+ // Grandes cascades (desert, temple) : nappe d'eau vive facon Genshin. Blanc-turquoise lumineux, filets qui tombent
+ // vite (7,5 m/s), ecume blanche au pied (riviere a 9 m) et dans les filets les plus clairs ; un peu transparente
+ // (on devine la roche), eclairee selon l'heure du jour (couleur precalculee du jeu).
++// Grande cascade v2. Reperes fixes du monde (est-ouest, nord-sud) melanges selon l'orientation de la paroi : l'ancien
++// repere tournait avec chaque facette et tordait les filets en chevrons. x : ecume, y : epaisseur de la nappe.
++vec2 waterfallSheet(float across, float y, float foot) {
++  float T = fluid_time;
++  across += (fluidNoise(vec2(across * .13, y * .045)) - .5) * 3.;
++  float channel = fluidNoise(vec2(across * .10 + 3., y * .012));                     // grands rideaux, fixes
++  float a = fluidNoise(vec2(across * .30 + 7., (y + T * 10.) * .035));
++  float b = fluidNoise(vec2(across * 1.05 + 1., (y + T * 12.) * .085));
++  float c = fluidNoise(vec2(across * 3.1 + 11., (y + T * 13.) * .24));
++  float d = fluidNoise(vec2(across * 8.7 + 5., (y + T * 14.) * .70));
++  c = mix(c, .5, smoothstep(.10, .40, foot)); d = mix(d, .5, smoothstep(.04, .14, foot));
++  float body = a * .30 + b * .32 + c * .24 + d * .14;
++  float sheet = smoothstep(.30, .56, channel * .62 + a * .38);
++  return vec2(smoothstep(.40, .66, body + (sheet - .5) * .10), sheet);
++}
+ vec3 shadeWaterfall(vec3 P, vec3 n, vec4 legacy) {
+   vec2 screen = gl_FragCoord.xy / vec2(textureSize(tex_T25, 0));
+   vec3 behind = texture(tex_T25, screen).rgb;
+-  vec3 t = normalize(vec3(n.z, 0., -n.x) + vec3(1e-4));
+-  float across = dot(P, t);
+-  float fall = P.y + fluid_time * 7.5;
+-  float s1 = fluidNoise(vec2(across * 1.3, fall * .18));
+-  float s2 = fluidNoise(vec2(across * 3.7 + 11., fall * .45));
+-  float s3 = fluidNoise(vec2(across * 9.0 + 5., fall * 1.1));
+-  float streak = s1 * .5 + s2 * .3 + s3 * .2;
+-  float foamBottom = 1. - smoothstep(9., 32., P.y);
+-  float foam = clamp(smoothstep(.55, .85, streak) + foamBottom * (.55 + .45 * s2), 0., 1.);
+-  vec3 water = mix(vec3(.28, .60, .66), vec3(.62, .87, .92), streak);
+-  vec3 col = mix(water, vec3(.96, .98, 1.), foam);
+-  float light = clamp(dot(fragment_color.rgb, vec3(.2126, .7152, .0722)) * 1.7, .25, 1.15);
+-  col *= light;
++  float foot = max(length(dFdx(P)), length(dFdy(P)));
++  vec2 w = pow(abs(n.xz) + 1e-3, vec2(5.)); w /= w.x + w.y;
++  vec2 f = waterfallSheet(P.z, P.y, foot) * w.x + waterfallSheet(P.x + 37., P.y, foot) * w.y;
++  float light = clamp(dot(fragment_color.rgb, vec3(.2126, .7152, .0722)) * 1.8, .22, 1.05);
++  vec3 wet = behind * vec3(.50, .60, .63) + vec3(.01, .03, .035) * light;             // roche mouillee entre les rideaux
++  vec3 water = mix(vec3(.10, .30, .36), vec3(.30, .56, .62), f.x) * light;
++  vec3 white = vec3(.88, .94, .97) * light;
++  vec3 col = mix(water, white, f.x * f.x * (3. - 2. * f.x));
++  float amount = clamp(f.y * (.50 + .50 * f.x) + f.x * .28, 0., .96);
++  col = mix(wet, col, amount);
++  // pied de la chute : gerbes et brume qui montent en volutes lentes
++  float puff = fluidNoise(vec2((P.x + P.z) * .11, P.y * .13 - fluid_time * .35)) * .6
++             + fluidNoise(vec2((P.x - P.z) * .27 + 4., P.y * .30 - fluid_time * .6)) * .4;
++  float mist = 1. - smoothstep(2., 26., P.y - 8. + (puff - .5) * 22.);
++  col = mix(col, vec3(.80, .87, .90) * light, mist * .85);
+   // bords de la nappe : la texture d'origine (voile tres transparent) dit seulement OU il y a de l'eau
+   float cover = smoothstep(.01, .10, legacy.a);
+-  return mix(behind, col, mix(.80, .97, foam) * cover);
++  return mix(behind, col, cover);
+ }
+ // CASCADE_END
+ 
+@@ -1074,5 +1091,5 @@ void main() {
+   }
+ 
+   if (fluid_kind != 2)
+-    color.rgb = mix(color.rgb, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1));
++    color.rgb = mix(color.rgb, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1) * (fluid_kind == 3 ? .45 : 1.));
+ }
+-- 
+2.54.0.windows.1
+
