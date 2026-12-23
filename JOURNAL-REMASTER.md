@@ -581,3 +581,6 @@ dans `qa/memoire-log.txt`.
 - **Grésillement des surfaces proches, dans tous les lieux** : l'orientation des surfaces était calculée avec des positions de
   plusieurs centaines de mètres, trop peu précises de près. Elle l'est maintenant par rapport à la caméra (`eye_rel`, `tfrag3.vert`).
 - Vérifié au marché, 11 h et 22 h, en taille réelle.
+- **Plage** : la bande de sable jaune étirée (`wascity-beach-wet-01/02`) devient le même sable, humide vers l'eau (matière 3).
+- **Grès** : lits et cassures interrompus, sans liseré clair ; plus de sable coupé en ligne droite sous les surplombs.
+- Vérifié à la plage, 14 h et 22 h. Piège : pas de recherche dans tout le dossier du projet (plusieurs minutes).

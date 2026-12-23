@@ -610,12 +610,12 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.frag": "9e26c325702714de74a0c04a1150f64b5cd25a796d54c3592ff53e517e1519ae",
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "95f7aa1a5a66a86d57f12e5ba66468d6dddf33297412b30d67826ca0688f7916",
     "game/graphics/opengl_renderer/shaders/sand_trail.vert": "5f510bb680f8d352a5966109303750ddcda4a62054f1ae47ee761de52895ddfd",
-    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "631e9e1496d7580155364edd012524d3fc9b48272fcc184b459e787b3823619f",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "2ee7c8ee5ac11eb9ea0f9bbd5489b2820829c4f8fc3cc217680f4b2eca0e385d",
+    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "8746b887281bb853ae83414d422f696396e23af4e7aab8f59d1dd3767b045bb8",
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "33fd9217a319c71a375e9c2b1592bbf8074deda18116684d4c7081f24e5643e4",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
-    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "6730fadaeaa417c34f5fc3f179458c0f28cba59e5e102bd950f263b45d6e7c59"
+    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "eca2aaf821b476ca35e5c87aef7c0e84654be63f4a4c168dd3bf07edbf4fe098"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",

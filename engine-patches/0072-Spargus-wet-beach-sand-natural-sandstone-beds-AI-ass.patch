@@ -1,0 +1,144 @@
+From 57c460aee02b023b75e2e7de61db38fd17f7c414 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:31:54 +0100
+Subject: [PATCH] Spargus: wet beach sand, natural sandstone beds (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundMap.h      |  2 +-
+ .../background/PalaceMaterials.h               |  2 +-
+ .../opengl_renderer/shaders/ground_city.glsl   |  4 ++--
+ .../opengl_renderer/shaders/sand_city.glsl     |  6 +++++-
+ .../opengl_renderer/shaders/stone_city.glsl    | 18 ++++++++++--------
+ 5 files changed, 19 insertions(+), 13 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/GroundMap.h b/game/graphics/opengl_renderer/GroundMap.h
+index 6ef52e5f..6fc78dac 100644
+--- a/game/graphics/opengl_renderer/GroundMap.h
++++ b/game/graphics/opengl_renderer/GroundMap.h
+@@ -73,7 +73,7 @@ class GroundMap {
+     for (const auto& d : draws) {
+       if (d.tree_tex_id < 0 || size_t(d.tree_tex_id) >= lev.textures.size()) continue;
+       const int kind = PalaceMaterials::city_ground(lev.textures[d.tree_tex_id].debug_name) & 15;
+-      if (kind != 1 && kind != 2) continue;
++      if (kind < 1 || kind > 3) continue;
+       GLsizei n = 0; for (const auto& g : d.vis_groups) n += g.num_inds;
+       if (!n) continue;
+       t.counts.push_back(n); t.offsets.push_back((const void*)(size_t(d.unpacked.idx_of_first_idx_in_full_buffer) * sizeof(u32)));
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 012592e6..38209779 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -281,7 +281,7 @@ class PalaceMaterials {
+         {"wascity-stonewall-bricks", 12}, {"wascity-stonewall-bricks-HI", 12}, {"wascity-cement-road", 13},
+         {"wascity-ditch-wall-top-to-ground", 14}, {"wascity-ditch-wall-top-to-ground-edging", 14},
+         {"wascity-ditch-wall-top-to-beach", 14}, {"wascity-wallspike-01", 10}, {"wascity-wall-weathered", 10 + 16},
+-        {"wascity-steps", 13}, {"wascity-beach-01", 1}, {"wascity-rock-small", 14}, {"wascity-ocean-shore-rocks", 14 + 32}, {"wascity-ground2ocean-shore-rocks", 14 + 32}, {"wascitya-stone-top-door", 10 + 16}, {"wascitya-stone-bottom-door", 11 + 16},
++        {"wascity-steps", 13}, {"wascity-beach-01", 1}, {"wascity-beach-wet-01", 3}, {"wascity-beach-wet-02", 3}, {"wascity-rock-small", 14}, {"wascity-ocean-shore-rocks", 14 + 32}, {"wascity-ground2ocean-shore-rocks", 14 + 32}, {"wascitya-stone-top-door", 10 + 16}, {"wascitya-stone-bottom-door", 11 + 16},
+         {"wascity-metal-pole", 9}, {"wascity-wood-plain", 9 + 16},
+         {"wascity-metal-piece-01", 15}, {"wascity-metal-piece-02", 15}, {"wascity-metal-piece-03", 15}, {"wascity-metal-dirty", 15},
+         {"wascity-steel-bar", 15}, {"wascity-metal-spike-01", 15}, {"wascitya-redish-metal", 15 + 32}, {"wascity-greenmetal-tube", 15 + 32},
+diff --git a/game/graphics/opengl_renderer/shaders/ground_city.glsl b/game/graphics/opengl_renderer/shaders/ground_city.glsl
+index 79c6ee78..7cf15bfc 100644
+--- a/game/graphics/opengl_renderer/shaders/ground_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/ground_city.glsl
+@@ -37,7 +37,7 @@ float sandCover(vec3 P, vec3 N, float px) {
+   vec2 wq = P.xz + groundWarp(P);
+   if (N.y <= .55) {            // mur haut au-dessus du sable : rien a faire (cas le plus frequent)
+     float h = groundAt(wq + N.xz / max(length(N.xz), .05) * .3), t = groundAt(wq - N.xz / max(length(N.xz), .05) * .22);
+-    if ((h < -9e3 || P.y - h > .5) && (t < -9e3 || t - P.y > .3 || t < P.y - .05)) return 0.;
++    if ((h < -9e3 || P.y - h > .5 || h > P.y + .10) && (t < -9e3 || t - P.y > .3 || t < P.y - .05)) return 0.;
+   }
+   float n = gNoise(P.xz * .9 + P.y * .7) * .6 + gNoise(P.xz * 2.7 + 5.) * .3 + snz(P.xz, 8., px) * .16 + snz(P.xz, 21., px) * .08;
+   vec2 out_ = N.xz / max(length(N.xz), .05);
+@@ -52,7 +52,7 @@ float sandCover(vec3 P, vec3 N, float px) {
+     return max(1. - smoothstep(-.02, .02 + px, best - (.13 + .15 * n)), drift * (best < 1e3 ? 1. : .55));
+   }
+   for (int i = 0; i < 3; i++) {
+-    float h = groundAt(wq + out_ * (.10 + .22 * float(i))); if (h > -9e3 && h < P.y + .8) best = min(best, P.y - h);
++    float h = groundAt(wq + out_ * (.10 + .22 * float(i))); if (h > -9e3 && h < P.y + .10) best = min(best, P.y - h);   // plus haut : le dessus du mur en surplomb, pas le pied
+   }
+   float foot = 1. - smoothstep(-.02, .03 + px, best - (.13 + .20 * n));
+   // sable qui deborde du dessus
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index dc1ade62..959436f1 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -1,6 +1,6 @@
+ // Sable de la ville, calcule dans le monde (metres) : aucune texture, aucune repetition. Le meme grain partout ; seuls changent
+ // lentement les rides de vent (coins calmes) et le sol pietine (petites bosses, gravillons). Empreintes : sand_trail.glsl.
+-uniform int sand_ground;     // 1 : sable ; 2 : sable melange de pierraille (bords des fosses)
++uniform int sand_ground;     // 1 : sable ; 3 : sable humide du rivage ; 2 : sable melange de pierraille (bords des fosses)
+ float scRipple(vec2 q, out float along) {
+   vec2 d = normalize(vec2(.83, .56)), a = vec2(-d.y, d.x), r = vec2(dot(q, d), dot(q, a)) / .17;
+   float f = fract(r.x + gNoise(vec2(r.x * .11, r.y * .07)) * 1.7 + gNoise(vec2(r.x * .45, r.y * .20) + 3.) * .35);
+@@ -65,6 +65,10 @@ vec3 citySand(vec3 light, vec3 P, vec3 N) {
+   vec4 trail = sandTrail(P);
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy * .8;
+   c *= 1. - .20 * clamp(trail.z, 0., 1.) + .12 * trail.w;
++  if (sand_ground == 3) {                    // humide : plus sombre, plus lisse, vers le niveau de la mer
++    float damp = smoothstep(10.9, 9.5, P.y + gNoise(q * .5) * .25 + gNoise(q * 1.7) * .08);
++    c *= mix(vec3(1.), vec3(.80, .76, .72), damp); slope *= 1. - .55 * damp;
++  }
+   slope += edge.zw * edge.y * .35;           // le sable s'arrondit vers le vide
+   vec3 gl = groundLight(light), lit = sandLit(c, slope, up, gl);
+   if (edge.x > 0.) lit = mix(lit, ledgeRock(gl, P, up), edge.x);
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index a660e4ce..7b254740 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -60,7 +60,7 @@ vec2 st_xz;                       // position au sol : l'ondulation des couches
+ // aretes ebrechees, sans lisere clair ni bourrelet. x : relief (m), y : banc au hasard, z : 1 = face, 0 = fissure
+ vec3 strata(vec2 p, float px) {
+   float bend = gNoise(st_xz * .16 + p.y * vec2(.05, .03)) * .55 + gNoise(st_xz * .6) * .10;
+-  float chip = snz(p, 2.7, px) * .045 + snz(p, 7., px) * .020 + snz(p, 19., px) * .008;
++  float chip = snz(p, 2.7, px) * .050 + snz(p, 7., px) * .026 + snz(p, 19., px) * .012 + snz(p, 43., px) * .005;
+   float y = (p.y + bend + chip) / .46; y += .34 * sin(y * 1.9) + .22 * sin(y * .83 + 1.);
+   float row = floor(y), fy = fract(y), id = gHash(vec2(row, 5.)), up = gHash(vec2(row + 1., 5.)), down = gHash(vec2(row - 1., 5.));
+   // blocs : longueur propre a chaque banc, une cassure sur trois manque
+@@ -69,14 +69,16 @@ vec3 strata(vec2 p, float px) {
+   float joint = abs(x - cell) * len + 9. * step(.66, gHash(vec2(row, cell + 40.)));
+   float block = gHash(vec2(row, floor(x) + 80.));
+   // retrait : lisse d'un banc a l'autre sur quelques centimetres
+-  float dep = (id * .15 + block * .045), w = .10 + px;
+-  dep = mix(dep, (id + up) * .075 + .02, smoothstep(1. - w, 1., fy)); dep = mix(dep, (id + down) * .075 + .02, 1. - smoothstep(0., w, fy));
++  float dep = (id * .10 + block * .025), w = .20 + px;
++  dep = mix(dep, (id + up) * .050 + .0125, smoothstep(1. - w, 1., fy)); dep = mix(dep, (id + down) * .050 + .0125, 1. - smoothstep(0., w, fy));
+   float bed = min(fy, 1. - fy) * .46, open = step(.45, gHash(vec2(row + step(.5, fy), 21.)));      // lits ouverts une fois sur deux
++  bed += .05 * smoothstep(-.10, .30, gNoise(vec2(p.x * .55, row + step(.5, fy) + 3.) * vec2(1., 7.3)));      // et par troncons : pas de trait continu
++  joint += .05 * smoothstep(-.05, .35, gNoise(p * 1.3 + 71.));
+   float gap = min(mix(9., bed, open), joint);
+-  float s = smoothstep(.002, .030 + px, gap + snz(p, 9., px) * .010);
++  float s = smoothstep(.001, .020 + px, gap + snz(p, 9., px) * .010);
+   float lam = snz(vec2(p.x * .45, p.y + bend), 6., px) * .010 + snz(vec2(p.x * .5, p.y + bend), 17., px) * .005;
+   float h = dep + lam + snz(p, 2.2, px) * .018 + snz(p, 6., px) * .009 + snz(p, 16., px) * .004 + snz(p, 34., px) * .0018;
+-  return vec3(h - (1. - s) * .020, fract(id * 7. + block * .35), s);
++  return vec3(h - (1. - s) * .013, fract(id * 7. + block * .35), s);
+ }
+ vec4 stoneSurface(vec2 p, float px, float low) {
+   return gk == 14 ? vec4(strata(p, px), 0.) : gk == 13 ? vec4(slabHeight(p, px)) : wallSurface(p, px, low);
+@@ -86,18 +88,18 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   float e = max(.010, px * .8), relief = 1. - smoothstep(.08, .30, px);
+   vec4 w = stoneSurface(p, px, low);
+   slope = vec2(0.);
+-  if (relief > 0.) slope = clamp(vec2(stoneSurface(p + vec2(e, 0.), px, low).x - w.x, stoneSurface(p + vec2(0., e), px, low).x - w.x) / e, -.85, .85) * relief;
++  if (relief > 0.) slope = clamp(vec2(stoneSurface(p + vec2(e, 0.), px, low).x - w.x, stoneSurface(p + vec2(0., e), px, low).x - w.x) / e, gk == 14 ? -.6 : -.85, gk == 14 ? .6 : .85) * relief;
+   float grain = snz(p, 38., px) * .045 + snz(p, 90., px) * .035;
+   float broad = gNoise(p * .16 + 5.) * .6 + gNoise(p * .47 + 1.) * .4;
+   vec3 dust = vec3(.86, .69, .47), c;
+   if (gk == 14) {
+     vec3 s = w.xyz;
+     c = mix(vec3(.60, .40, .28), vec3(.72, .52, .37), smoothstep(.1, .7, s.y));
+-    c = mix(c, vec3(.77, .61, .44), smoothstep(.70, .95, s.y) * .8);                             // bancs clairs
++    c = mix(c, vec3(.74, .57, .41), smoothstep(.70, .95, s.y) * .6);                             // bancs clairs
+     if (stone_peel > .55) c = c.rgb * vec3(1.06, 1.12, 1.02);                                   // rivage : gres plus dore
+     c *= 1. + .09 * snz(vec2(p.x * .4, p.y), 5., px) + .08 * snz(p, 2.6, px) + .10 * broad + 1.3 * grain;
+     c = mix(c, c * vec3(.62, .56, .55), smoothstep(.15, .65, gNoise(vec2(p.x * 1.1, p.y * .22) + 41.)) * .55);   // patine sombre
+-    c *= mix(.70, 1., s.z);
++    c *= mix(.74, 1., s.z);
+     return mix(c, dust, clamp(low, 0., 1.) * .75);
+   }
+   if (gk == 13) {
+-- 
+2.54.0.windows.1
+
