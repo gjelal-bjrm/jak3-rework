@@ -206,7 +206,7 @@ complète désormais automatiquement les autres versions. Les deux modes démarr
   toute la carte d'eau du désert (mer autour, lac de l'oasis de la zone E, rivière qui traverse le désert) —
   masque de côte généré depuis les tables d'origine (`models-v2/build_ocean_coast_mask_desert.py`, aperçu
   `models-v2/ocean-coast-mask-desert.png`).
-- **Grande cascade** (zone D) : ce n'était pas un objet mais la pente du terrain peinte en vert sombre. Cette
+- **Grande cascade** (zone D) — *FAUX, voir §31* : ce n'était pas un objet mais la pente du terrain peinte en vert sombre. Cette
   peinture est maintenant rendue comme de l'eau vive : filets blanc-turquoise qui tombent vite, écume au pied.
   Planches `qa/casc10-compare.png`. Scène de test « Désert : grande cascade et rivière » dans le lanceur.
 
@@ -493,12 +493,20 @@ démarrage, « ZSTD error ») alors que le disque était intact quelques minutes
 48 Go n'a rien trouvé. `lecture_sure.py` (utilisé par `launch.py`) relit le disque, revérifie et note tout nouvel incident
 dans `qa/memoire-log.txt`.
 
-### 31. Grande cascade du désert (23/12)
+### 31. Grande cascade du désert et montagnes (23/12)
 
-- C'est le **terrain** qui la dessine (`hfrag.frag`, `terrainWater`), pas `tfrag3`. Refaite : rideaux qui se déchirent, roche
-  mouillée en strates entre eux, filets d'écume modelés, brume au pied, bord net. Les chevrons venaient d'une direction de
-  chute unique alors que la falaise tourne. Vérifiée jour et nuit (`bash qa/tour_cascade.sh <nom>`).
-- `shadeWaterfall` (`tfrag3.frag`, cascades du temple et des grottes) reçoit la même nappe : **pas encore vue en jeu**.
+- **Erreur corrigée** (elle datait du §15) : les pentes « peintes en bleu-vert » du terrain ne sont pas de l'eau. C'est la
+  **montagne** (15 % du terrain du désert, presque toutes les pentes raides). Tout le flanc était transformé en eau, d'où une eau
+  « qui part dans tous les sens » et sans source (retour de l'utilisateur).
+- La **vraie cascade** est un maillage de la zone D (`desertd`, matière `des-waterfall-dest`), dessiné par `tfrag3.frag`
+  (`shadeWaterfall`). Le lieu de test ne chargeait pas cette zone : il part maintenant de `desert-db-start`.
+- Montagnes : roche HD des falaises voisines en trois plans du monde, bancs de grès, mousse (`terrainRock` dans `hfrag.frag`).
+- Cascade : eau blanche et bleutée, bords effilochés (`fluid_edge`), écume et embruns aux deux vrais pieds de chute
+  (`plungeAmount`, `modern_ocean_surface.frag`), arc-en-ciel trois fois plus discret (`liquids-v3/apply_desert_falls.py`).
+- Vu de jour et de nuit, 0 erreur de shader ; zones A, G et H vues sans eau parasite. **Pas encore vue** : la cascade du temple
+  (gorge extérieure de `templex`), qui utilise le même dessin.
+- Leçon : avant de réinterpréter une couleur du jeu, regarder l'original au même endroit, avec les bonnes zones chargées.
+- À corriger : ligne blanche en pointillés à l'horizon de la mer (départ `templex-ravine`).
 
 ### 32. Pluie et flaques (23/12)
 

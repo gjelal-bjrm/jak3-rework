@@ -31,6 +31,7 @@ PLACES = [
     ('Désert : zone G (ruines)', ['--scene', 'desg']),
     ('Désert : zone H (plage, totems)', ['--scene', 'desh']),
     ('Désert : grande cascade et rivière', ['--scene', 'cascade']),
+    ('Temple : grand puits aux plateformes', ['--scene', 'puits']),
     ('Désert de l’intro (début de l’histoire)', ['--scene', 'intro']),
     ('Temple précurseur (ravin d’entrée)', ['--scene', 'temple']),
     ('Volcan (entrée)', ['--scene', 'volcano']),

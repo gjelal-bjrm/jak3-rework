@@ -24,7 +24,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('variant', choices=('original', 'remaster', 'remaster-v1'))
-parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn'), default='arena')
+parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'puits', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn'), default='arena')
 parser.add_argument('--face', metavar='X,Z', help='scenes de ville : point (m) vers lequel Jak se tourne apres placement')
 parser.add_argument('--burst', type=int, metavar='N', help='scenes de ville : N captures a 3 s d intervalle dans qa/ (test)')
 parser.add_argument('--stops', metavar='X,Y,Z/FX,FZ;...', help='scenes de ville : apres le premier placement, enchaine ces arrets (position puis point vise), avec une rafale --burst a chacun')
@@ -86,8 +86,10 @@ CITY_SCENES = {
                 'label': 'arrivee au volcan'},
     'volcanoa': {'continue': 'volcanoa-start', 'arrival': (-46.1, -354.9), 'viewpoint': (-46.1, 22.1, -354.9),
                  'label': 'interieur du volcan (vegetation, lave)'},
-    'cascade': {'continue': 'desert-nest-exit', 'arrival': (2210.0, 2218.2), 'viewpoint': (2250.0, 13.5, 1698.0), 'face': (2110.0, 1625.0),
+    'cascade': {'continue': 'desert-db-start', 'arrival': (2534.5, 1484.1), 'viewpoint': (2250.0, 13.5, 1698.0), 'face': (2110.0, 1625.0),
                 'label': 'devant la grande cascade du desert (riviere)'},
+    'puits': {'continue': 'templex-halfway', 'arrival': (4216.3, 4113.4), 'viewpoint': (4216.3, 209.4, 4113.4), 'face': (4242.0, 4190.0),
+              'label': 'grand puits du temple (plateformes et feux)'},
     'oasis': {'continue': 'desert-nest-exit', 'arrival': (2210.0, 2218.2), 'viewpoint': (2210.0, 22.3, 2218.2),
               'label': 'sortie du nid, centre du desert'},
     # suite de l'histoire (ordre des missions du jeu) : nid, temple, catacombes, mines
