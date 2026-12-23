@@ -50,3 +50,6 @@ Résultats de tous les contrôles : `qa/demarrages.txt`.
 
 `python qa_marche.py <lieu> <nom> [--dir 160] [--force 0.5] [--duree 3] [--hour 22] [--ouvert]` lance le lieu, tient le stick
 dans le moteur (ni clavier, ni focus de fenêtre) et prend deux images : pendant et après la marche.
+
+Pour regarder autour de Jak sans caméra libre : `python qa_marche.py <lieu> <nom> --ouvert --force 0 --regard=-1,0 --duree .7`
+(stick droit : x gauche/droite, y négatif = lever les yeux). `--ouvert` garde l'heure de la partie : relancer pour changer d'heure.

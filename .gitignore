@@ -162,3 +162,7 @@ materials-v2/*/*-surfaces.json
 # echafaudages : geometrie extraite du jeu et fichiers generes (seuls les scripts sont publies)
 /arena-remaster/scaffolds/*
 !/arena-remaster/scaffolds/*.py
+
+# tribunes : geometrie extraite du jeu et fichiers generes (seuls les scripts sont publies)
+/arena-remaster/stands/*
+!/arena-remaster/stands/*.py

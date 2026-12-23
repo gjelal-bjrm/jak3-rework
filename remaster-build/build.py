@@ -28,9 +28,12 @@ TEXTURE_SETS = [ROOT / 'arena-remaster/textures/textures-genshin.json',   # aren
                 ROOT / 'textures-remaster/textures.json']                   # tout le decor (kit Codex)
 AO = ROOT / 'arena-remaster/objects'
 GEOMETRY = {
+    # 'first' : grosses retouches stables (rochers, braseros...) appliquees une fois, niveau garde dans bases/ ;
+    # 'patches' : ce qui change souvent, retrouve par position dans ce niveau intermediaire
     'wasstada': {'base': AO / 'wasstada-before-objects.fr3',
-                 'patches': [AO / 'braziers-patch.json', AO / 'spikes-patch.json',
-                             ROOT / 'arena-remaster/rocks/rocks-patch.json', ROOT / 'arena-remaster/uv/uv-patch-wasstada.json']},
+                 'first': [AO / 'braziers-patch.json', AO / 'spikes-patch.json',
+                             ROOT / 'arena-remaster/rocks/rocks-patch.json'],
+                 'patches': [ROOT / 'arena-remaster/stands/uv-rest.json', ROOT / 'arena-remaster/stands/stands-patch.json']},
     'wasstadb': {'base': AO / 'wasstadb-before-textures.fr3', 'patches': [ROOT / 'arena-remaster/scaffolds/uv-rest.json', ROOT / 'arena-remaster/scaffolds/scaffolds-patch.json']},
     'wasstadc': {'base': AO / 'wasstadc-before-textures.fr3', 'patches': []},
 }
@@ -57,7 +60,26 @@ def geometry():
     return g
 
 
+def first_stage(level, spec):
+    """Niveau de depart + retouches stables, garde tant que ces fichiers ne changent pas."""
+    out = HERE / 'bases' / f'{level}-first.fr3'; mark = out.with_suffix('.stamp')
+    stamp = '|'.join(map(stamp_of, [spec['base'], *spec['first']]))
+    if out.exists() and mark.exists() and mark.read_text() == stamp: return out
+    patch = {'description': f'{level} : base', 'remove': [], 'add': []}
+    for p in spec['first']:
+        part = json.loads(Path(p).read_text()); patch['remove'] += part['remove']; patch['add'] += part['add']
+        assert not part.get('new_textures') and not part.get('add_bin') and not part.get('textures'), p
+        del part
+    file = HERE / 'patches' / f'{level}-first.json'; file.parent.mkdir(exist_ok=True); out.parent.mkdir(exist_ok=True)
+    with file.open('w') as f: json.dump(patch, f, separators=(',', ':'))
+    del patch
+    run = subprocess.run([str(BRIDGE), str(spec['base']), str(file), str(out)], capture_output=True, text=True, errors='replace')
+    if run.returncode: sys.exit(f'ECHEC base {level} code {run.returncode} {run.stdout[-1500:]} {run.stderr[-1500:]}')
+    mark.write_text(stamp); print(f'{level:12s} base refaite', flush=True); return out
+
+
 def base_of(level, geo):
+    if level in geo and geo[level].get('first'): return first_stage(level, geo[level])
     if level in geo: return geo[level]['base']
     base = HERE / 'bases' / f'{level}.fr3'
     if not base.exists():
@@ -117,7 +139,7 @@ def main(args):
         extra = []                                   # cartes v2 a ajouter a ce niveau
         for fam in mine:
             maps = [t for t in fam['maps'] if t['base'] in names]
-            if maps: extra += maps + fam['world']
+            if maps or fam.get('always'): extra += maps + fam['world']
         if not tex and not spec['patches'] and level not in geo and not extra: continue
         base = base_of(level, geo)
         stamp = [stamp_of(base)] + [stamp_of(p) for p in spec['patches']] + \
@@ -126,6 +148,7 @@ def main(args):
         if not force and stamps.get(level) == key and (DATA / f'{level}.fr3').exists():
             continue
         patch = {'description': f'Remaster : {level}', 'remove': [], 'add': [], 'textures': tex, 'textures_optional': True}
+        if spec.get('first'): patch.update(match_position=True, preserve_bvh=True)
         if extra: patch['new_textures'] = [{k: t[k] for k in ('name', 'page', 'width', 'height', 'rgba_file')} for t in extra]
         seen = set()
         for p in spec['patches']:
@@ -151,7 +174,7 @@ def main(args):
         ok = run.returncode == 0 and (replaced == len(tex) or not tex)
         print(f'{level:12s} textures {replaced}/{len(tex)}  patchs {len(spec["patches"])}  {"OK" if ok else "ECHEC"}', flush=True)
         if not ok:
-            print(run.stdout[-1500:], run.stderr[-1500:]); report.append((level, 'echec')); continue
+            print('code', run.returncode, hex(run.returncode & 0xffffffff), run.stdout[-1500:], run.stderr[-1500:]); report.append((level, 'echec')); continue
         rel = rel_of(level)
         shutil.copy2(out, ROOT / 'data' / rel)
         subprocess.run([sys.executable, str(ROOT / 'sync_variant.py'), rel], check=True, capture_output=True)
@@ -171,4 +194,4 @@ if __name__ == '__main__':
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         sys.exit('Une construction est deja en cours.')
-    main(sys.argv[1:])
+    if any(r[1] == 'echec' for r in main(sys.argv[1:])): sys.exit(1)      # un echec ne passe plus pour une reussite

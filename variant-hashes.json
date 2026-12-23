@@ -302,16 +302,17 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.frag": "5a1c2a7507afe922c85e0c4c30fb24379810f4a33832cc75488da4beed38d385",
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "dafc1bdb17fcd6c285e5ae72fceedff373bb545300cf834293c9a09ef663ca26",
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fb7fcc8f9208e8192496e9fdd3a6d47beac9d3494ad26424758d3dbd8a773d19",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16"
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16",
+    "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "7e1b3747f803f508cbf4bd204efc4910a3a3a1268627ac6e2fddb02c23107a42",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "dd91c0add21a2b8654fbb4862bd5fad3bdb455da2952ac142259093d5b69b245",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "d6a7ab956bc5193beacadce8f4c2eeeabc6eaa4989ff307a3cf1e35745926f15",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
     "game/graphics/opengl_renderer/shaders/tie_wind.frag": "e090d25fd90f2e5ec1b957336a3c7b6e5c30e7987be3e9e3e7c2fd82fd7c0e46",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "19aa9c7b268b862c903ee06b49a10fe7efe30fc1cc37cfeadb318f946e45a612",
     "game/graphics/opengl_renderer/shaders/etie_base.frag": "8b4cba74fd5c3e513e4c517179d7cb8f16e50f65dfdd2a134052a49619c019b0",
-    "out/jak3/fr3/wasstada.fr3": "cabcf8e49044f05419dd602f518589b4710f5f5347af80f3e8ed18eb64ff9c39",
+    "out/jak3/fr3/wasstada.fr3": "a257b60089190029f7ba2968192fe9c77e56714181f25599b3791dd95fc322ec",
     "out/jak3/fr3/wasstadb.fr3": "91a6f9aff9d2cd64e99b20b6de2f17118443a4a723f660ff7b6fecd6f889fe78",
     "out/jak3/iso/WASSTADA.DGO": "5459ce898571173b494de1042f2934b11257217d2b492847aa456a31f8e3f4cc",
     "out/jak3/fr3/game.fr3": "e22cf98c6550924f282c4556efc7449fef37a0f1c90fb3caace4b500d9ab308a",
@@ -607,7 +608,8 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "95f7aa1a5a66a86d57f12e5ba66468d6dddf33297412b30d67826ca0688f7916",
     "game/graphics/opengl_renderer/shaders/sand_trail.vert": "5f510bb680f8d352a5966109303750ddcda4a62054f1ae47ee761de52895ddfd",
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "60c00edaac329acdc2464d719448fb1cc9712c0f3a5bf0f022b3e913468dfc1f",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "3b289f1065895c6f87d0968b6d71252753af056660a083df92e7809ab9ed98d8"
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "3b289f1065895c6f87d0968b6d71252753af056660a083df92e7809ab9ed98d8",
+    "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -912,6 +914,7 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.frag": "5a1c2a7507afe922c85e0c4c30fb24379810f4a33832cc75488da4beed38d385",
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "dafc1bdb17fcd6c285e5ae72fceedff373bb545300cf834293c9a09ef663ca26",
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fb7fcc8f9208e8192496e9fdd3a6d47beac9d3494ad26424758d3dbd8a773d19",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16"
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "caf51a46fa3fd63ad36f2e6e64c6926406f247c1c0bf45bd76dea0466231ac16",
+    "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843"
   }
 }

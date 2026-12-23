@@ -450,3 +450,19 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
 - Seul le niveau de détail 0 (celui du jeu par défaut) est refait. Lances et échelles gardées d'origine.
 - Reste dans l'arène : tribunes, trône, trappes, lave, colonnes turquoise mal plaquées au loin.
 
+### 28. Tribunes, trône et lave de l'arène (23/12)
+
+- **Tribunes et trône** (`wasstada`, niveau de détail 0) : mêmes silhouettes et appuis, rhabillés en tôlerie (cornières,
+  couvre-joints rivetés, bancs en madriers). `arena-remaster/stands/` (`local.py` puis `apply.py`). Grandes surfaces : matière
+  `arn-hull` posée sur 20 m (la tôle de 3 m répétait sa tache de rouille). Plafonds alignés sur leur plus long bord.
+- **Lave v2** (`lava_v2.glsl`, cartes de `author_liquids.py`) : croûte en relief au-dessus de la lave liquide, fissures fines ou
+  chenaux ouverts selon les zones, respiration de 18 s, pas de scintillement. Ancienne lave : `pc-remaster-lighting` bit 32768.
+- Rochers au ras de la lave noircis, éclairés par dessous. Encore un peu roses : à reprendre avec les rochers.
+- **Construction de `wasstada` : 3 min 24 -> 8 s.** `build.py` : `first` = rochers et braseros, appliqués une fois et gardés dans
+  `bases/` ; `patches` = le reste, retrouvé par position. Un échec affiche son code et sort en erreur (avant : silencieux).
+- **À surveiller** : deux constructions lourdes ont échoué puis réussi avec les mêmes fichiers (cause inconnue ; fichiers intacts,
+  aucune erreur matérielle dans Windows). La base a été recalculée deux fois : identique à l'octet près.
+- Essais : `qa_marche.py --regard x,y` = stick droit (caméra du joueur). `--hour` est ignoré avec `--ouvert`.
+- Reste dans l'arène : dessous des plateaux du trône, arches de pierre, plateformes `wasstadc`.
+- **Suite : liquides** : eau et cascades du palais, océans, rivière, pluie.
+

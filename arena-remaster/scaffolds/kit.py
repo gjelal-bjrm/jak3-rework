@@ -1,6 +1,6 @@
 """Petit atelier de modelisation (numpy) : poutres, plaques, toles ondulees, boulons, cerclages. Unites : metres."""
 import numpy as np
-TILE = {'timber': (4., 1.), 'tin': (3., 3.), 'plate': (3., 3.), 'rust': (3., 3.), 'deck': (1.6, 1.6), 'iron': (2., 2.), 'rope': (.12, .12)}
+TILE = {'timber': (4., 1.), 'tin': (3., 3.), 'plate': (3., 3.), 'rust': (3., 3.), 'deck': (1.6, 1.6), 'iron': (2., 2.), 'hull': (20., 20.), 'rope': (.12, .12)}
 unit = lambda v: np.asarray(v, float) / (np.linalg.norm(v) + 1e-12)
 
 

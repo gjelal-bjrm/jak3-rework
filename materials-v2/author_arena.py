@@ -86,6 +86,45 @@ def painted(name, paint, dark, seed, amount, tile=(3., 3.), w=1024, streak=.6, m
     emit(name, tile, c, hm, .46 + .34 * k + .10 * near + .04 * tone, metal * (1 - .75 * k) * .6 + sc * .3, .8, 1.7)
 
 
+def hull(w=2048, tile=(12., 12.)):
+    """Coque des tribunes (posee sur 20 m, voir kit.TILE) : 12 m de toles irregulieres soudees et rivetees, chacune vieillie a sa facon ; coulures vers le bas."""
+    h = w; px = tile[0] / w; rng = np.random.default_rng(500); x = (np.arange(w) + .5) * px; y = x
+    d = np.full((h, w), 9.); top = np.zeros((h, w)); ident = np.zeros((h, w), int); riv = np.zeros((h, w)); n = 0; y0 = 0.
+    wob = fft_noise(w, h, 3., 501, 1, 12) * .012                                       # joints pas tout a fait droits
+    X, Y = np.meshgrid(x, y)
+    for hh in (2.3, 1.5, 2.7, 1.4, 2.2, 1.9):
+        cuts = [rng.uniform(0, 2.)]
+        while cuts[-1] - cuts[0] < tile[0] - 4.4: cuts.append(cuts[-1] + rng.uniform(1.7, 4.2))
+        cuts.append(cuts[0] + tile[0]); cuts = np.array(cuts)
+        for a, b in zip(cuts, cuts[1:]):
+            u = (X - a) % tile[0]; v = Y - y0; m = (u < b - a) & (v >= 0) & (v < hh)
+            e = np.minimum(np.minimum(u, b - a - u), np.minimum(v, hh - v))
+            d = np.where(m, e, d); top = np.where(m, v, top); ident = np.where(m, n, ident); n += 1
+            # rivets : une file a 9 cm du bord, tous les 30 cm environ
+            nu, nv = max(int((b - a - .18) / .32), 1), max(int((hh - .18) / .32), 1); su, sv = (b - a - .18) / nu, (hh - .18) / nv
+            ru = np.abs((u - .09 + su / 2) % su - su / 2); rv = np.abs((v - .09 + sv / 2) % sv - sv / 2)
+            r = np.minimum(np.hypot(ru, np.minimum(np.abs(v - .09), np.abs(hh - .09 - v))), np.hypot(rv, np.minimum(np.abs(u - .09), np.abs(b - a - .09 - u))))
+            riv = np.where(m, np.sqrt(np.clip(1 - (r / .034) ** 2, 0, 1)), riv)
+        y0 += hh
+    d = np.clip(d + wob, 0, 9)
+    kinds = np.array([rgb(92, 112, 124), rgb(80, 98, 110), rgb(104, 114, 110), rgb(96, 104, 86), rgb(86, 88, 92), rgb(118, 82, 60)])
+    pick = rng.choice(6, n, p=[.36, .32, .16, .06, .06, .04]); tone = rng.uniform(.90, 1.08, n); age = rng.uniform(-.45, .55, n); age[pick == 5] = 1.9; lift = rng.uniform(0, 1, n)
+    paint = (kinds[pick] * tone[:, None])[ident]; wear = age[ident]
+    rm = fft_noise(w, h, 2.3, 510, 2, 260) + .35 * fft_noise(w, h, 1.6, 511, 30, 500)
+    near = np.exp(-d / .16)                                                             # la rouille part des joints
+    k = smooth(1.75, 1.95, rm + wear + 1.1 * near); halo = smooth(.9, 1.85, rm + wear + 1.1 * near)
+    rc = rust_colour(w, h, 520)
+    col1 = np.repeat(smooth(.3, 1.9, fft_noise(w, h, 1.5, 530, 8, 400)[:1]), h, 0)      # coulures : larges de quelques cm, sous chaque joint
+    run = col1 * np.exp(-top / 1.0) * smooth(0., .08, top) * (.75 + .25 * fft_noise(w, h, 2.4, 531, 2, 20))
+    dirt = smooth(-.8, 1.8, fft_noise(w, h, 2.7, 532, 1, 14)); sc = blur(scratches(w, h, 90, 540, (.02, .12), 1.2), .6)
+    c = paint * (1.05 - .22 * dirt)[..., None]; c = mix(c, rgb(118, 70, 44), np.clip(halo * .40 + run * .62, 0, .85)); c = mix(c, rgb(168, 164, 154), sc * .4); c = mix(c, rc, k)
+    seam = smooth(.0, .022, d); weld = np.exp(-((d - .012) / .012) ** 2)
+    c = c * (.42 + .58 * seam)[..., None]; c = mix(c, rgb(140, 128, 116), (riv > .75) * .25)
+    dent = fft_noise(w, h, 3., 550, 3, 24)
+    hm = lift[ident] * .012 * seam + weld * .004 * (1 + .5 * fft_noise(w, h, 1.2, 551, 60, 400)) + riv * .014 + dent * .0045 * seam - k * .0015 + k * fft_noise(w, h, 1.6, 552, 40, 600) * .0008
+    emit('arn-hull', tile, c, hm, .48 + .32 * k + .08 * halo + .05 * dirt, .5 * (1 - .8 * k) + sc * .2, .8, 1.5)
+
+
 def rusted(w=1024, tile=(3., 3.)):
     h = w; c = rust_colour(w, h, 101); steel = smooth(.2, 1.3, fft_noise(w, h, 2.6, 105, 1, 40)); a = fft_noise(w, h, 1.7, 103, 15, 300)
     c = mix(c, rgb(112, 98, 90), steel * .65); c = c * (1 + .06 * fft_noise(w, h, 2.6, 106, 1, 12))[..., None]
@@ -137,9 +176,9 @@ def world(w=1024):
 
 if __name__ == '__main__':
     timber(); painted('arn-tin', rgb(112, 124, 88), rgb(86, 102, 82), 300, 1.45); painted('arn-plate', rgb(92, 112, 124), rgb(68, 84, 98), 400, 1.6, streak=.3)
-    rusted(); tread(); iron(); rope(); world()
+    rusted(); tread(); iron(); rope(); hull(); world()
     (HERE / 'arena').mkdir(exist_ok=True); (HERE / 'arena/new-textures.json').write_text(json.dumps(new, indent=1))
-    names = ['timber', 'tin', 'plate', 'rust', 'deck', 'iron', 'rope']; sheet = Image.new('RGB', (4 * 400, 2 * 400))
+    names = ['timber', 'tin', 'plate', 'rust', 'deck', 'iron', 'rope', 'hull']; sheet = Image.new('RGB', (4 * 400, 2 * 400))
     for i, n in enumerate(names):
         c = np.asarray(Image.open(OUT / f'arn-{n}.png'), float) / 255; nn = np.asarray(Image.open(OUT / f'arn-{n}.n.png'), float) / 255 * 2 - 1
         nz = np.sqrt(np.clip(1 - nn[..., 0] ** 2 - nn[..., 1] ** 2, .05, 1)); l = np.clip(-.45 * nn[..., 0] - .55 * nn[..., 1] + .70 * nz, 0, 1) / .70

@@ -7,7 +7,7 @@ from launch_sol import ROOT, connect, send
 from qa_tour import places, close
 ap = argparse.ArgumentParser(); ap.add_argument('place'); ap.add_argument('name'); ap.add_argument('--dir', type=float, default=0)
 ap.add_argument('--force', type=float, default=1.); ap.add_argument('--duree', type=float, default=3.); ap.add_argument('--hour', default='16')
-ap.add_argument('--face', help='x,z : point que Jak regarde au depart (option du lanceur, scenes de ville)'); ap.add_argument('--ouvert', action='store_true'); ap.add_argument('--garder', action='store_true'); a = ap.parse_args()
+ap.add_argument('--regard', help='x,y de -1 a 1 : stick droit (camera du joueur) tenu pendant la duree'); ap.add_argument('--face', help='x,z : point que Jak regarde au depart (option du lanceur, scenes de ville)'); ap.add_argument('--ouvert', action='store_true'); ap.add_argument('--garder', action='store_true'); a = ap.parse_args()
 args = places()[a.place][1] + (['--face=' + a.face] if a.face else [])
 if not a.ouvert:
     close(); log = ROOT / 'qa' / f'marche-{a.name}.log'
@@ -24,7 +24,8 @@ s = connect()
 import math; frames = int(a.duree * 60)
 sx, sy = (round(127 + 127 * a.force * v) for v in (math.sin(math.radians(a.dir)), -math.cos(math.radians(a.dir))))
 send(s, '(define-extern pc-remaster-test-stick (function int int int none))'); time.sleep(.1)
-send(s, f'(pc-remaster-test-stick {max(0, sx)} {max(0, sy)} {frames})')
+rx, ry = (round(127 + 127 * float(v)) + 1 for v in a.regard.split(',')) if a.regard else (0, 0)
+send(s, f'(pc-remaster-test-stick {max(0, sx) + (rx << 8)} {max(0, sy) + (ry << 8)} {frames})')
 time.sleep(max(.3, a.duree - 1.)); s.close()
 def shot(n, wait): subprocess.run([sys.executable, 'qa_live.py', args[1], f'marche-{a.name}-{n}', '--wait', str(wait)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 shot('pendant', .05); shot('apres', 2.)

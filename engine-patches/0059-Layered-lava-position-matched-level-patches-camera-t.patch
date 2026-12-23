@@ -1,0 +1,334 @@
+From 4b8013343c2c10ce653a56293632fce0dbecfbe1 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:57:07 +0100
+Subject: [PATCH] Layered lava, position-matched level patches, camera test
+ stick (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../background/PalaceMaterials.h              | 20 +++++
+ .../opengl_renderer/background/TFragment.cpp  |  1 +
+ .../opengl_renderer/shaders/lava_v2.glsl      | 71 ++++++++++++++++
+ .../opengl_renderer/shaders/tfrag3.frag       |  9 ++-
+ game/kernel/jak3/kmachine.cpp                 |  2 +
+ game/sce/TestStick.h                          |  2 +
+ game/sce/libpad.cpp                           |  1 +
+ tools/palace_mesh_bridge.cpp                  | 81 ++++++++++++++++++-
+ 8 files changed, 183 insertions(+), 4 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/lava_v2.glsl
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 890599f5..e0afbcda 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -67,6 +67,11 @@ class PalaceMaterials {
+       if (m_has_v2) lg::info("Materiaux v2 [{}] : {} textures avec cartes de matiere", level.level_name,
+                              std::count_if(m_v2.begin(), m_v2.end(), [](const V2& v) { return v.mode != 0; }));
+     }
++    m_lava_n = m_lava_m = -1;
++    for (size_t i = 0; i < level.textures.size(); i++) {
++      if (level.textures[i].debug_name == "mv2-lava.n") m_lava_n = int(i);
++      if (level.textures[i].debug_name == "mv2-lava.m") m_lava_m = int(i);
++    }
+     if (TextureAudit::enabled()) {           // controle : noms de toutes les textures, dans tous les niveaux
+       m_all_names.clear();
+       for (const auto& texture : level.textures) m_all_names.push_back(texture.debug_name);
+@@ -93,6 +98,20 @@ class PalaceMaterials {
+       reported=true;
+     }
+   }
++  // lave v2 (lava_v2.glsl) : cartes de la croute sur les unites 6 et 7 ; bit 15 (32768) = ancienne lave (comparaisons)
++  void bind_lava(GLuint program, const std::vector<GLuint>* textures) const {
++    const bool on = textures && m_lava_n >= 0 && m_lava_m >= 0 && !(LightingState::flags.load() & 32768);
++    glUniform1i(glGetUniformLocation(program, "lava_maps"), on ? 1 : 0);
++    if (!on) return;
++    const int ids[2] = {m_lava_n, m_lava_m};
++    for (int k = 0; k < 2; k++) {
++      glActiveTexture(GL_TEXTURE6 + k); glBindTexture(GL_TEXTURE_2D, textures->at(ids[k]));
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++    }
++    glActiveTexture(GL_TEXTURE0);
++  }
+   bool has_v2() const { return m_has_v2 && !(LightingState::flags.load() & 2048); }
+   void bind(GLuint program, int texture, const SharedRenderState* state,
+             const std::vector<GLuint>* gl_textures = nullptr) const {
+@@ -299,6 +318,7 @@ class PalaceMaterials {
+     bool outdoor = false;            // famille de plein air (arene) : soleil, ombres portees
+   };
+   std::vector<V2> m_v2;
++  int m_lava_n = -1, m_lava_m = -1;
+   bool m_has_v2 = false;
+   mutable std::set<GLuint> m_v2_ready;
+   float m_genshin = 0.f;
+diff --git a/game/graphics/opengl_renderer/background/TFragment.cpp b/game/graphics/opengl_renderer/background/TFragment.cpp
+index 47cee947..92fea652 100644
+--- a/game/graphics/opengl_renderer/background/TFragment.cpp
++++ b/game/graphics/opengl_renderer/background/TFragment.cpp
+@@ -507,6 +507,7 @@ void TFragment::render_tree(int geom,
+     if (liquid_kind) {
+       if (liquid_kind >= 2) m_liquid_snapshot.bind(render_state, liquid_shader);
+       if (liquid_kind == 1) {
++        m_palace_materials.bind_lava(liquid_shader, m_textures);
+         glDepthMask(GL_TRUE);
+         if (!render_state->prototype_lava_visible) {
+           glGetUniformfv(liquid_shader, glGetUniformLocation(liquid_shader, "pc_camera"),
+diff --git a/game/graphics/opengl_renderer/shaders/lava_v2.glsl b/game/graphics/opengl_renderer/shaders/lava_v2.glsl
+new file mode 100644
+index 00000000..f195ab2a
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/lava_v2.glsl
+@@ -0,0 +1,71 @@
++// Lave v2 : croute de roche en relief flottant sur de la lave liquide. La lumiere vient de la lave SOUS la croute.
++// Cartes : materials-v2/author_liquids.py (dalle de 14 m) ; unites 6 et 7, libres ici (un liquide n'est pas une matiere v2).
++//   T6 : normale (rv), hauteur de croute (b), creux (a) ; T7 : racine des distances aux fissures (rv), nature (b), rugosite (a)
++uniform int lava_maps;
++const float LAVA_TILE = 14., LAVA_DEPTH = .30;
++
++// Couleur d'un corps chauffe : rouge sombre -> orange -> jaune (jamais blanc : pas d'eblouissement)
++vec3 lavaHeat(float t) {
++  vec3 c = mix(vec3(.16, .012, .002), vec3(.62, .075, .008), smoothstep(0., .35, t));
++  c = mix(c, vec3(.98, .30, .030), smoothstep(.30, .68, t));
++  return mix(c, vec3(1., .66, .17), smoothstep(.68, 1., t));
++}
++
++vec3 lavaV2(vec3 P, vec3 light) {
++  float t = fluid_time;
++  vec3 V = normalize(cam_trans.xyz / 4096. - P);
++  vec2 p = P.xz - vec2(2320., -505.) + vec2(t * .040, -t * .025);          // le lac entier derive lentement
++  float foot = max(length(dFdx(p)), length(dFdy(p)));                      // taille d'un pixel au sol (m)
++  // deformation large : casse la repetition de la dalle, et les plaques tournent un peu avec le temps
++  vec2 warp = vec2(fluidFbm(p * .045 + vec2(0., t * .003)), fluidFbm(p * .045 + vec2(19.3, -t * .0035))) - .5;
++  vec2 uv = (p + warp * 9.) / LAVA_TILE, gx = dFdx(uv), gy = dFdy(uv);
++  // zones plus ou moins chaudes : fissures etroites ici, chenaux ouverts la
++  float region = fluidFbm(p * .075 + vec2(-t * .006, 31.));
++  float open = mix(.035, .26, smoothstep(.34, .60, region)) + .75 * smoothstep(.60, .74, region);
++  open *= 1. + .10 * sin(t * .35 + region * 19.);                          // respiration tres lente (18 s)
++
++  // relief vu de biais : on descend dans les fissures (pres de la camera seulement)
++  float near_ = 1. - smoothstep(.02, .07, foot);
++  if (near_ > .01) {
++    vec2 slide = -V.xz / max(V.y, .30) * LAVA_DEPTH * near_ / LAVA_TILE;
++    const int STEPS = 10; float before = 0.; vec2 q = uv;
++    for (int i = 0; i < STEPS; i++) {
++      float depth = float(i) / float(STEPS), h = 1. - textureGrad(tex_T6, uv + slide * depth, gx, gy).b;
++      if (h <= depth) { if (i == 0) break; float w = clamp(before / max(before + depth - h, 1e-4), 0., 1.); q = uv + slide * (depth - (1. - w) / float(STEPS)); break; }
++      before = h - depth; q = uv + slide * depth;
++    }
++    uv = q;
++  }
++  vec4 A = textureGrad(tex_T6, uv, gx, gy), B = textureGrad(tex_T7, uv, gx, gy);
++  float big = B.r * B.r, small_ = B.g * B.g;                               // 0 = dans la fissure
++  float crack = 1. - smoothstep(open * .55, open + foot * .5, big);
++  float w2 = open * 1.1;
++  float fine = (1. - smoothstep(w2 * .25, w2 + foot, small_)) * smoothstep(.42, .66, B.b) * smoothstep(.36, .58, region);
++  float far_ = smoothstep(.12, .55, foot);                                 // au loin : part moyenne de lave visible
++  float melt = mix(max(crack, fine * .8), clamp(open * .95, 0., 1.), far_);
++
++  // lave liquide : filets de peau refroidie emportes par le courant, coeur plus chaud
++  vec2 flow = p + warp * 9. + vec2(t * .16, t * .09);
++  float skin = fluidFbm(flow * vec2(1.1, 1.7) + 2.2 * fluidFbm(flow * .6 - t * .02));
++  float core = clamp(1. - big / max(open, .02), 0., 1.);
++  float heat = clamp(.36 + .46 * core + .95 * (skin - .5) + .18 * (region - .5) - .16 * fine * (1. - crack), 0., 1.);
++  vec3 liquid = lavaHeat(mix(heat, .56, far_));
++
++  // croute : basalte, eclaire par le lieu (lumiere du jeu), le soleil, et par la lave des fissures voisines
++  vec3 N = normalize(vec3((A.r * 2. - 1.) * 1.5, 1., (A.g * 2. - 1.) * 1.5));
++  N = normalize(mix(N, vec3(0., 1., 0.), far_));
++  vec3 rock = mix(vec3(.040, .036, .036), vec3(.098, .082, .074), B.b) * mix(1., A.a, .75);
++  vec3 L = normalize(weather_sun_dir + vec3(1e-4));
++  float sun = max(dot(N, L), 0.) * weather_day;
++  vec3 crust = rock * (light * .85 + .10) * (.55 + .75 * sun);
++  vec3 H = normalize(L + V);
++  crust += light * .16 * pow(max(dot(N, H), 0.), mix(48., 10., B.a)) * weather_day * A.a;   // croute vitreuse
++  float close_ = exp(-max(big - open * .6, 0.) * 5.5);                     // chaleur au bord des fissures
++  float wall = 1. - A.b;                                                   // flancs bas : plus pres de la lave
++  float warmth = .30 + .70 * smoothstep(.30, .62, region);
++  crust += vec3(.60, .105, .012) * warmth * close_ * (.10 + .90 * wall) * mix(1., .55, far_);
++  // lueur rasante des fissures : elle accroche les bosses, meme en pleine nuit
++  float glance = .35 + .65 * clamp(length(N.xz) * 1.6, 0., 1.);
++  crust += (rock * vec3(1.5, .46, .12) * (.35 + warmth) + vec3(.10, .020, .004) * exp(-big * 2.6) * warmth) * glance * A.a;
++  return mix(crust, liquid, melt);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 256bec3d..5c784f9d 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -44,8 +44,10 @@ vec3 arenaRelight(vec3 baked, vec3 p) {
+   // Retain part of the original artwork's shading to avoid erasing baked shadows.
+   vec3 heatBounce = vec3(0.70,0.17,0.022)
+       * exp(-max(p.y-10.0,0.0)/7.0) * weight * visibility
+-      * (0.45+0.55*max(-n.y,0.0));
+-  return mix(baked, rebuilt, 0.62 * weight)+heatBounce;
++      * (0.10+0.80*smoothstep(0.35,-0.6,n.y));                 // la lave eclaire par dessous : flancs et dessous
++  // pierre noircie par la chaleur au ras de la lave (le dessus des rochers etait rose et delave)
++  vec3 char_ = mix(vec3(0.34,0.27,0.25), vec3(1.0), smoothstep(6.0,13.0,p.y+1.5*sin(p.x*.9)*sin(p.z*.8)));
++  return mix(baked, rebuilt, 0.62 * weight)*mix(vec3(1.0),char_,weight*visibility)+heatBounce;
+ }
+ 
+ // Distances in metres to solid bank cross sections, at each real basin height.
+@@ -987,6 +989,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ // GENSHIN_LOOK_END
+ 
+ #include "materials_v2.glsl"
++#include "lava_v2.glsl"
+ #include "sand_trail.glsl"
+ #include "sand_city.glsl"
+ #include "stone_city.glsl"
+@@ -1024,7 +1027,7 @@ void main() {
+     vec4 T0 = palace_world_uv != 0 ? arenaWorldTexture(arena_world, world_uv_normal)
+                                    : texture(tex_T0, tex_coord.xy);
+     if (fluid_kind == 1) {
+-      color = vec4(shadeModernLava(arena_world),1.0);
++      color = vec4(lava_maps != 0 ? lavaV2(arena_world, arena_light) : shadeModernLava(arena_world),1.0);
+     } else if (fluid_kind == 3) {
+       color = vec4(shadeWaterfall(arena_world, surface_normal, T0), 1.0);
+     } else if (fluid_kind == 2) {
+diff --git a/game/kernel/jak3/kmachine.cpp b/game/kernel/jak3/kmachine.cpp
+index 2b849ba1..42f1aa17 100644
+--- a/game/kernel/jak3/kmachine.cpp
++++ b/game/kernel/jak3/kmachine.cpp
+@@ -56,6 +56,8 @@ static u64 prototype_sand_step(u32 packet, u32 on_sand) {
+ }
+ 
+ static u64 prototype_test_stick(u32 x, u32 y, u32 frames) {
++  // octet haut : stick droit + 1 (0 = au repos)
++  TestStick::rx = (x >> 8) ? int(x >> 8) - 1 : 127; TestStick::ry = (y >> 8) ? int(y >> 8) - 1 : 127;
+   TestStick::x = int(x) & 255; TestStick::y = int(y) & 255; TestStick::frames = int(frames);
+   return 0;
+ }
+diff --git a/game/sce/TestStick.h b/game/sce/TestStick.h
+index 0b2e0dd0..f28fa857 100644
+--- a/game/sce/TestStick.h
++++ b/game/sce/TestStick.h
+@@ -3,4 +3,6 @@
+ // Essais automatiques (qa_marche.py) : stick gauche tenu pendant quelques secondes, sans clavier ni focus de fenetre.
+ namespace TestStick {
+ inline std::atomic<int> x{127}, y{127}, frames{0};
++// stick droit (camera du joueur) ; 127 = au repos
++inline std::atomic<int> rx{127}, ry{127};
+ }
+diff --git a/game/sce/libpad.cpp b/game/sce/libpad.cpp
+index 85c27344..1449ab4a 100644
+--- a/game/sce/libpad.cpp
++++ b/game/sce/libpad.cpp
+@@ -88,6 +88,7 @@ int scePadRead(int port, int /*slot*/, u8* rdata) {
+     if (port == 0 && TestStick::frames.load() > 0) {
+       TestStick::frames--;
+       cpad->leftx = u8(TestStick::x.load()); cpad->lefty = u8(TestStick::y.load());
++      cpad->rightx = u8(TestStick::rx.load()); cpad->righty = u8(TestStick::ry.load());
+     }
+ 
+     // pressure sensitivity, ignored for almost all controllers
+diff --git a/tools/palace_mesh_bridge.cpp b/tools/palace_mesh_bridge.cpp
+index 424f0143..43473c08 100644
+--- a/tools/palace_mesh_bridge.cpp
++++ b/tools/palace_mesh_bridge.cpp
+@@ -378,6 +378,82 @@ void patch_wind_tree(tfrag3::TieTree& tree,int geom,size_t ti,const json& patch,
+              tree.packed_vertices.vertices.size()-first_packed,new_draws.size());
+ }
+ 
++// "match_position" : le niveau de depart a deja recu une premiere serie de retouches (rochers...), donc les numeros
++// de dessin et d'indice d'origine ne valent plus. Chaque triangle a retirer est retrouve par ses trois sommets
++// (2 mm), puis dessins et ajouts sont renumerotes. Tout triangle introuvable ou ambigu arrete la construction.
++void resolve_positions(tfrag3::Level& level,json& patch) {
++  std::map<std::tuple<std::string,int,size_t>,std::map<size_t,size_t>> moved;
++  auto resolve=[&](const char* type,int geom,size_t ti,auto tree,auto member) {
++    // les dessins de la copie : unpack() y range le debut de chaque plage d'indices
++    const auto& draws=tree.*member;
++    std::vector<json*> wanted;
++    for(auto& f:patch.at("remove"))if(f.value("tree_type",std::string("tie"))==type&&f.at("geom")==geom&&f.at("tree")==ti)wanted.push_back(&f);
++    if(wanted.empty())return;
++    tree.unpack();
++    struct Tri{size_t draw,index;u32 v[3];bool used=false;};
++    std::vector<Tri> tris;std::map<std::array<int,3>,std::vector<size_t>> grid;
++    auto cell=[](const float* c){return std::array<int,3>{int(std::floor(c[0]*50)),int(std::floor(c[1]*50)),int(std::floor(c[2]*50))};};
++    for(size_t di=0;di<draws.size();di++) {
++      const size_t offset=draws[di].unpacked.idx_of_first_idx_in_full_buffer;size_t base=0;
++      for(const auto& group:draws[di].vis_groups) {
++        u32 p[2]={};int run=0;
++        for(size_t i=0;i<group.num_inds;i++) {
++          const u32 c=tree.unpacked.indices.at(offset+base+i);
++          if(c==UINT32_MAX){run=0;continue;}
++          if((tree.use_strips&&run>=2)||(!tree.use_strips&&run==2)) {
++            if(p[0]!=p[1]&&p[1]!=c&&p[0]!=c) {
++              Tri t{di,offset+base+i,{p[0],p[1],c}};float m[3]={};
++              for(u32 id:t.v){const auto& q=tree.unpacked.vertices.at(id);m[0]+=q.x/12288.f;m[1]+=q.y/12288.f;m[2]+=q.z/12288.f;}
++              grid[cell(m)].push_back(tris.size());tris.push_back(t);
++            }
++          }
++          if(tree.use_strips){p[0]=p[1];p[1]=c;++run;}else if(run==2)run=0;else p[run++]=c;
++        }
++        base+=group.num_inds;
++      }
++    }
++    auto& map=moved[{type,geom,ti}];
++    auto candidates=[&](const json& f) {
++      const auto& P=f.at("original_positions");float m[3]={};
++      for(int k=0;k<3;k++)for(int c=0;c<3;c++)m[c]+=P[k][c].get<float>()/3.f;
++      const auto at=cell(m);std::vector<size_t> out;
++      for(int x=-1;x<2;x++)for(int y=-1;y<2;y++)for(int z=-1;z<2;z++) {
++        auto it=grid.find({at[0]+x,at[1]+y,at[2]+z});if(it==grid.end())continue;
++        for(size_t id:it->second) {
++          bool all=!tris[id].used;
++          for(u32 v:tris[id].v) {
++            const auto& q=tree.unpacked.vertices.at(v);bool one=false;
++            for(const auto& p:P)if(std::fabs(q.x/4096.f-p[0].get<float>())<.002f&&std::fabs(q.y/4096.f-p[1].get<float>())<.002f&&std::fabs(q.z/4096.f-p[2].get<float>())<.002f)one=true;
++            all=all&&one;
++          }
++          if(all)out.push_back(id);
++        }
++      }
++      return out;
++    };
++    // la premiere serie n'ajoute aucune texture, donc aucun dessin : les numeros de dessin restent les memes
++    for(json* f:wanted)map[f->at("draw").get<size_t>()]=f->at("draw").get<size_t>();
++    for(json* f:wanted) {
++      const size_t from=f->at("draw").get<size_t>();
++      bool done=false;
++      for(size_t id:candidates(*f))if(!done&&tris[id].draw==map[from]) {
++        tris[id].used=true;(*f)["draw"]=tris[id].draw;(*f)["stream_index"]=tris[id].index;done=true;
++      }
++      if(!done)throw std::runtime_error(fmt::format("Positioned triangle not found (draw {})",from));
++    }
++    fmt::print("{} LOD {} tree {}: {} triangles found by position\n",type,geom,ti,wanted.size());
++  };
++  for(int g=0;g<int(level.tie_trees.size());g++)for(size_t t=0;t<level.tie_trees[g].size();t++)resolve("tie",g,t,level.tie_trees[g][t],&tfrag3::TieTree::static_draws);
++  for(int g=0;g<int(level.tfrag_trees.size());g++)for(size_t t=0;t<level.tfrag_trees[g].size();t++)resolve("tfrag",g,t,level.tfrag_trees[g][t],&tfrag3::TfragTree::draws);
++  auto renumber=[&](json& f){f["draw"]=moved.at({f.value("tree_type",std::string("tie")),f.at("geom").get<int>(),f.at("tree").get<size_t>()}).at(f.at("draw").get<size_t>());};
++  for(auto& f:patch.at("add"))renumber(f);
++  if(patch.contains("add_bin"))for(auto& bin:patch.at("add_bin")) {
++    json map=json::array();
++    for(const auto& [from,to]:moved.at({"tie",bin.at("geom").get<int>(),bin.at("tree").get<size_t>()}))map.push_back({from,to});
++    bin["draw_map"]=map;
++  }
++}
++
+ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_path) {
+   size_t added_triangles=0,removed_triangles=0,replaced_textures=0;
+   const auto texture_ids=append_patch_textures(level,patch);
+@@ -416,8 +492,10 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+       if(tie&&patch.contains("add_bin"))for(const auto& bin:patch.at("add_bin"))if(bin.at("geom")==geom&&bin.at("tree")==ti) {
+         const auto raw=file_util::read_binary_file(bin.at("file").get<std::string>());size_t at=0;
+         auto take=[&](void* out,size_t n){if(at+n>raw.size())throw std::runtime_error("Truncated binary geometry");std::memcpy(out,raw.data()+at,n);at+=n;};
++        std::map<u32,u32> moved;if(bin.contains("draw_map"))for(const auto& m:bin.at("draw_map"))moved[m[0].get<u32>()]=m[1].get<u32>();
+         while(at<raw.size()) {
+           u32 head[5];take(head,20);BinBlock block;block.texture=texture_ids.at(bin.at("textures").at(head[2]).get<std::string>());
++          if(bin.contains("draw_map"))head[0]=moved.at(head[0]);
+           block.v.resize(head[3]);block.color.resize(head[3]);block.index.resize(head[4]);
+           for(u32 i=0;i<head[3];i++){take(block.v[i].data(),32);take(&block.color[i],4);}
+           take(block.index.data(),size_t(head[4])*4);
+@@ -1006,7 +1084,8 @@ int main(int argc,char** argv) {
+     fmt::print(stderr,"Export selection rejected: expected level {}, got {}\n",selection.manifest.at("level").get<std::string>(),level.level_name);return 2;
+   }
+   if(argc==4 && !objects)try {
+-    const auto patch=json::parse(file_util::read_text_file(fs::path(argv[2])));
++    auto patch=json::parse(file_util::read_text_file(fs::path(argv[2])));
++    if(patch.value("match_position",false))resolve_positions(level,patch);
+     if(patch.contains("source_fr3")) {ExportSelection guard;guard.load(argv[2],raw);}
+     if(patch.contains("level")&&patch.at("level")!=level.level_name)throw std::runtime_error("Patch level identity mismatch");
+     for(const auto& f:patch.at("remove"))if(f.value("tree_type",std::string("tie"))=="tie_wind"&&
+-- 
+2.54.0.windows.1
+
