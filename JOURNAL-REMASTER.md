@@ -422,3 +422,16 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
 - Charge graphique au marché : 71 % avant, 80 % après (fréquence maximale de la carte).
 - Comparaison en jeu : `pc-remaster-lighting 24583` = anciens sable et murs, `7` = nouveaux.
 - Reste : métaux et bois de la ville, toits, contrôle de nuit des nouveaux murs, puis intérieurs des maisons.
+
+### 26. Intérieurs des maisons, ombres sans grain (23/12)
+
+- **Échelle** : habitants et meubles agrandis ensemble (+25 % ; pièce d'angle de l'entrée : habitants seuls, +20 %). Les
+  ouvertures font 3 m de haut : à l'échelle 1, les habitants avaient l'air de figurines. Modèles et textures intacts.
+- **Lumière** (`city_interior.frag`) : la fenêtre éclaire selon l'heure, la lampe à huile éclaire la pièce, les habitants
+  portent une ombre. Lampe de la pièce d'angle déplacée à l'écart des têtes (`move_corner_lamp.py`).
+- Couple de la pièce étroite du marché : 1,35 m entre les deux personnes.
+- **Ombres du soleil** : le tramage orange/bleu des faces rasantes et des bords d'ombre (partout dans le jeu) venait
+  d'échantillons tournés au hasard à chaque pixel. Ils sont fixes et suivent l'inclinaison de la face.
+- Pierraille du sol en traînées au lieu d'un semis de points ; strates rouges continues d'une face à l'autre.
+- Contrôlé : entrée de ville et marché (jour, nuit), désert, arène. Chambres et cuisines pas encore vues de près.
+

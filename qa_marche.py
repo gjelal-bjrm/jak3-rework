@@ -7,8 +7,8 @@ from launch_sol import ROOT, connect, send
 from qa_tour import places, close
 ap = argparse.ArgumentParser(); ap.add_argument('place'); ap.add_argument('name'); ap.add_argument('--dir', type=float, default=0)
 ap.add_argument('--force', type=float, default=1.); ap.add_argument('--duree', type=float, default=3.); ap.add_argument('--hour', default='16')
-ap.add_argument('--ouvert', action='store_true'); ap.add_argument('--garder', action='store_true'); a = ap.parse_args()
-args = places()[a.place][1]
+ap.add_argument('--face', help='x,z : point que Jak regarde au depart (option du lanceur, scenes de ville)'); ap.add_argument('--ouvert', action='store_true'); ap.add_argument('--garder', action='store_true'); a = ap.parse_args()
+args = places()[a.place][1] + (['--face=' + a.face] if a.face else [])
 if not a.ouvert:
     close(); log = ROOT / 'qa' / f'marche-{a.name}.log'
     with open(log, 'w', encoding='utf-8') as f:

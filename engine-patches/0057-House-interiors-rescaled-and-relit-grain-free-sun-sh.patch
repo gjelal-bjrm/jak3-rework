@@ -1,0 +1,312 @@
+From f0b680a59f7659f94bae9f7f9a5fb344e124c76a Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:06:16 +0100
+Subject: [PATCH] House interiors rescaled and relit, grain-free sun shadows
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/CityInteriors.h | 23 ++++++-
+ game/graphics/opengl_renderer/HdrState.h      |  2 +-
+ .../shaders/city_interior.frag                | 67 +++++++++++++++----
+ .../opengl_renderer/shaders/hfrag.frag        | 15 +++--
+ .../opengl_renderer/shaders/sand_city.glsl    | 17 +++--
+ .../opengl_renderer/shaders/stone_city.glsl   |  7 +-
+ .../opengl_renderer/shaders/tfrag3.frag       | 19 ++++--
+ 7 files changed, 115 insertions(+), 35 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/CityInteriors.h b/game/graphics/opengl_renderer/CityInteriors.h
+index 346ec46f..c8cce5a2 100644
+--- a/game/graphics/opengl_renderer/CityInteriors.h
++++ b/game/graphics/opengl_renderer/CityInteriors.h
+@@ -12,6 +12,7 @@
+ #include "common/util/FileUtil.h"
+ #include "common/util/json_util.h"
+ #include "game/graphics/opengl_renderer/BucketRenderer.h"
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
+ 
+ // Rooms are actual world-space geometry behind cut facade openings. Opaque depth
+ // keeps their furniture/inhabitants behind walls and visible through water.
+@@ -33,6 +34,7 @@ class CityInteriors {
+     glUniform3fv(location("room_eye"),1,eye.data());
+     glUniform3f(location("room_fog"),state->fog_color[0]/255.f,state->fog_color[1]/255.f,state->fog_color[2]/255.f);
+     glUniform1i(location("material_tex"),0);
++    weather_bind_world(m_program);   // jour, couleur du ciel : la lumiere de la fenetre suit l'heure
+     float seconds=std::chrono::duration<float>(std::chrono::steady_clock::now()-m_start).count();
+     int visible=0;
+     // A room is drawn once. Its apertures only decide visibility; neither the
+@@ -50,9 +52,15 @@ class CityInteriors {
+       glUniform1f(location("room_occupancy"),room.actors.empty()?.2f:1.f);
+       glUniform3fv(location("room_lamp"),1,room.lamp.data());
+       glUniform1f(location("room_side_light"),room.windows.size()>1?.24f:0.f);
++      // ombres portees des habitants (colonnes) sous la lampe
++      std::array<float,8> body{};int bodies=0;
++      for(const auto& actor:room.actors){if(bodies==2)break;
++        body[bodies*4]=actor.position[0];body[bodies*4+1]=actor.position[2];body[bodies*4+2]=actor.position[1];body[bodies*4+3]=actor.lying?0.f:actor.height;++bodies;}
++      glUniform4fv(location("room_bodies"),2,body.data());glUniform1i(location("object_actor"),0);
+       draw(m_meshes.at(room.mesh),{0,0,0},room.scale,0,seconds);
++      glUniform1i(location("object_actor"),1);
+       if(d2<75.f*75.f)for(const auto& actor:room.actors)
+-        draw(m_meshes.at(actor.mesh),actor.position,{1,1,1},actor.yaw,seconds+actor.phase);
++        draw(m_meshes.at(actor.mesh),actor.position,{actor.scale,actor.scale,actor.scale},actor.yaw,seconds+actor.phase);
+       ++visible;
+     }
+     if(visible&&!m_logged){lg::info("City interiors live: {} visible rooms, actual Spargus inhabitants, animated poses",visible);m_logged=true;}
+@@ -63,7 +71,7 @@ class CityInteriors {
+   struct Draw{GLint first=0;GLsizei count=0;Material material;};
+   struct Mesh{GLuint buffer=0;size_t vertices=0,frames=1;float duration=5.6f;std::vector<Draw> draws;};
+   struct Window{Vec3 center{},origin{};std::array<float,9>basis{};bool inhabited=false;float height_scale=1,depth_scale=1;};
+-  struct Actor{std::string mesh;Vec3 position{};float yaw=0,phase=0;};
++  struct Actor{std::string mesh;Vec3 position{};float yaw=0,phase=0,scale=1,height=2.3f;bool lying=false;};
+   struct Room{std::string mesh;size_t anchor=0;std::vector<size_t>windows;Vec3 origin{},scale{1,1,1},lamp{0,2.94f,-1.65f};std::vector<Actor>actors;};
+   GLint location(const char* name){return glGetUniformLocation(m_program,name);}
+   static std::string path(const std::string& name){return file_util::get_file_path({"custom_assets","jak3","city-interiors",name});}
+@@ -107,9 +115,18 @@ class CityInteriors {
+     for(const auto& a:config.at("rooms")){Room room;room.mesh=a.at("mesh").get<std::string>();room.anchor=indices.at(a.at("anchor").get<std::string>());
+       room.origin=m_windows[room.anchor].origin;room.scale=a.at("scale").get<Vec3>();room.lamp=a.at("lamp").get<Vec3>();
+       for(const auto& id:a.at("windows")){size_t index=indices.at(id.get<std::string>());if(assigned[index])throw std::runtime_error("window belongs to two rooms");assigned[index]=true;room.windows.push_back(index);}
++      // Les ouvertures font 2,8 a 3 m : a l'echelle 1, les habitants paraissaient des figurines. Pieces « homes » (meubles,
++      // lampe, places) et habitants agrandis ensemble ; piece d'angle de l'entree gardee, habitants seuls agrandis.
++      const bool home=room.mesh.rfind("home-",0)==0;const float grow=home?1.25f:1.2f;
++      const float side=home&&std::abs(std::abs(room.scale[0])-1.f)<.01f?grow:1.f;   // piece etroite : largeur inchangee
++      if(home){room.scale[0]*=side;room.scale[1]*=grow;room.scale[2]*=grow;room.lamp[0]*=side;room.lamp[1]*=grow;room.lamp[2]*=grow;}
+       if(room.windows.empty()||std::find(room.windows.begin(),room.windows.end(),room.anchor)==room.windows.end())throw std::runtime_error("invalid room anchor");
+       if(!m_meshes.count(room.mesh))m_meshes.emplace(room.mesh,load_mesh(room.mesh));
+-      for(const auto& actor:a.at("actors")){Actor out;out.mesh=actor.at("mesh").get<std::string>();out.position=actor.at("position").get<Vec3>();out.yaw=actor.value("yaw",0.f);out.phase=actor.value("phase",0.f);if(!m_meshes.count(out.mesh))m_meshes.emplace(out.mesh,load_mesh(out.mesh));room.actors.push_back(out);}
++      for(const auto& actor:a.at("actors")){Actor out;out.mesh=actor.at("mesh").get<std::string>();out.position=actor.at("position").get<Vec3>();out.yaw=actor.value("yaw",0.f);out.phase=actor.value("phase",0.f);if(!m_meshes.count(out.mesh))m_meshes.emplace(out.mesh,load_mesh(out.mesh));out.scale=grow;out.lying=out.mesh.rfind("sleeping",0)==0;out.height=(out.mesh.rfind("sitting",0)==0?1.7f:2.2f)*grow;if(home){out.position[0]*=side;out.position[1]*=grow;out.position[2]*=grow;}room.actors.push_back(out);}
++      // piece etroite : deux personnes debout gardent au moins 1,35 m entre elles
++      if(room.actors.size()==2){auto &a0=room.actors[0].position,&a1=room.actors[1].position;
++        float dx=a1[0]-a0[0],dz=a1[2]-a0[2],l=std::sqrt(dx*dx+dz*dz),push=std::max(0.f,1.35f-l)*.5f;
++        if(l>.1f){a0[0]-=dx/l*push;a0[2]-=dz/l*push;a1[0]+=dx/l*push;a1[2]+=dz/l*push;}}
+       m_rooms.push_back(room);
+     }
+     if(std::find(assigned.begin(),assigned.end(),false)!=assigned.end())throw std::runtime_error("window has no room");
+diff --git a/game/graphics/opengl_renderer/HdrState.h b/game/graphics/opengl_renderer/HdrState.h
+index c29aa0fc..7c2aeaa0 100644
+--- a/game/graphics/opengl_renderer/HdrState.h
++++ b/game/graphics/opengl_renderer/HdrState.h
+@@ -22,7 +22,7 @@ inline std::string wrap_fragment(const std::string& name, std::string src) {
+                                                    "modern_shadow", "post_processing"};
+   static const std::set<std::string> bright = {
+       "tfrag3", "hfrag", "shrub", "etie", "etie_base", "tie_wind", "merc2", "emerc", "modern_sky", "modern_fire",
+-      "modern_fire_light", "modern_fire_sparks", "modern_ocean_surface", "modern_weather_fog", "modern_beam",
++      "modern_fire_light", "city_interior", "modern_fire_sparks", "modern_ocean_surface", "modern_weather_fog", "modern_beam",
+       "modern_weather_particles", "fire_embers", "fire_lighting", "city_fire", "city_fire_embers", "city_fire_lighting",
+       "palace_fire", "liquid_bloom", "plain_texture", "sprite_distort", "sprite_distort_instanced", "fountain",
+       "fountain_mist", "water_spray", "coast_breaker", "coast_spray"};
+diff --git a/game/graphics/opengl_renderer/shaders/city_interior.frag b/game/graphics/opengl_renderer/shaders/city_interior.frag
+index 8d086579..58111f14 100644
+--- a/game/graphics/opengl_renderer/shaders/city_interior.frag
++++ b/game/graphics/opengl_renderer/shaders/city_interior.frag
+@@ -1,4 +1,6 @@
+ #version 410 core
++// Interieurs des maisons de Spargus. Deux vraies sources : la fenetre (lumiere du ciel, selon l'heure) et la lampe a huile.
++// local_pos : metres, z = 0 au plan de la facade, z < 0 vers le fond.
+ in vec3 local_pos,world_pos,world_normal;
+ in vec2 tex_uv;
+ in vec4 vertex_color;
+@@ -6,28 +8,65 @@ uniform sampler2D material_tex;
+ uniform vec3 material_color,room_eye,room_fog,room_lamp;
+ uniform mat3 room_basis;
+ uniform float roughness,room_occupancy,room_side_light;
+-uniform int texture_mode,emissive;
++uniform int texture_mode,emissive,object_actor;
++uniform vec4 room_bodies[2];          // x, z, pieds, hauteur (0 : personne)
++uniform float weather_day,weather_time;
++uniform vec3 weather_sky,weather_sun_color;
+ out vec4 color;
++float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
++float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
++ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);}
++// ombre douce d'une personne debout (colonne) entre le point et la source
++float bodyShadow(vec3 p,vec3 source,float softness){
++ float lit=1.;
++ for(int i=0;i<2;i++){
++  vec4 b=room_bodies[i];if(b.w<=0.)continue;
++  vec2 d=source.xz-p.xz;float t=clamp(dot(b.xy-p.xz,d)/max(dot(d,d),1e-4),0.,1.);
++  float gap=length(p.xz+d*t-b.xy),y=mix(p.y,source.y,t);
++  float radius=.26,blur=.06+softness*t;
++  float s=1.-smoothstep(radius-blur*.4,radius+blur,gap);
++  s*=1.-smoothstep(b.z+b.w-.25,b.z+b.w+.10,y);
++  lit*=1.-.85*s;
++ }
++ return lit;
++}
+ void main(){
+  vec4 albedo=vec4(material_color,1.)*vertex_color;
+  vec4 t=texture(material_tex,tex_uv);
+  if(texture_mode==3)albedo*=t;
+- else if(texture_mode>0)albedo.rgb*=mix(.80,1.15,clamp(dot(t.rgb,vec3(.299,.587,.114))*1.5,0.,1.));
++ else if(texture_mode>0)albedo.rgb*=mix(.62,1.28,clamp(dot(t.rgb,vec3(.299,.587,.114))*1.5,0.,1.));
+  if(albedo.a<.15)discard;
+  vec3 n=normalize(world_normal);
+  if(!gl_FrontFacing)n=-n;
+- vec3 daylight=normalize(room_basis*vec3(-.2,.6,1.));
+- vec3 lamp_local=room_lamp-local_pos;
+- vec3 lamp_direction=normalize(room_basis*lamp_local);
+- float lamp= max(dot(n,lamp_direction),0.)/(1.+dot(lamp_local,lamp_local)*.34);
+- float daylight_depth=exp(min(local_pos.z,0.)*.18);
+- vec3 illumination=vec3(.29,.28,.24)+vec3(.56,.55,.46)*max(dot(n,daylight),0.)*daylight_depth;
+- illumination+=vec3(.72,.36,.12)*lamp*room_occupancy;
+- illumination+=vec3(.56,.55,.46)*max(dot(n,normalize(room_basis*vec3(1.,.45,.05))),0.)*room_side_light;
+- vec3 view_direction=normalize(room_eye-world_pos);
+- float spec=pow(max(dot(n,normalize(daylight+view_direction)),0.),mix(62.,9.,roughness))*(1.-roughness)*.16;
+- vec3 result=albedo.rgb*illumination+vec3(spec);
+- if(emissive!=0)result=albedo.rgb*(.75+.25*room_occupancy);
++ vec3 nl=transpose(room_basis)*n;                       // normale dans le repere de la piece
++ if(texture_mode==0&&object_actor==0){                  // enduit et pierre : taches douces, matiere vivante
++  vec2 q=abs(nl.y)>.7?local_pos.xz:(abs(nl.x)>abs(nl.z)?local_pos.zy:local_pos.xy);
++  albedo.rgb*=.86+.20*noise(q*1.3)+.10*noise(q*5.1)+.05*noise(q*23.);
++ }
++ // fenetre : panneau lumineux
++ vec3 window=vec3(clamp(local_pos.x,-1.2,1.2),clamp(local_pos.y,1.,2.3),.25);
++ vec3 to=window-local_pos;float d2=dot(to,to);to/=sqrt(d2);
++ float day=max(dot(nl,to)*.85+.15,0.)*clamp(to.z*1.4+.1,0.,1.)/(1.+d2*.10);
++ day*=object_actor==0?bodyShadow(local_pos,vec3(0.,1.9,.25),.55):1.;
++ vec3 outside=mix(vec3(.030,.040,.075),weather_sky*.55+weather_sun_color*vec3(.62,.55,.45),weather_day);
++ // lampe : flamme qui respire a peine (aucun clignotement)
++ vec3 tl=room_lamp-local_pos;float l2=dot(tl,tl);tl/=sqrt(max(l2,1e-4));
++ float breath=1.+.025*sin(weather_time*1.7+room_lamp.x*5.)+.015*sin(weather_time*2.9);
++ float wrap=object_actor==1?.28:.10;
++ float lamp=max((dot(nl,tl)+wrap)/(1.+wrap),0.)/(.95+l2*.30);
++ lamp*=object_actor==0?bodyShadow(local_pos,room_lamp,.30):1.;
++ float power=mix(2.5,1.25,weather_day)*mix(.03,1.,step(.5,room_occupancy))*breath;
++ vec3 warm=vec3(1.,.58,.25)*power;
++ // rebonds : la piece renvoie un peu de la lumiere recue, moins pres du sol et dans les angles du fond
++ float ao=(.62+.38*smoothstep(-.6,1.1,local_pos.y))*(.72+.28*nl.y);
++ vec3 light=outside*day*1.75+warm*lamp;
++ light+=ao*(outside*.20*exp(min(local_pos.z,0.)*.16)+vec3(1.,.66,.40)*power*.095);
++ light+=outside*.45*max(dot(nl,normalize(vec3(1.,.45,.05))),0.)*room_side_light;
++ vec3 v=transpose(room_basis)*normalize(room_eye-world_pos);
++ float gloss=mix(70.,8.,roughness),shine=(1.-roughness)*.55;
++ vec3 spec=warm*lamp*pow(max(dot(nl,normalize(tl+v)),0.),gloss)*shine+outside*day*pow(max(dot(nl,normalize(to+v)),0.),gloss)*shine;
++ vec3 result=albedo.rgb*light+spec;
++ if(emissive!=0)result=albedo.rgb*mix(.12,mix(2.6,1.7,weather_day)*breath,step(.5,room_occupancy));
+  float fog=clamp((distance(room_eye,world_pos)-70.)/200.,0.,.6);
+  color=vec4(mix(result,room_fog,fog),1.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index 67507512..cca7f75b 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -52,11 +52,18 @@ float sunVisibility(vec3 P, vec3 N) {
+   vec4 sc = shadow_matrix * vec4(Po, 1.);
+   vec2 edge = abs(sc.xy * 2. - 1.);
+   if (max(edge.x, edge.y) > 1. || sc.z > 1.) return 1.;
+-  float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+-  mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
+-  float radius = 2.2 / 4096.;
++  // chaque echantillon suit l'inclinaison de la face (sinon une face rasante s'ombrage elle-meme par points), et les
++  // echantillons sont fixes : les tourner a chaque pixel tramait tous les bords d'ombre (« gresillement »)
++  vec3 rx = vec3(shadow_matrix[0][0], shadow_matrix[1][0], shadow_matrix[2][0]);
++  vec3 ry = vec3(shadow_matrix[0][1], shadow_matrix[1][1], shadow_matrix[2][1]);
++  vec3 rz = vec3(shadow_matrix[0][2], shadow_matrix[1][2], shadow_matrix[2][2]);
++  float radius = 2.2 / 4096., ndl = dot(N, L), lz = dot(rz, L), nl = max(abs(ndl), .04) * (ndl < 0. ? -1. : 1.);
++  vec2 tilt = -vec2(dot(N, rx) / dot(rx, rx), dot(N, ry) / dot(ry, ry)) / nl;    // m vers le soleil par unite de carte
+   float lit = 0.;
+-  for (int i = 0; i < 12; i++) lit += texture(shadow_map, vec3(sc.xy + rot * shadow_taps[i] * radius, sc.z - .00008));
++  for (int i = 0; i < 12; i++) {
++    vec2 o = shadow_taps[i] * radius;
++    lit += texture(shadow_map, vec3(sc.xy + o, sc.z + clamp(dot(tilt, o), -1.5, 1.5) * lz - .00008));
++  }
+   lit /= 12.;
+   float fade = smoothstep(1., .82, max(edge.x, edge.y));
+   return mix(1., lit, fade);
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index c63be164..42abce5d 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -35,11 +35,18 @@ vec3 citySand(vec3 light, vec3 P, vec3 N) {
+   float reliefVis = 1. - smoothstep(.05, .30, px);
+   vec2 slope = vec2(scHeight(q + vec2(e, 0.), calm, tasse, fine) - h0, scHeight(q + vec2(0., e), calm, tasse, fine) - h0) / e * reliefVis;
+   if (sand_ground == 2) {   // cailloux a demi enfouis, rares
+-    vec2 g = q * 3.2, ic = floor(g); vec2 o = vec2(gHash(ic + 3.1), gHash(ic + 57.7)) * .5 + .25;
+-    float rr = .10 + .16 * gHash(ic + 91.3), dd = length(fract(g) - o);
+-    float s = step(.62, gHash(ic + 17.9)) * (1. - smoothstep(rr * .8, rr, dd)) * (1. - smoothstep(.03, .12, px));
+-    c = mix(c, vec3(.66, .58, .47) * (.85 + .3 * gHash(ic + 5.5)), s);
+-    slope += normalize(fract(g) - o + 1e-4) * -s * smoothstep(0., rr, dd) * .7;
++    // par trainees (jamais un semis regulier), deux tailles, formes allongees et anguleuses, couleur du gres
++    float heap = smoothstep(.02, .55, scNoise(q * .42 + 31.) + .5 * scNoise(q * 1.3 + 8.));
++    c = mix(c, vec3(.71, .55, .39), heap * .35);
++    for (int k = 0; k < 2; k++) {
++      float size = k == 0 ? 2.1 : 6.3; vec2 g = q * size + float(k) * 13.7, ic = floor(g);
++      vec2 o = vec2(gHash(ic + 3.1), gHash(ic + 57.7)) * .44 + .28, d = fract(g) - o;
++      float a = gHash(ic + 71.9) * 6.283; d = mat2(cos(a), sin(a), -sin(a), cos(a)) * d; d.y *= 1.25 + .8 * gHash(ic + 23.3);
++      float w = atan(d.y, d.x), rr = (.07 + .17 * pow(gHash(ic + 91.3), 2.)) * (1. + .16 * sin(w * 3. + a * 4.) + .09 * sin(w * 5. + a));
++      float s = step(gHash(ic + 17.9), heap * (k == 0 ? .38 : .62)) * (1. - smoothstep(rr * .82, rr, length(d))) * (1. - smoothstep(.25, .9, px * size));
++      c = mix(c, mix(vec3(.63, .50, .37), vec3(.76, .63, .47), gHash(ic + 5.5)), s * .85);
++      slope += normalize(fract(g) - o + 1e-4) * -s * smoothstep(rr * .2, rr, length(d)) * .8;
++    }
+   }
+   vec4 trail = sandTrail(P);
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy * (1. - .45 * tasse);
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index a0034055..c7990747 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -41,8 +41,9 @@ float slabHeight(vec2 p, float px) {
+   float pits = smoothstep(.35, 1., snz(p, 6.5, px));
+   return gNoise(p * .9) * .012 + snz(p, 2.8, px) * .008 + snz(p, 8., px) * .0035 + snz(p, 23., px) * .0014 - pits * .007;
+ }
++vec2 st_xz;                       // position au sol : l'ondulation des couches se suit d'une face a l'autre
+ vec3 strata(vec2 p, float px) {     // hauteur, couche au hasard, fissure
+-  float y = p.y / 1.05 + gNoise(vec2(p.x * .16, p.y * .25)) * .75 + snz(vec2(p.x * .5, p.y), 1.1, px) * .16 + snz(p, 3.1, px) * .035;
++  float y = p.y / 1.05 + gNoise(st_xz * .16 + p.y * vec2(.25, .11)) * .75 + gNoise(st_xz * .55 + p.y * vec2(.9, .4)) * .16 + snz(p, 3.1, px) * .035;
+   float row = floor(y), fy = fract(y);
+   float x = p.x / 4.6 + gHash(vec2(row, 5.)) * 9. + gNoise(vec2(p.y * .9, row)) * .10 + snz(p, 2.3, px) * .012; float fx = fract(x);
+   float joint = min(fx, 1. - fx) * 4.6 + .05 * step(.45, gHash(vec2(row, floor(x + .5)))) * 9.;
+@@ -90,7 +91,7 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   float px = max(length(dFdx(P)), length(dFdy(P)));
+   vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N;
+-  float low = 0.;
++  float low = 0.; st_xz = P.xz;
+   if (sand_ground == 11) low = smoothstep(.32, .72, fract(v));
+   if (sand_ground == 14) low = max(1. - smoothstep(.02, .14, fract(v)), smoothstep(.86, .98, fract(v)));
+   vec3 a = abs(n0); vec3 c; vec2 s; vec3 g;
+@@ -99,7 +100,7 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+     // deux projections (face a x, face a z), melangees seulement dans l'angle
+     float w = smoothstep(.40, .60, a.x * a.x / (a.x * a.x + a.z * a.z)); c = vec3(0.); g = vec3(0.);
+     if (w > 0.) { c += w * stonePlane(P.zy, px, low, s); g += w * vec3(0., s.y, s.x); }
+-    if (w < 1.) { c += (1. - w) * stonePlane(P.xy + 37., px, low, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++    if (w < 1.) { c += (1. - w) * stonePlane(P.xy + vec2(37., 0.), px, low, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+   vec3 n = normalize(n0 - (g - n0 * dot(g, n0)));
+   vec3 L = normalize(weather_sun_dir); vec2 hd = normalize(L.xz + 1e-4);
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 789f4801..8993975d 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -868,15 +868,24 @@ float sunVisibility(vec3 P, vec3 N) {
+   vec4 sc = shadow_matrix * vec4(Po, 1.);
+   vec2 edge = abs(sc.xy * 2. - 1.);
+   if (max(edge.x, edge.y) > 1. || sc.z > 1.) return 1.;
+-  float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+-  mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
+-  float radius = 2.2 / 4096.;
++  // chaque echantillon suit l'inclinaison de la face (sinon une face rasante s'ombrage elle-meme par points), et les
++  // echantillons sont fixes : les tourner a chaque pixel tramait tous les bords d'ombre (« gresillement »)
++  vec3 rx = vec3(shadow_matrix[0][0], shadow_matrix[1][0], shadow_matrix[2][0]);
++  vec3 ry = vec3(shadow_matrix[0][1], shadow_matrix[1][1], shadow_matrix[2][1]);
++  vec3 rz = vec3(shadow_matrix[0][2], shadow_matrix[1][2], shadow_matrix[2][2]);
++  float radius = 2.2 / 4096., lz = dot(rz, L), nl = max(abs(ndl), .04) * (ndl < 0. ? -1. : 1.);
++  vec2 tilt = -vec2(dot(N, rx) / dot(rx, rx), dot(N, ry) / dot(ry, ry)) / nl;    // m vers le soleil par unite de carte
+   float lit = 0.;
+-  for (int i = 0; i < 12; i++) lit += texture(shadow_map, vec3(sc.xy + rot * shadow_taps[i] * radius, sc.z - .00008));
++  for (int i = 0; i < 12; i++) {
++    vec2 o = shadow_taps[i] * radius;
++    lit += texture(shadow_map, vec3(sc.xy + o, sc.z + clamp(dot(tilt, o), -1.5, 1.5) * lz - .00008));
++  }
+   lit /= 12.;
+   // face tournee a l'oppose du soleil : ombre propre moderee (les couleurs du jeu contiennent deja un ombrage
+   // selon l'orientation ; l'appliquer en entier doublait l'effet et assombrissait trop les roches ocre)
+-  lit = min(lit, mix(.45, 1., smoothstep(-.03, .12, ndl)));
++  // face rasante : la carte d'ombre n'y est plus fiable (points), l'ombre propre suffit
++  float own = mix(.45, 1., smoothstep(-.03, .12, ndl));
++  lit = mix(own, min(lit, own), smoothstep(.03, .16, abs(ndl)));
+   float fade = smoothstep(1., .82, max(edge.x, edge.y));  // bord de la zone couverte : transition douce
+   return mix(1., lit, fade);
+ }
+-- 
+2.54.0.windows.1
+
