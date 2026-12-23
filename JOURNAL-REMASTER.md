@@ -556,3 +556,18 @@ dans `qa/memoire-log.txt`.
   Remplacées par des bancs de grès de 15 à 70 cm, cassés, plus ou moins en retrait, couleurs moins vives. Vu entrée et marché.
 - **Rectangles clairs autour des pointes et des impacts** (murs de la ville) : les taches passent par le programme des plantes,
   que l'ombrage de contact épargne (bit 0x80 du stencil). `is_decal` (`PalaceMaterials.h`) les en exclut.
+
+### 36. Sol de Spargus refait en entier (23/12)
+
+- Retour de l'utilisateur : sol « catastrophique, travail à moitié fait » (sable différent d'une zone à l'autre, pierres bizarres,
+  détail irrégulier). Je l'avais jugé sur des images réduites. **Toujours juger le sol en taille réelle.**
+- **Carte de hauteur du sable** (`GroundMap.h`, `GroundState.h`, unité de texture 19) : le sable vu d'en haut, 144 m autour de la
+  caméra. Elle dit à chaque pierre et à chaque mur où se trouve le sable voisin.
+- `ground_city.glsl` : sable accumulé au pied des murs et des dalles (`sandCover`), bords de terrasse effrités
+  (`terraceEdge`), teinte de lumière commune (`groundLight`) : plus de plaques jaunes, brunes ou roses.
+- `sand_city.glsl` : un seul sable partout, relief net à toutes les distances, gravillons ; rides de vent aux endroits calmes.
+- `stone_city.glsl` : dalles en pierre piquetée, fissurée et ensablée. `shrub.frag` (`cityPebble`) : cailloux en grès.
+- **Métaux et bois de la ville** (`cityMetal`, `cityWood`) : peinture usée et rouille au lieu de l'aspect plastique.
+- Hasard précalculé (`noise_map`, unité 18). Marché, 11 h : carte graphique à 85 % contre 74 % avec l'ancien sol.
+- Piège : ne jamais projeter avec une direction qui varie par pixel (coordonnées de centaines de mètres : grésillement).
+- Piège : une capture ratée laissait l'ancienne image en place. `qa/sol.sh` efface les siennes avant de commencer.
