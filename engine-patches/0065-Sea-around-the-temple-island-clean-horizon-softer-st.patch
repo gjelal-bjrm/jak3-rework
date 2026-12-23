@@ -1,0 +1,161 @@
+From f180d611ee24f93d8261c821cca0dfce93d99c2a Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:01:30 +0100
+Subject: [PATCH] Sea around the temple island, clean horizon, softer stone
+ near fires (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/ocean/ModernOcean.h       |  3 +-
+ .../opengl_renderer/ocean/OceanMidAndFar.cpp  |  6 ++++
+ .../shaders/modern_ocean_surface.frag         | 30 ++++++++++++-------
+ .../shaders/modern_weather_fog.frag           |  3 ++
+ .../opengl_renderer/shaders/tfrag3.frag       | 16 ++++++++++
+ 5 files changed, 47 insertions(+), 11 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/ocean/ModernOcean.h b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+index 059790a3..f4b6dc5b 100644
+--- a/game/graphics/opengl_renderer/ocean/ModernOcean.h
++++ b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+@@ -72,7 +72,8 @@ class ModernOcean {
+       cached = &OCEAN_SPARGUS;
+     else if (haven_levels && inside(OCEAN_HAVEN, eye.x(), eye.y(), eye.z()))
+       cached = &OCEAN_HAVEN;
+-    else if (level_loaded(s, OCEAN_DESERT.level_prefix) && inside(OCEAN_DESERT, eye.x(), eye.y(), eye.z()))
++    else if ((level_loaded(s, OCEAN_DESERT.level_prefix) || level_loaded(s, "templex")) &&   // ile du temple : meme carte
++             inside(OCEAN_DESERT, eye.x(), eye.y(), eye.z()))
+       cached = &OCEAN_DESERT;
+     return cached;
+   }
+diff --git a/game/graphics/opengl_renderer/ocean/OceanMidAndFar.cpp b/game/graphics/opengl_renderer/ocean/OceanMidAndFar.cpp
+index 966af55c..90174ec0 100644
+--- a/game/graphics/opengl_renderer/ocean/OceanMidAndFar.cpp
++++ b/game/graphics/opengl_renderer/ocean/OceanMidAndFar.cpp
+@@ -117,6 +117,12 @@ void OceanMidAndFar::render_jak2(DmaFollower& dma,
+     m_texture_renderer.handle_ocean_texture_jak2(dma, render_state, p);
+   }
+ 
++  // remaster : la nouvelle mer va jusqu'a l'horizon ; l'ancienne mer lointaine depassait au-dessus (ligne claire)
++  if (ModernOcean::enabled(render_state)) {
++    while (dma.current_tag_offset() != render_state->next_bucket) dma.read_and_advance();
++    return;
++  }
++
+   handle_ocean_far(dma, render_state, prof);
+   m_direct.flush_pending(render_state, prof);
+ 
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index 0d480b41..be67da14 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -364,10 +364,22 @@ vec3 oceanSky(vec3 ray) {
+   sky=mix(sky,sampled,.88*smoothstep(-.025,.015,ray.y)*confidence);
+   return sky*ocean_reflection_tint+oceanSunReflection(ray);
+ }
++// Couleur de la brume au loin : moyenne large du ciel autour de la direction regardee (+/- 32 degres, deux hauteurs).
++// Une seule direction recopiait chaque nuage en colonne jusqu'en bas de la mer (rideaux verticaux vus de haut).
+ vec3 oceanHorizonSky(vec3 away) {
+-  float confidence;
+-  vec3 sampled=oceanSkySample(away,.018,confidence);
+-  return mix(oceanSkyFallback(away)*ocean_reflection_tint,sampled,confidence);
++  vec2 d=normalize(away.xz+vec2(1e-5));vec3 total=vec3(0);float weight=0.;
++  for(int i=-6;i<=6;i++) {
++    float a=float(i)*.093,c=cos(a),s=sin(a),w=exp(-float(i*i)*.055);
++    for(int k=0;k<2;k++) {
++      vec3 q=normalize(vec3(d.x*c-d.y*s,k==0 ? .012 : .030,d.x*s+d.y*c));
++      vec3 uv=oceanProject(ocean_eye+q*3000.);
++      vec2 e=min(uv.xy,1.-uv.xy);float inside=smoothstep(.0,.06,min(e.x,e.y));
++      if(inside<=0. || !oceanSkyDepth(texture(tex_T26,uv.xy).r))continue;
++      total+=texture(tex_T25,uv.xy).rgb*w*inside;weight+=w*inside;
++    }
++  }
++  float confidence=smoothstep(.05,1.2,weight);
++  return mix(oceanSkyFallback(away)*ocean_reflection_tint,total/max(weight,1e-4),confidence);
+ }
+ // Reflet adouci (3x3, pas de 3 px) : les bords des rochers refletes ne font pas d'escaliers.
+ vec3 blurredScene(vec2 uv) {
+@@ -476,7 +488,7 @@ vec3 shadeModernOcean() {
+     float c1=swellNoise(q+ocean_time*vec2(.31,.17)).x,c2=swellNoise(q*1.9-ocean_time*vec2(.23,.29)).x;
+     caustic=pow(max(1.-abs(c1-c2)*2.6,0.),3.)*exp(-thickness*.55)*max(dot(n,oceanSunDirection),0.)*(1.-swimmer);
+   }
+-  vec3 scatter=mix(ocean_deep,ocean_shallow,exp(-thickness*.20));
++  vec3 scatter=mix(ocean_deep,ocean_shallow,exp(-thickness*.20)*(1.-.75*swimmer));   // pas de lait devant un nageur
+   vec3 body=hasBed ? bedScene*(1.+caustic*1.1)*transmission+scatter*(1.-transmission) : ocean_deep;
+   float crest=smoothstep(0.,.55,swell.x);
+   body+=ocean_shallow*.18*crest;
+@@ -531,7 +543,7 @@ vec3 shadeModernOcean() {
+   }
+   float wakeFoam=clamp(wake*(.45+.55*foamNoise),0.,.5);
+   float shoreFoam=(1.-swimmer)*foamLace(p.xz,(1.-smoothstep(.05,.9,thickness))*.72,footMean)*.80;
+-  float crestFoam=smoothstep(.45,.9,crest)*smoothstep(5.,1.2,thickness)*foamNoise*.7;
++  float crestFoam=(1.-swimmer)*smoothstep(.45,.9,crest)*smoothstep(5.,1.2,thickness)*foamNoise*.7;
+   float beachFoam=max(max(foamLace(p.xz,clamp(shore.y,0.,1.)*.95,footMean)*.95,foamLace(p.xz*1.2,shore.z*.62,footMean)*.80),shore.w*.95);
+   float foam=clamp(max(shoreFoam,max(crestFoam,beachFoam)),0.,.92);
+   // Mer forte : moutons sur les cretes et trainees d'ecume etirees dans le sens du vent
+@@ -574,12 +586,10 @@ vec4 shadeOceanHorizon() {
+   float pixelAngle=max(fwidth(ray.y),.00001);
+   float band=abs(ray.y)/pixelAngle;
+   if(band>8.)discard;
+-  // La mer d'origine, dessinee tres loin derriere, depassait de quelques pixels : on la recouvre aussi.
+   float behind=texture(ocean_geometry_depth,screen).r;
+-  if(!oceanSkyDepth(behind) && length(oceanUnproject(screen,behind)-ocean_eye)<2500.)discard;
+-  float confidence;
+-  vec3 sky=oceanSkySample(ray,max(.008,pixelAngle*10.),confidence);
+-  float coverage=(1.-smoothstep(5.,8.,band))*confidence;
++  if(!oceanSkyDepth(behind))discard;               // decor lointain (montagnes) : jamais recouvert
++  vec3 sky=oceanHorizonSky(ray);
++  float coverage=1.-smoothstep(5.,8.,band);
+   vec3 current=texture(tex_T25,screen).rgb;
+   return vec4(mix(current,sky,coverage),1.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag b/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
+index 7de8efc7..18c89f3e 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_weather_fog.frag
+@@ -145,6 +145,9 @@ void main(){
+     vec3 pd=wx_eye+rd*min(dist,90.); pd.xz-=vec2(3.2,1.9)*wx_time;
+     float drift=noise(pd*vec3(.018,.05,.018))*.7+noise(pd*vec3(.05,.1,.05)+5.)*.3;
+     tauDesert=wx_desert*min(layer,1.4)*skyCut*(.72+.56*drift);
++    // hors du desert, le bas du ciel n'est pas retouche : la mer du bout du monde se fond deja dans le vrai ciel. Le
++    // voile s'arrete avant l'horizon (il y posait une ligne bleu pale de quelques pixels)
++    tauDesert*=1.-smoothstep(900.,2600.,dist)*(1.-clamp(wx_dsky,0.,1.));
+   }
+   float tau=tauFog+tauSand+tauArena+tauDesert;
+   if(tau<1e-4){color=replace?vec4(scene,1.):vec4(0.);return;}
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 3d57fd53..7b8e468a 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1073,6 +1073,12 @@ void main() {
+     } else {
+       vec3 base_light = genshin_look > 0. ? genshinLight(arena_light) : arena_light;
+       if (interior_look > 0.) base_light = interiorLight(base_light);
++      if (genshin_look <= 0.) {
++        // lieux clos : les flaques de lumiere montent a deux fois le blanc ; arrondies avant la texture, la pierre garde
++        // tout son dessin au pied d'un feu
++        float lp = max(base_light.r, max(base_light.g, base_light.b));
++        if (lp > .70) base_light *= (.70 + .52 * (1. - exp(-(lp - .70) / .72))) / lp;
++      }
+       color = vec4(base_light, fragment_color.a) * T0;
+     if (sand_ground >= 10) color.rgb = cityStone(base_light, arena_world, world_uv_normal, tex_coord.y);
+     else if (sand_ground != 0) color.rgb = citySand(base_light, arena_world, world_uv_normal);
+@@ -1097,6 +1103,16 @@ void main() {
+     discard;
+   }
+ 
++  // une surface eclairee (pierre, bois, sable) n'est pas une source : arrondie sous le blanc, elle garde son grain et ne
++  // declenche pas le halo. Les couleurs tres vives (vitres, voyants) et les lampes de verre restent libres.
++  if (fluid_kind == 0 && mv2_mode != 2 && genshin_look <= 0.) {   // (plein jour de la ville et du desert : deja regle)
++    float mx = max(color.r, max(color.g, color.b)), mn = min(color.r, min(color.g, color.b));
++    if (mx > .66) {
++      float capped = .66 + .32 * (1. - exp(-(mx - .66) / .62));
++      color.rgb *= mix(capped / mx, 1., smoothstep(.72, .88, (mx - mn) / mx));
++    }
++  }
++
+   if (fluid_kind != 2)
+     color.rgb = mix(color.rgb, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1) * (fluid_kind == 3 ? .45 : 1.));
+ }
+-- 
+2.54.0.windows.1
+

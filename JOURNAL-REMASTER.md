@@ -506,7 +506,7 @@ dans `qa/memoire-log.txt`.
 - Vu de jour et de nuit, 0 erreur de shader ; zones A, G et H vues sans eau parasite. **Pas encore vue** : la cascade du temple
   (gorge extérieure de `templex`), qui utilise le même dessin.
 - Leçon : avant de réinterpréter une couleur du jeu, regarder l'original au même endroit, avec les bonnes zones chargées.
-- À corriger : ligne blanche en pointillés à l'horizon de la mer (départ `templex-ravine`).
+- Ligne blanche à l'horizon de la mer : corrigée, voir §33.
 
 ### 32. Pluie et flaques (23/12)
 
@@ -515,3 +515,16 @@ dans `qa/memoire-log.txt`.
 - Reste à voir pour les liquides : cascades du temple et des grottes, petites cascades du palais de près, vue sous l'eau,
   eau de Haven vue de haut.
 
+### 33. Mer autour du temple, horizon, pierre près des feux (23/12)
+
+- La nouvelle mer s'affiche aussi autour de l'île du temple (`templex`, `ModernOcean.h`).
+- L'ancienne mer lointaine n'est plus dessinée sous la nouvelle (`OceanMidAndFar.cpp`) : elle dépassait au-dessus de l'horizon
+  et coupait la montagne du volcan en deux.
+- Brume au loin : moyenne large du ciel au lieu d'une seule direction, qui recopiait chaque nuage en colonne.
+- Ligne bleu pâle à l'horizon de Spargus : c'était le voile de brume (`modern_weather_fog.frag`) posé par-dessus la mer.
+- Nageur : plus d'écume de crête ni de voile laiteux sur le corps immergé de Jak.
+- Lieux fermés : la pierre près des feux n'est plus brûlée (`tfrag3.frag`). Nouveau lieu du lanceur : « Temple : corniche et cascade ».
+- Vu : plage (jour, soir, nuit), nage, temple ; port de Haven avant la retouche du voile. 0 erreur de shader.
+- **Reste** : vue de très haut (`templex-top`), légère marche de couleur et faibles rideaux juste sous l'horizon, taches noires au
+  loin à droite ; plateformes trop claires près des feux de la corniche (autre shader) ; mer sous l'orage à revoir ;
+  cascade du temple toujours pas vue en jeu.
