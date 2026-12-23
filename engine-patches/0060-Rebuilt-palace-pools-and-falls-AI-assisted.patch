@@ -1,0 +1,400 @@
+From 37b7c0d4f150e9f1eed9b4b9434747af0885684d Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:12:41 +0100
+Subject: [PATCH] Rebuilt palace pools and falls (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../graphics/opengl_renderer/WaterFountains.h |   4 +-
+ .../opengl_renderer/background/WaterV2.h      |  12 ++
+ .../background/background_common.cpp          |   2 +
+ .../foreground/Generic2_OpenGL.cpp            |   2 +
+ .../opengl_renderer/foreground/Merc2.cpp      |   2 +
+ .../opengl_renderer/shaders/fountain.frag     |  58 +++++----
+ .../opengl_renderer/shaders/fountain.vert     |   8 +-
+ .../opengl_renderer/shaders/generic.frag      |   5 +-
+ .../opengl_renderer/shaders/merc2.frag        |   5 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   4 +-
+ .../opengl_renderer/shaders/water_v2.glsl     | 119 ++++++++++++++++++
+ 11 files changed, 189 insertions(+), 32 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/background/WaterV2.h
+ create mode 100644 game/graphics/opengl_renderer/shaders/water_v2.glsl
+
+diff --git a/game/graphics/opengl_renderer/WaterFountains.h b/game/graphics/opengl_renderer/WaterFountains.h
+index 0491cf31..10b9e315 100644
+--- a/game/graphics/opengl_renderer/WaterFountains.h
++++ b/game/graphics/opengl_renderer/WaterFountains.h
+@@ -40,7 +40,7 @@ class WaterFountains {
+     }
+     m_shader->activate();
+     auto shader=m_shader->id();
+-    m_scene.bind(state,shader);
++    m_scene_mist.bind(state,shader);   // copie prise apres la brume : sinon l'eau des chutes montre un decor plus sombre qu'autour
+     glUniform1f(glGetUniformLocation(shader,"fluid_time"),LiquidSnapshot::seconds());
+     glUniformMatrix4fv(glGetUniformLocation(shader,"pc_camera"),1,GL_FALSE,state->prototype_camera);
+     glUniform4fv(glGetUniformLocation(shader,"cam_trans"),1,state->camera_pos.data());
+@@ -70,6 +70,6 @@ class WaterFountains {
+   }
+   std::unique_ptr<Shader> m_mist;
+   std::unique_ptr<Shader> m_shader;
+-  LiquidSnapshot m_scene;
++  LiquidSnapshot m_scene, m_scene_mist;
+   GLuint m_vao=0;
+ };
+diff --git a/game/graphics/opengl_renderer/background/WaterV2.h b/game/graphics/opengl_renderer/background/WaterV2.h
+new file mode 100644
+index 00000000..fc67a061
+--- /dev/null
++++ b/game/graphics/opengl_renderer/background/WaterV2.h
+@@ -0,0 +1,12 @@
++#pragma once
++#include "game/graphics/opengl_renderer/ModernAO.h"
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
++
++// Eau v2 (water_v2.glsl) : meme reglage pour les trois programmes qui dessinent les bassins (decor, objets animes,
++// generique). Bit 16 (65536) de pc-remaster-lighting : ancienne eau (comparaisons).
++inline void water_v2_bind(GLuint program) {
++  glUniform1i(glGetUniformLocation(program, "water_v2"), (LightingState::flags.load() & 65536) ? 0 : 1);
++  float day;
++  { std::lock_guard<std::mutex> guard(WeatherLook::mutex); day = WeatherLook::day; }
++  glUniform1f(glGetUniformLocation(program, "weather_day"), day);
++}
+diff --git a/game/graphics/opengl_renderer/background/background_common.cpp b/game/graphics/opengl_renderer/background/background_common.cpp
+index d6995fbc..060097c7 100644
+--- a/game/graphics/opengl_renderer/background/background_common.cpp
++++ b/game/graphics/opengl_renderer/background/background_common.cpp
+@@ -1,6 +1,7 @@
+ 
+ 
+ #include "background_common.h"
++#include "game/graphics/opengl_renderer/background/WaterV2.h"
+ 
+ #include "common/util/os.h"
+ #include "common/util/simd_util.h"
+@@ -236,6 +237,7 @@ void first_tfrag_draw_setup(const GoalBackgroundCameraData& settings,
+   auto id = sh.id();
+   // Ties share this program with tfrags; never inherit a preceding liquid draw.
+   glUniform1i(glGetUniformLocation(id, "fluid_kind"), 0);
++  water_v2_bind(id);
+   glUniform1i(glGetUniformLocation(id, "gfx_hack_no_tex"), Gfx::g_global_settings.hack_no_tex);
+   glUniform1i(glGetUniformLocation(id, "decal"), false);
+   glUniform1i(glGetUniformLocation(id, "tex_T0"), 0);
+diff --git a/game/graphics/opengl_renderer/foreground/Generic2_OpenGL.cpp b/game/graphics/opengl_renderer/foreground/Generic2_OpenGL.cpp
+index fa262b9b..2c329c32 100644
+--- a/game/graphics/opengl_renderer/foreground/Generic2_OpenGL.cpp
++++ b/game/graphics/opengl_renderer/foreground/Generic2_OpenGL.cpp
+@@ -1,4 +1,5 @@
+ #include "common/log/log.h"
++#include "game/graphics/opengl_renderer/background/WaterV2.h"
+ 
+ #include "Generic2.h"
+ #include "game/graphics/opengl_renderer/WaterContacts.h"
+@@ -250,6 +251,7 @@ void Generic2::setup_opengl_tex(u16 unit,
+     glUniform4fv(glGetUniformLocation(program, "cam_trans"), 1, render_state->camera_pos.data());
+     m_liquid_snapshot.bind(render_state, program);
+     WaterContacts::bind(program);
++    water_v2_bind(program);
+     glDisable(GL_BLEND);
+     glUniform1f(m_ogl.alpha_reject, -1.f);
+   }
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.cpp b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+index b99884e5..e6fc8017 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.cpp
++++ b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+@@ -1,4 +1,5 @@
+ #include "Merc2.h"
++#include "game/graphics/opengl_renderer/background/WaterV2.h"
+ #include "common/texture/texture_slots.h"
+ #include "game/graphics/opengl_renderer/WaterContacts.h"
+ #include "game/graphics/opengl_renderer/ModernShadows.h"
+@@ -1266,6 +1267,7 @@ void Merc2::do_draws(const Draw* draw_array,
+         glUniform4fv(glGetUniformLocation(shader,"cam_trans"),1,render_state->camera_pos.data());
+         m_liquid_snapshot.bind(render_state,shader);
+         WaterContacts::bind(shader);
++        water_v2_bind(shader);
+       }
+     }
+     if (draw.flags & MOD_VTX) {
+diff --git a/game/graphics/opengl_renderer/shaders/fountain.frag b/game/graphics/opengl_renderer/shaders/fountain.frag
+index 542eab91..4442dce6 100644
+--- a/game/graphics/opengl_renderer/shaders/fountain.frag
++++ b/game/graphics/opengl_renderer/shaders/fountain.frag
+@@ -386,33 +386,43 @@ vec3 shadeModernWater(vec3 P, vec3 geometricNormal, vec4 legacyTexture) {
+ // Chutes du plafond du palais (v3) : retour au rendu d'eau claire et vitreuse prefere par l'utilisateur
+ // (on voit a travers, deforme), rendu un peu plus present : bords plus lumineux, filets plus visibles qui
+ // filent vers le bas, eclats des braseros, un peu d'eau aeree seulement vers le pied.
++// Chute d'eau v2. flow_uv.y = temps de chute : nappe lisse et claire en haut, qui se dechire en filets blancs, puis gerbe.
+ void main() {
+   vec2 screen=gl_FragCoord.xy/vec2(textureSize(tex_T25,0));
+-  vec2 q=vec2(flow_uv.x*15.0,flow_uv.y*38.0-fluid_time*8.5);
+-  float turbulence=fluidNoise(q)+0.35*fluidNoise(q*vec2(2.1,2.8));
+-  vec3 N=normalize(normal+vec3(
+-    fluidNoise(q+vec2(0.18,0.0))-fluidNoise(q-vec2(0.18,0.0)),
+-    fluidNoise(q+vec2(0.0,0.18))-fluidNoise(q-vec2(0.0,0.18)),
+-    fluidNoise(q+9.1)-0.5)*0.85);
+-  vec3 V=normalize(cam_trans.xyz/4096.0-world);
+-  if(dot(N,V)<0.0)N=-N;
+-  vec2 offset=fluidProject(world+N*0.10*(turbulence-0.3)).xy-fluidProject(world).xy;
+-  vec2 maxOffset=vec2(4.0)/vec2(textureSize(tex_T25,0));
+-  offset=clamp(offset,-maxOffset,maxOffset);
+-  vec2 uv=clamp(screen+offset,vec2(0.001),vec2(0.999));
++  float s=flow_uv.y,flow=s-fluid_time/2.2,a=flow_uv.x*6.283185;
++  vec2 ring=vec2(cos(a),sin(a));                                        // coordonnee sans couture autour du jet
++  float s1=fluidNoise(vec2(ring.x*3.1+ring.y*1.7+4.0,flow*16.0));
++  float s2=fluidNoise(vec2(ring.x*6.7-ring.y*4.3+9.0,flow*34.0+3.0));
++  float s3=fluidNoise(vec2(ring.y*13.0+ring.x*8.0,flow*78.0+7.0));
++  float strands=s1*0.50+s2*0.32+s3*0.18;
++  vec3 V=normalize(cam_trans.xyz/4096.0-world),M=normalize(normal);
++  if(dot(M,V)<0.0)M=-M;
++  vec3 side=normalize(cross(M,vec3(0.0,1.0,0.0))+vec3(1e-4));
++  vec3 N=normalize(M+side*(s1-0.5)*(0.7+0.8*s)+vec3(0.0,(s2-0.5)*0.7,0.0));
++  if(dot(N,V)<0.0)N=normalize(N-2.0*dot(N,V)*V);
++  float body=max(dot(M,V),0.0);                                         // 1 au centre du jet, 0 au bord
++  // le jet se dechire en tombant : bords effiloches, trous entre les filets
++  float torn=smoothstep(0.15,0.85,s);
++  float cover=smoothstep(0.02,mix(0.40,0.70,torn),body+(strands-0.5)*mix(0.10,0.95,torn));
++  if(cover<0.02)discard;
++  vec2 offset=fluidProject(world+(N-M)*0.16+M*0.05).xy-fluidProject(world).xy;
++  vec2 maxOffset=vec2(9.0)/vec2(textureSize(tex_T25,0));
++  vec2 uv=clamp(screen+clamp(offset,-maxOffset,maxOffset),vec2(0.001),vec2(0.999));
+   if(texture(tex_T26,uv).r>gl_FragCoord.z)uv=screen;
+   vec3 behind=texture(tex_T25,uv).rgb;
+-  float edge=pow(1.0-max(dot(N,V),0.0),3.0);
+-  float foam=smoothstep(0.62,1.0,turbulence)*(0.30+flow_uv.y*0.55);
+-  vec3 reflection=mix(vec3(0.30,0.36,0.36),vec3(0.78,0.82,0.78),foam)*vec3(1.0,0.93,0.84);
+-  vec3 result=mix(behind*vec3(0.92,0.97,0.98),reflection,0.26+0.44*edge+foam*0.55);
+-  // pied de la chute : l'eau s'ouvre en gerbe blanche et bouillonnante juste avant l'eau du bassin
+-  float foot=smoothstep(0.90,0.995,flow_uv.y);
+-  float boil=fluidNoise(vec2(flow_uv.x*22.0,flow_uv.y*90.0-fluid_time*14.0))*0.6+fluidNoise(vec2(flow_uv.x*47.0,flow_uv.y*160.0-fluid_time*20.0))*0.4;
+-  result=mix(result,vec3(0.92,0.92,0.89)*vec3(1.0,0.95,0.88),foot*(0.55+0.45*smoothstep(0.35,0.75,boil)));
+-  float glint=pow(max(dot(N,normalize(V+vec3(-0.3,0.8,-0.2))),0.0),64.0);
+-  result+=vec3(1.0,0.82,0.55)*glint*0.55;
++  float fres=0.03+0.42*pow(1.0-max(dot(N,V),0.0),4.0);
++  vec3 R=reflect(-V,N);
++  vec3 room=mix(vec3(0.06,0.09,0.10),vec3(0.60,0.66,0.70),smoothstep(-0.1,0.8,R.y));
++  room=max(room,behind*0.85+vec3(0.05,0.07,0.075));                     // un bord d'eau n'est jamais plus noir que le decor
++  vec3 glass=mix(behind*vec3(0.86,0.96,0.98)+vec3(0.014,0.034,0.038),room,fres);
++  // eau battue d'air : blanche, ombree dans les creux, un peu bleutee dans l'epaisseur
++  float white=smoothstep(mix(0.70,0.36,torn),mix(0.92,0.66,torn),strands)*mix(0.35,1.0,torn);
++  vec3 foam=mix(vec3(0.44,0.55,0.58),vec3(0.90,0.93,0.92),smoothstep(0.30,0.75,strands)*(0.45+0.55*body));
++  vec3 result=mix(glass,foam,white*0.88);
++  result+=vec3(1.0,0.90,0.74)*pow(max(dot(N,normalize(V+normalize(vec3(-0.35,0.80,-0.45)))),0.0),70.0)*0.55;
++  float foot=smoothstep(0.93,1.0,s);
++  result=mix(result,vec3(0.91,0.94,0.93),foot*(0.35+0.55*smoothstep(0.30,0.65,s2)));
++  cover*=1.0-0.55*foot*(1.0-smoothstep(0.35,0.6,s3));
+   float nearFade=smoothstep(0.5,2.2,length(cam_trans.xyz/4096.0-world));
+-  result=mix(texture(tex_T25,screen).rgb,result,nearFade);
+-  color=vec4(result,1.0);
++  color=vec4(mix(texture(tex_T25,screen).rgb,result,nearFade*cover),1.0);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/fountain.vert b/game/graphics/opengl_renderer/shaders/fountain.vert
+index 24f051b2..cdc975b1 100644
+--- a/game/graphics/opengl_renderer/shaders/fountain.vert
++++ b/game/graphics/opengl_renderer/shaders/fountain.vert
+@@ -26,9 +26,11 @@ void main() {
+   vec3 tangent=normalize(vec3(end.x-start.x,(end.y-start.y)*(0.22+1.56*s),end.z-start.z));
+   vec3 sideward=normalize(cross(tangent,vec3(0,1,0)));
+   vec3 across=normalize(cross(tangent,sideward));
+-  float radius=mix(0.14,0.32,s)*(1.0+0.23*sin(s*69.0-fluid_time*9.0+a*3.0+float(jet))
+-    +0.10*sin(s*133.0-fluid_time*14.0-a*5.0));
+-  centre += sideward*sin(s*45.0-fluid_time*6.0+float(jet))*0.035*s;
++  // s = temps de chute (y suit s^2) : un motif attache a l'eau avance de 1 toutes les 2,2 s et s'etire en tombant
++  float flow=s-fluid_time/2.2;
++  float radius=mix(0.20,0.50,s*s)*(1.0+(0.10+0.22*s)*sin(flow*31.0+a*2.0+float(jet)*2.1)
++    +(0.05+0.16*s)*sin(flow*67.0-a*3.0+float(jet)));
++  centre += (sideward*sin(flow*17.0+float(jet))+across*cos(flow*13.0+float(jet)*1.7))*0.10*s*s;
+   normal=sideward*cos(a)+across*sin(a);
+   world=centre+normal*radius;
+   flow_uv=vec2(a/6.283185,s);
+diff --git a/game/graphics/opengl_renderer/shaders/generic.frag b/game/graphics/opengl_renderer/shaders/generic.frag
+index 43265957..cde5ee01 100644
+--- a/game/graphics/opengl_renderer/shaders/generic.frag
++++ b/game/graphics/opengl_renderer/shaders/generic.frag
+@@ -401,12 +401,15 @@ vec3 shadeModernWater(vec3 P, vec3 geometricNormal, vec4 legacyTexture) {
+   return result;
+ }
+ 
++uniform float weather_day;
++#include "water_v2.glsl"
++
+ void main() {
+   if (fluid_kind == 2) {
+     vec2 uv = gl_FragCoord.xy / vec2(textureSize(tex_T25, 0));
+     vec3 P = fluidUnproject(uv, gl_FragCoord.z);
+     vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+-    color = vec4(shadeModernWater(P, N, texture(tex_T0, tex_coord)), 1.0);
++    color = vec4(water_v2 != 0 && abs(N.y) > .65 ? waterV2(P, vec3(.62)) : shadeModernWater(P, N, texture(tex_T0, tex_coord)), 1.0);
+     return;
+   }
+ 
+diff --git a/game/graphics/opengl_renderer/shaders/merc2.frag b/game/graphics/opengl_renderer/shaders/merc2.frag
+index 4c1e1841..0ad49440 100644
+--- a/game/graphics/opengl_renderer/shaders/merc2.frag
++++ b/game/graphics/opengl_renderer/shaders/merc2.frag
+@@ -413,12 +413,15 @@ vec3 shadeModernWater(vec3 P, vec3 geometricNormal, vec4 legacyTexture) {
+   return result;
+ }
+ 
++uniform float weather_day;
++#include "water_v2.glsl"
++
+ void main() {
+   if (fluid_kind == 2) {
+     vec2 uv = gl_FragCoord.xy / vec2(textureSize(tex_T25, 0));
+     vec3 P = fluidUnproject(uv, gl_FragCoord.z);
+     vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+-    color = vec4(shadeModernWater(P, N, texture(tex_T0, vtx_st)), 1.0);
++    color = vec4(water_v2 != 0 && abs(N.y) > .65 ? waterV2(P, vec3(.62)) : shadeModernWater(P, N, texture(tex_T0, vtx_st)), 1.0);
+     return;
+   }
+ 
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 5c784f9d..cf47a86e 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -990,6 +990,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ 
+ #include "materials_v2.glsl"
+ #include "lava_v2.glsl"
++#include "water_v2.glsl"
+ #include "sand_trail.glsl"
+ #include "sand_city.glsl"
+ #include "stone_city.glsl"
+@@ -1032,7 +1033,8 @@ void main() {
+       color = vec4(shadeWaterfall(arena_world, surface_normal, T0), 1.0);
+     } else if (fluid_kind == 2) {
+       fluidCoverHint = textureLod(tex_T0, tex_coord.xy, 3.5).a*fragment_color.a*2.0;   // couverture floue
+-      color = vec4(shadeModernWater(arena_world,surface_normal,
++      if (water_v2 != 0 && abs(surface_normal.y) > .65) color = vec4(waterV2(arena_world, fragment_color.rgb), 1.0);
++      else color = vec4(shadeModernWater(arena_world,surface_normal,
+         T0*vec4(1.0,1.0,1.0,fragment_color.a*2.0)),1.0);
+     } else if (mv2_mode != 0) {
+       // materiaux v2 : matiere eclairee par les lampes (mode 1) ou lampe de verre (mode 2)
+diff --git a/game/graphics/opengl_renderer/shaders/water_v2.glsl b/game/graphics/opengl_renderer/shaders/water_v2.glsl
+new file mode 100644
+index 00000000..8621aa9c
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/water_v2.glsl
+@@ -0,0 +1,119 @@
++// Eau v2 des bassins du palais : vagues a plusieurs echelles, vraie profondeur de couleur, lumiere dansante au fond,
++// reflets du lieu et des feux. Remplace la surface horizontale de shadeModernWater (bit 16 = 65536 : ancienne eau).
++uniform int water_v2;
++
++vec3 w2NoiseD(vec2 p) {                       // valeur + pente exacte
++  vec2 i = floor(p), f = fract(p), u = f*f*f*(f*(f*6.-15.)+10.), du = 30.*f*f*(f*(f-2.)+1.);
++  float a = fluidHash(i), b = fluidHash(i+vec2(1,0)), c = fluidHash(i+vec2(0,1)), d = fluidHash(i+vec2(1,1));
++  float k = a-b-c+d;
++  return vec3(a+(b-a)*u.x+(c-a)*u.y+k*u.x*u.y, du*vec2(b-a+k*u.y, c-a+k*u.x));
++}
++// foot : taille d'un pixel sur l'eau (m) ; les rides plus fines que le pixel s'effacent (pas de scintillement au loin)
++vec2 w2Waves(vec2 p, float t, float foot) {
++  const float F[5] = float[5](.42, .95, 2.1, 4.4, 9.1), A[5] = float[5](.085, .115, .100, .070, .042);
++  vec2 slope = vec2(0.), drift = vec2(0.);
++  for (int i = 0; i < 5; i++) {
++    float fade = 1. - smoothstep(.22, .60, foot * F[i]);
++    if (fade <= 0.) break;
++    float a = float(i) * 2.13 + .4, c = cos(a), s = sin(a); mat2 r = mat2(c, -s, s, c);
++    vec2 q = r * (p + drift) * F[i] * vec2(1., .62) + vec2(t * (.30 + .16 * float(i)), float(i) * 7.7);   // cretes allongees, pas des bosses
++    vec3 n = w2NoiseD(q);
++    vec2 g = (n.yz * vec2(1., .62)) * r;
++    slope += g * A[i] * fade;
++    drift += g * .10 / F[i];                  // les petites rides suivent les grandes
++  }
++  return slope;
++}
++// Filets de lumiere au fond de l'eau
++float w2Caustic(vec2 p, float t) {
++  mat3 m = mat3(-2., -1., 2., 3., -2., 1., 1., 2., 2.);
++  vec3 k = vec3(p, t); k = m * k * .30; float a = length(.5 - fract(k));
++  k = m * k * .40; float b = length(.5 - fract(k)); k = m * k * .30; float c = length(.5 - fract(k));
++  return pow(min(min(a, b), c), 6.) * 22.;
++}
++vec3 w2Environment(vec3 R) {                  // salle : murs sombres bleu-vert, verrieres claires en hauteur, lueur des feux
++  float day = weather_day, up = smoothstep(.05, .75, R.y);
++  vec3 wall = mix(vec3(.045, .070, .080), vec3(.16, .12, .085), .5 + .5 * sin(atan(R.z, R.x) * 5. + .7));
++  vec3 glass = mix(vec3(.07, .10, .17), vec3(.62, .68, .74), day);
++  float pane = smoothstep(.15, .75, .5 + .5 * sin(atan(R.z, R.x) * 3. + 1.9));
++  return mix(wall, glass, up * (.25 + .60 * pane));
++}
++vec4 w2Reflect(vec3 P, vec3 R) {
++  vec3 env = w2Environment(R);
++  float s = .15, last = 0.;
++  for (int i = 0; i < 30; i++) {
++    last = s; s += .16 + float(i) * .055;
++    vec3 q = fluidProject(P + vec3(0., .04, 0.) + R * s);
++    if (any(lessThan(q.xy, vec2(.004))) || any(greaterThan(q.xy, vec2(.996))) || q.z < 0.) break;
++    if (texture(tex_T26, q.xy).r > q.z) {
++      float lo = last, hi = s;                // affinage : bord net au lieu de marches d'escalier
++      for (int k = 0; k < 5; k++) {
++        float mid = .5 * (lo + hi); vec3 h = fluidProject(P + vec3(0., .04, 0.) + R * mid);
++        if (texture(tex_T26, h.xy).r > h.z) { hi = mid; q = h; } else lo = mid;
++      }
++      vec3 hit = fluidUnproject(q.xy, texture(tex_T26, q.xy).r), ray = P + R * hi;
++      vec2 e = min(q.xy, 1. - q.xy);
++      float ok = smoothstep(.004, .09, min(e.x, e.y)) * (1. - smoothstep(.5, 1.6, length(hit - ray) / (1. + hi * .05)));
++      if (hit.y < P.y - .05) ok = 0.;
++      return vec4(mix(env, texture(tex_T25, q.xy).rgb, ok), ok);
++    }
++  }
++  return vec4(env, 0.);
++}
++
++vec3 waterV2(vec3 P, vec3 light) {
++  vec2 size = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / size;
++  vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - P);
++  float t = fluid_time, range = length(eye - P);
++  vec2 p = P.xz - vec2(2000., -460.);
++  float foot = range * 1.2 / size.y / max(abs(V.y), .10);                  // calcule, pas derive : stable d'une image a l'autre
++  bool under = eye.y < P.y;
++  float wake; vec2 slope = w2Waves(p, t, foot) + waterContactSlope(P, wake);
++  vec3 impact = palaceImpact(P); slope += impact.xy;
++  float bank = shoreDistance(P);
++  slope += shoreDirection(P) * cos(bank * 9. - t * 1.7 + fluidNoise(p * 1.3) * 5.) * .045 * exp(-bank * 2.4);   // clapot contre les pierres
++  vec3 N = normalize(vec3(-slope.x, 1., -slope.y)); if (under) N = -N;
++
++  // refraction : le fond ondule, plus fort quand l'eau est profonde
++  float z0 = texture(tex_T26, screen).r, deep0 = clamp(length(fluidUnproject(screen, z0) - P), 0., 3.);
++  vec2 bend = fluidProject(P + vec3(N.x, 0., N.z) * (.10 + .22 * deep0)).xy - fluidProject(P).xy;
++  vec2 uv = clamp(screen + bend, vec2(.001), vec2(.999)); float z = texture(tex_T26, uv).r;
++  if (z > gl_FragCoord.z) { uv = screen; z = z0; }                        // jamais une pierre du premier plan
++  vec3 bed = fluidUnproject(uv, z), below = texture(tex_T25, uv).rgb;
++  float path = under ? min(range, 4.) : min(length(bed - P), 6.), depth = max(P.y - bed.y, 0.);
++
++  // lumiere du lieu ; elle dessine des filets mouvants sur le fond
++  float day = mix(.42, 1., weather_day), lit = clamp(dot(light, vec3(.33)) * 1.5, .35, 1.2);
++  if (!under) {
++    float web = min(w2Caustic(bed.xz * .85, t * .42), 2.2) * smoothstep(.03, .30, depth) * exp(-depth * .42);
++    web *= 1. - smoothstep(.05, .16, foot);
++    below *= .90 + web * .95 * mix(.55, 1., weather_day);
++    below += vec3(.050, .075, .060) * web * lit;
++  }
++  // l'eau mange le rouge d'abord, puis la profondeur prend une couleur : clair au bord, bleu-vert profond au milieu
++  vec3 pass = exp(-vec3(.62, .17, .12) * path);
++  vec3 body = mix(vec3(.055, .30, .30), vec3(.012, .125, .185), 1. - exp(-path * .55)) * day * lit;
++  vec3 inside = below * pass + body * (1. - exp(-path * .50));
++  // lumiere qui traverse les cretes
++  inside += vec3(.03, .15, .13) * day * lit * smoothstep(.05, .24, length(slope)) * max(dot(normalize(vec3(V.x, .25, V.z)), vec3(-slope.x, .35, -slope.y)), 0.) * (1. - pass.r);
++
++  float facing = max(dot(N, V), 0.);
++  vec3 R = reflect(-V, normalize(mix(N, vec3(0., under ? -1. : 1., 0.), .25))); R.y = abs(R.y) + .015;
++  float fresnel = .030 + .97 * pow(1. - facing, 5.); fresnel = mix(fresnel, min(fresnel, .55), smoothstep(8., 40., range));
++  vec3 mirror = under ? body : w2Reflect(P, normalize(R)).rgb;
++  vec3 result = mix(inside, mirror, fresnel);
++
++  if (!under) {
++    result += palaceFireReflection(P, normalize(mix(vec3(0., 1., 0.), N, .62)), V) * 2.3;   // trainees dorees sous les braseros
++    // eclat des verrieres sur les cretes : large au loin (pas de points qui clignotent)
++    vec3 H = normalize(V + normalize(vec3(-.42, .80, -.43)));
++    float tight = mix(260., 40., smoothstep(.004, .05, foot));
++    result += vec3(.95, .93, .86) * pow(max(dot(N, H), 0.), tight) * .55 * day * mix(1., .35, smoothstep(.004, .05, foot));
++  }
++  // ecume : dentelle qui s'etire autour des chutes et derriere les pas ; mince lisere vivant contre les pierres
++  vec2 lace = p * 3.2 + slope * 2.; float cells = w2Caustic(lace * .8, t * .30);
++  float froth = clamp(impact.z * 1.15, 0., 1.); froth = froth * mix(clamp(.25 + cells * .9, 0., 1.), 1., smoothstep(.55, 1., froth));
++  froth += wake * smoothstep(.25, .65, fluidNoise(p * 19. + t * vec2(1.9, .7)));
++  froth += .34 * smoothstep(.16, .0, bank - .05 * sin(t * .9 + fluidNoise(p * 1.7) * 6.)) * smoothstep(.35, .75, fluidNoise(p * 7. + t * .35)) * (1. - smoothstep(.02, .10, foot));
++  return mix(result, vec3(.90, .93, .90) * mix(.60, 1., day) * clamp(lit + .15, .5, 1.), clamp(froth, 0., .88));
++}
+-- 
+2.54.0.windows.1
+

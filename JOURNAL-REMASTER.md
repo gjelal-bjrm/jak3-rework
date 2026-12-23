@@ -466,3 +466,14 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
 - Reste dans l'arène : dessous des plateaux du trône, arches de pierre, plateformes `wasstadc`.
 - **Suite : liquides** : eau et cascades du palais, océans, rivière, pluie.
 
+### 29. Eau et chutes du palais (23/12)
+
+- **Bassins** (`water_v2.glsl`, réglages communs `WaterV2.h`) : vagues à cinq échelles, fond qui ondule, clair au bord et bleu
+  profond au milieu, filets de lumière au fond, reflets affinés des rochers et des feux, écume en dentelle au pied des chutes.
+  Ancienne eau : `pc-remaster-lighting` bit 65536.
+- **Piège** : les bassins sont dessinés par `merc2.frag` (objets animés), pas par `tfrag3.frag`. Une eau modifiée doit être
+  branchée dans les trois programmes (`tfrag3`, `merc2`, `generic`) ; toujours comparer avec l'ancien bit avant de conclure.
+- **Quatre grandes chutes** (`fountain.vert/.frag`) : vitesse de chute réaliste (2,2 s), nappe claire en haut, filets blancs en bas.
+- Vérifié jour et nuit au départ « palace ». Pas revus de près : petites cascades entre les pierres, vue sous l'eau.
+- Suite : mer (large trop lisse, reflets de nuit découpés, ligne d'horizon dure), rivière, grande cascade, pluie.
+
