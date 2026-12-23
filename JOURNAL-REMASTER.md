@@ -477,3 +477,19 @@ Ordre retenu : lumière (en cours), puis ces chantiers.
 - Vérifié jour et nuit au départ « palace ». Pas revus de près : petites cascades entre les pierres, vue sous l'eau.
 - Suite : mer (large trop lisse, reflets de nuit découpés, ligne d'horizon dure), rivière, grande cascade, pluie.
 
+### 30. Mer refaite, Jak porte par les vagues (23/12)
+
+- **Vagues** (`modern_ocean_surface.vert/.frag`) : directions croisées (avant : toutes presque parallèles, d'où les longues
+  bandes), clapot de vent à quatre échelles, crêtes traversées par la lumière, reflet rugueux au large (pas de scintillement).
+- **Écume** en dentelle, bord de plage irrégulier. **Nuit** : bleu profond et traînée de lune ; les plaques pâles et la ligne
+  blanche à l'horizon venaient d'un ciel de secours toujours en plein jour.
+- **Jak flotte sur la vague affichée** : `OceanWave.h` recalcule la même houle côté processeur, `get-height` la lui donne
+  (`liquids-v3/apply_ocean_ride.py`). Contrôle `qa/ocean_ride.py` : 2,00 m d'enfoncement constant, calme et orage.
+  **Toute modification de la houle dans les shaders doit être reportée dans `OceanWave.h`.**
+- **Haven** : reflets ouverts, bleu gardé ; vue de haut, l'eau reste assez unie (à reprendre).
+
+**À surveiller, mémoire du PC** : le 23/12, `wascitya.fr3` puis `wasstada.fr3` ont été lus abîmés (un plantage au
+démarrage, « ZSTD error ») alors que le disque était intact quelques minutes après. RAM suspecte, non prouvée : un test de
+48 Go n'a rien trouvé. `lecture_sure.py` (utilisé par `launch.py`) relit le disque, revérifie et note tout nouvel incident
+dans `qa/memoire-log.txt`.
+

@@ -122,6 +122,7 @@ for attempt in range(40):
 else:
     sys.exit('Le prototype est deja ouvert et ne se ferme pas.')
 
+from lecture_sure import conforme
 files = json.loads((ROOT / 'variant-files.json').read_text(encoding='utf-8'))
 expected = json.loads((ROOT / 'variant-hashes.json').read_text(encoding='utf-8'))
 runtime = ROOT.parents[1] / 'versions/official/v0.3.6/gk.exe'
@@ -140,7 +141,7 @@ if args.variant == 'remaster' and hashlib.sha256(route.read_bytes()).hexdigest()
 # (--textures : choix retire le 26/09, textures Genshin retenues ; niveaux construits par remaster-build/build.py)
 for relative in files:
     source = ROOT / 'variants' / args.variant / relative
-    if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != expected[args.variant][relative]:
+    if not conforme(source, expected[args.variant][relative]):
         sys.exit(f'Fichier de variante manquant ou modifie : {source}')
 for relative in files:
     shutil.copy2(ROOT / 'variants' / args.variant / relative, ROOT / 'data' / relative)
