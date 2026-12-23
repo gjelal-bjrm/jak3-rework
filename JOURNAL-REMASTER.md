@@ -375,3 +375,30 @@ demandé (« arrête-toi dès que tu as fini ces catacombes v2 »).
 - Intro et grande cascade : Jak était posé là où il n'y a pas de sol (ou pas encore chargé). Corrigé ; le lancement cherche
   maintenant le sol et vérifie que Jak tient debout, sinon il annonce un échec.
 - Les 24 lieux du lanceur contrôlés un par un. Règles et méthode : `DEMARRAGE-DES-LIEUX.md`.
+
+### 22 bis. Nouvelle lumière, première étape (23/12)
+
+- Image HDR : les lumières plus fortes que le blanc sont gardées, puis adoucies à l'écran. Exposition qui s'adapte
+  lentement comme l'œil, halo réservé aux vraies sources. Dégradés du ciel sans bandes.
+- Vraie nuit : dehors, les zones sombres prennent la couleur de la lune et les lampes restent chaudes. Avant, les shaders
+  prenaient la lune pour le soleil : paillettes et éclairage de midi en pleine nuit.
+- Le sable et les murs clairs ne brûlent plus à midi.
+- Contrôlé : désert et marché (13 h, 18 h 30, 20 h, 22 h), intro (13 h, 22 h), 60 images/s. Arène vue sans défaut, mais
+  la comparaison avant/après de ce jour-là n'était pas valable (interrupteur de test inactif).
+- Reste : aube, ciel et nuages, personnages, autres lieux ; bande sombre à l'horizon de l'intro (déjà dans l'original).
+
+### 23. À venir (23/12, tes retours pendant les essais de lumière)
+
+Ordre retenu : lumière (en cours), puis ces chantiers.
+
+1. **Sable vivant** (désert et partout où il y en a). De loin c'est du sable, de près un rocher immobile. But : sentir qu'on
+   marche dedans, comme dans le désert de Genshin Impact : traces de pas qui restent puis s'effacent, bourrelets autour
+   des pieds, grains soulevés, traces des véhicules, grain visible de près.
+2. **Ville de Spargus** : pierre, sol et bâtiments grésillent, paraissent faux, « jouet ». But : supprimer le petit motif
+   contrasté répété partout, matières à la bonne échelle, grandes variations (usure, sable au pied des murs), relief vrai.
+   Le sol y mélange grès, sable et pierre : les trois sont mal faits et à **refaire entièrement**. Le sable vivant du
+   chantier 1 doit aussi fonctionner en ville, pas seulement dans le désert.
+3. **Intérieurs ajoutés aux maisons** : l'idée est bonne mais on dirait des figurines. But : bonnes dimensions des
+   personnages, des meubles et des pièces, profondeur, lumière chaude crédible.
+4. **Formes et structures** : échafaudages de l'arène d'abord, puis le reste de l'arène, puis les autres lieux. Remodeler
+   en mieux (logique, propre, beau) sans dénaturer le jeu ; les textures seules ne suffisent pas.

@@ -5,7 +5,7 @@ capture ce que voit le joueur (camera du jeu, derriere Jak) a plusieurs heures, 
       lieu : nom de scene (arena, palace, city...) ou « plage » ; « tous » = tout le lanceur
 Planches : qa/tour-<nom>-<lieu>.png (une ligne par heure : origine a gauche, remaster a droite).
 """
-import argparse, ast, os, shutil, subprocess, sys, time
+import argparse, ast, atexit, os, shutil, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 QA = ROOT / 'qa'
@@ -23,7 +23,31 @@ def places():
     return out
 
 
+LOCK = QA / 'jeu-de-test.lock'
+
+
+def alive(pid):
+    out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True, errors='replace').stdout
+    return 'python' in out.lower()
+
+
+def reserve(timeout=1500):
+    """Un seul test a la fois : deux lancements simultanes se fermaient le jeu l'un a l'autre."""
+    start = time.time()
+    while True:
+        try:
+            with open(LOCK, 'x') as f: f.write(str(os.getpid()))
+            atexit.register(lambda: LOCK.unlink(missing_ok=True)); return
+        except FileExistsError:
+            owner = LOCK.read_text().strip()
+            if owner == str(os.getpid()): return
+            if owner and not alive(owner): LOCK.unlink(missing_ok=True); continue
+            if time.time() - start > timeout: sys.exit(f'un autre test occupe le jeu (processus {owner})')
+            time.sleep(2)
+
+
 def close():
+    reserve()
     r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'fermer-jeu-de-test.ps1')])
     if r.returncode == 2: sys.exit("partie de l'utilisateur en cours : controle arrete")
     time.sleep(1)

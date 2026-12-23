@@ -14,6 +14,9 @@ tombait dans le vide à chaque lancement de l'intro.
 4. **Un seul jeu de test à la fois.** Avant de lancer : `fermer-jeu-de-test.ps1` (code 2 = partie de Gjelal en cours,
    attendre), puis `nettoyer-goalc.ps1`.
 
+   Les scripts `qa_*.py` et `installer_moteur.py` se réservent le jeu (`qa/jeu-de-test.lock`) et attendent leur tour.
+5. Une comparaison ne vaut rien si la commande a été refusée : `qa_live.py` s'arrête maintenant sur `COMMANDE REFUSEE`.
+
 ## Ce qui n'allait pas
 
 | Symptôme | Cause | Correction |

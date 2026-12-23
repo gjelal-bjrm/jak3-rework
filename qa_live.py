@@ -87,8 +87,14 @@ def main():
         kind = -1 if a.weather == 'hasard' else WEATHERS.index(a.weather)
         send(sock, '(define-extern pc-remaster-weather-force (function int none))'); time.sleep(.3)
         send(sock, f'(pc-remaster-weather-force {kind})')
+    journal = ROOT / 'city-goalc.log'; debut = journal.stat().st_size if journal.exists() else 0
+    if 'pc-remaster-lighting' in a.eval: send(sock, '(define-extern pc-remaster-lighting (function int none))'); time.sleep(.3)
     for form in [f.strip() for f in a.eval.split(';;') if f.strip()]:
         send(sock, form); time.sleep(.3)
+    if a.eval:      # une commande refusee par le compilateur rendait les comparaisons fausses sans rien dire
+        time.sleep(1.)
+        with open(journal, 'rb') as f: f.seek(debut); suite = f.read().decode('utf-8', 'replace')
+        if 'Compilation Error' in suite: sys.exit('COMMANDE REFUSEE par le compilateur : ' + a.eval)
     time.sleep(a.wait)
     profile = ROOT / 'profiles' / (f'{a.variant}-{a.scene}' if a.scene != 'arena' else a.variant)
     shot = profile / 'OpenGOAL/jak3/screenshots/screenshot.png'

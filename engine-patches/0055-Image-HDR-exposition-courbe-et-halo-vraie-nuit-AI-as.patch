@@ -1,0 +1,664 @@
+From 1436a41ce744273d98783c3b98193e0f3a0a342b Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:54:53 +0100
+Subject: [PATCH] Image HDR, exposition, courbe et halo ; vraie nuit
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/DepthCue.cpp    |  14 ++-
+ game/graphics/opengl_renderer/HdrState.h      |  40 ++++++
+ game/graphics/opengl_renderer/ModernTone.h    | 119 ++++++++++++++++++
+ game/graphics/opengl_renderer/ModernWeather.h |   1 +
+ .../opengl_renderer/OpenGLRenderer.cpp        |   9 +-
+ .../graphics/opengl_renderer/OpenGLRenderer.h |   2 +
+ game/graphics/opengl_renderer/Shader.cpp      |   3 +
+ game/graphics/opengl_renderer/WeatherWorld.h  |   9 +-
+ .../opengl_renderer/background/Hfrag.cpp      |   1 +
+ .../background/LiquidSnapshot.h               |   5 +-
+ .../graphics/opengl_renderer/opengl_utils.cpp |   6 +-
+ .../opengl_renderer/shaders/hfrag.frag        |   7 +-
+ .../opengl_renderer/shaders/modern_tone.frag  |  75 +++++++++++
+ .../opengl_renderer/shaders/modern_tone.vert  |   6 +
+ .../shaders/post_processing.frag              |   4 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   5 +-
+ .../sprite/Sprite3_Distort.cpp                |  10 +-
+ 17 files changed, 291 insertions(+), 25 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/HdrState.h
+ create mode 100644 game/graphics/opengl_renderer/ModernTone.h
+ create mode 100644 game/graphics/opengl_renderer/shaders/modern_tone.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/modern_tone.vert
+
+diff --git a/game/graphics/opengl_renderer/DepthCue.cpp b/game/graphics/opengl_renderer/DepthCue.cpp
+index 5e63c56e..2965c75d 100644
+--- a/game/graphics/opengl_renderer/DepthCue.cpp
++++ b/game/graphics/opengl_renderer/DepthCue.cpp
+@@ -1,5 +1,7 @@
+ #include "DepthCue.h"
+ 
++#include "game/graphics/opengl_renderer/HdrState.h"
++
+ #include "game/graphics/opengl_renderer/dma_helpers.h"
+ 
+ #include "fmt/format.h"
+@@ -34,7 +36,7 @@ void DepthCue::opengl_setup() {
+   glGenTextures(1, &m_ogl.framebuffer_sample_tex);
+   glBindTexture(GL_TEXTURE_2D, m_ogl.framebuffer_sample_tex);
+ 
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), 1, 1, 0, GL_RGB, Hdr::type(), NULL);
+ 
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+@@ -56,7 +58,7 @@ void DepthCue::opengl_setup() {
+   glGenTextures(1, &m_ogl.fbo_texture);
+   glBindTexture(GL_TEXTURE_2D, m_ogl.fbo_texture);
+ 
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), 1, 1, 0, GL_RGB, Hdr::type(), NULL);
+ 
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+@@ -373,8 +375,8 @@ void DepthCue::setup(SharedRenderState* render_state, ScopedProfilerNode& /*prof
+   m_ogl.framebuffer_sample_height = pc_fb_sample_height;
+ 
+   glBindTexture(GL_TEXTURE_2D, m_ogl.framebuffer_sample_tex);
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, pc_fb_sample_width, pc_fb_sample_height, 0, GL_RGB,
+-               GL_UNSIGNED_BYTE, NULL);
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), pc_fb_sample_width, pc_fb_sample_height, 0, GL_RGB,
++               Hdr::type(), NULL);
+   glBindTexture(GL_TEXTURE_2D, 0);
+ 
+   // DEPTH CUE BASE PAGE FRAMEBUFFER
+@@ -398,8 +400,8 @@ void DepthCue::setup(SharedRenderState* render_state, ScopedProfilerNode& /*prof
+   m_ogl.fbo_height = pc_depth_cue_fb_height;
+ 
+   glBindTexture(GL_TEXTURE_2D, m_ogl.fbo_texture);
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, pc_depth_cue_fb_width, pc_depth_cue_fb_height, 0, GL_RGB,
+-               GL_UNSIGNED_BYTE, NULL);
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), pc_depth_cue_fb_width, pc_depth_cue_fb_height, 0, GL_RGB,
++               Hdr::type(), NULL);
+   glBindTexture(GL_TEXTURE_2D, 0);
+ 
+   // DEPTH CUE BASE PAGE VERTEX DATA
+diff --git a/game/graphics/opengl_renderer/HdrState.h b/game/graphics/opengl_renderer/HdrState.h
+new file mode 100644
+index 00000000..c29aa0fc
+--- /dev/null
++++ b/game/graphics/opengl_renderer/HdrState.h
+@@ -0,0 +1,40 @@
++#pragma once
++#include <regex>
++#include <set>
++#include <string>
++#include "game/graphics/pipelines/opengl.h"
++
++// Image HDR du remaster (Jak 3) : le rendu se fait en virgule flottante, les lumieres plus fortes que le blanc sont
++// gardees puis ramenees a l'ecran par ModernTone (exposition, halo, courbe). Tous les tampons qui recoivent une copie
++// de l'image utilisent le meme format (une copie multi-echantillons l'exige).
++namespace Hdr {
++inline bool active = false;   // fixe au demarrage, avant la creation des shaders et des tampons
++inline GLenum internal_format() { return active ? GL_RGBA16F : GL_RGBA8; }
++inline GLenum copy_format() { return active ? GL_RGBA16F : GL_RGB; }
++inline GLenum type() { return active ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE; }
++
++// Avec un tampon 8 bits, la carte graphique bornait seule la sortie des shaders entre 0 et 1 AVANT le melange ; en
++// virgule flottante elle ne le fait plus (alpha PS2 jusqu'a 2 -> melange negatif). On remet cette borne : 0..1 pour les
++// shaders d'origine, 0..64 en couleur pour ceux du remaster qui produisent de vraies lumieres.
++inline std::string wrap_fragment(const std::string& name, std::string src) {
++  if (!active) return src;
++  static const std::set<std::string> untouched = {"modern_ao", "modern_clouds", "modern_glow", "modern_tone",
++                                                   "modern_shadow", "post_processing"};
++  static const std::set<std::string> bright = {
++      "tfrag3", "hfrag", "shrub", "etie", "etie_base", "tie_wind", "merc2", "emerc", "modern_sky", "modern_fire",
++      "modern_fire_light", "modern_fire_sparks", "modern_ocean_surface", "modern_weather_fog", "modern_beam",
++      "modern_weather_particles", "fire_embers", "fire_lighting", "city_fire", "city_fire_embers", "city_fire_lighting",
++      "palace_fire", "liquid_bloom", "plain_texture", "sprite_distort", "sprite_distort_instanced", "fountain",
++      "fountain_mist", "water_spray", "coast_breaker", "coast_spray"};
++  if (untouched.count(name)) return src;
++  std::smatch out;
++  static const std::regex out_re(R"(\bout\s+vec4\s+(\w+)\s*;)"), main_re(R"(\bvoid\s+main\s*\(\s*(void)?\s*\))");
++  if (!std::regex_search(src, out, out_re) || !std::regex_search(src, main_re)) return src;
++  const std::string c = out[1].str();
++  src = std::regex_replace(src, main_re, "void hdr_scene_main()");
++  const std::string top = bright.count(name) ? "64.0" : "1.0";
++  // min/max ecarte aussi les valeurs invalides (NaN) qu'un halo etalerait sur l'ecran
++  return src + "\nvoid main() {\n  hdr_scene_main();\n  " + c + ".rgb = min(max(" + c + ".rgb, vec3(0.0)), vec3(" + top +
++         "));\n  " + c + ".a = clamp(" + c + ".a, 0.0, 1.0);\n}\n";
++}
++}  // namespace Hdr
+diff --git a/game/graphics/opengl_renderer/ModernTone.h b/game/graphics/opengl_renderer/ModernTone.h
+new file mode 100644
+index 00000000..c87bd036
+--- /dev/null
++++ b/game/graphics/opengl_renderer/ModernTone.h
+@@ -0,0 +1,119 @@
++#pragma once
++#include <algorithm>
++#include <memory>
++#include "game/graphics/opengl_renderer/HdrState.h"
++#include "game/graphics/opengl_renderer/ModernAO.h"
++#include "game/graphics/opengl_renderer/Shader.h"
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
++#include "game/graphics/opengl_renderer/background/LiquidSnapshot.h"
++
++// Derniere etape de l'image avant l'interface : voir modern_tone.frag. L'interface est dessinee apres, sur une image
++// deja ramenee entre 0 et 1. Test : pc-remaster-lighting bit 12 (4096) coupe halo, exposition et courbe.
++class ModernTone {
++ public:
++  ~ModernTone() { clear(); if (m_vao) glDeleteVertexArrays(1, &m_vao); }
++
++  void render(SharedRenderState* state) {
++    if (!Hdr::active || !state->has_pc_data) return;
++    if (!m_shader) { m_shader = std::make_unique<Shader>("modern_tone", state->version); glGenVertexArrays(1, &m_vao); }
++    if (!m_shader->okay()) return;
++    GLint program, vao, read_fb, draw_fb, active, viewport[4], saved[4];
++    GLboolean color_mask[4], depth_write, was[5];
++    const GLenum flags[] = {GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST};
++    glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
++    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
++    glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_VIEWPORT, viewport);
++    GLint blend[6];
++    glGetIntegerv(GL_BLEND_SRC_RGB, &blend[0]); glGetIntegerv(GL_BLEND_DST_RGB, &blend[1]);
++    glGetIntegerv(GL_BLEND_SRC_ALPHA, &blend[2]); glGetIntegerv(GL_BLEND_DST_ALPHA, &blend[3]);
++    glGetIntegerv(GL_BLEND_EQUATION_RGB, &blend[4]); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &blend[5]);
++    glGetBooleanv(GL_COLOR_WRITEMASK, color_mask); glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write);
++    for (int i = 0; i < 5; i++) { was[i] = glIsEnabled(flags[i]); glDisable(flags[i]); }
++    for (int i = 0; i < 4; i++) { glActiveTexture(GL_TEXTURE25 + i); glGetIntegerv(GL_TEXTURE_BINDING_2D, &saved[i]); }
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glDepthMask(GL_FALSE);
++
++    const bool on = !(LightingState::flags.load() & 4096);
++    m_shader->activate(); const GLuint id = m_shader->id();
++    m_pass = glGetUniformLocation(id, "tone_pass"); m_blend = glGetUniformLocation(id, "tone_blend");
++    glUniform1i(glGetUniformLocation(id, "tone_scene"), 25);
++    glUniform1i(glGetUniformLocation(id, "tone_input"), 27);
++    glUniform1i(glGetUniformLocation(id, "tone_extra"), 28);
++    glUniform1f(glGetUniformLocation(id, "tone_on"), on ? 1.f : 0.f);
++    glUniform1f(glGetUniformLocation(id, "tone_bloom"), .32f);
++    float night, outdoor;
++    { std::lock_guard<std::mutex> guard(WeatherLook::mutex); night = 1.f - WeatherLook::day; }
++    { std::lock_guard<std::mutex> guard(WeatherState::mutex); outdoor = WeatherState::outdoor; }
++    glUniform1f(glGetUniformLocation(id, "tone_night"), night * outdoor);
++    allocate(state->render_fb_w, state->render_fb_h);
++    m_scene.bind(state, id);
++    glBindVertexArray(m_vao);
++    if (on) {
++      bind(27, 0); pass(0, m_fbo[0], m_w[0], m_h[0]);
++      for (int i = 1; i < kLevels; i++) { bind(27, m_tex[i - 1]); pass(1, m_fbo[i], m_w[i], m_h[i]); }
++      glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
++      glUniform1f(m_blend, .8f);
++      for (int i = kLevels - 1; i > 0; i--) { bind(27, m_tex[i]); pass(2, m_fbo[i - 1], m_w[i - 1], m_h[i - 1]); }
++      glDisable(GL_BLEND);
++      // luminance moyenne de l'image : dernier niveau de reduction d'une texture 64 x 64
++      bind(27, 0); pass(3, m_luma_fbo, 64, 64);
++      bind(27, m_luma); glGenerateMipmap(GL_TEXTURE_2D);
++      const float now = LiquidSnapshot::seconds(), dt = std::clamp(now - m_last, 0.f, .1f);
++      glUniform1f(m_blend, !m_adapted || now - m_last > 1.f ? 1.f : 1.f - std::exp(-dt / 1.4f));
++      m_last = now; m_adapted = true;
++      bind(28, m_adapt[m_side]); m_side ^= 1; pass(4, m_adapt_fbo[m_side], 1, 1);
++      bind(28, m_adapt[m_side]); bind(27, m_tex[0]);
++    }
++    pass(5, state->render_fb, state->render_fb_w, state->render_fb_h);
++
++    for (int i = 0; i < 4; i++) bind(25 + i, saved[i]);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fb); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fb);
++    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
++    glBlendFuncSeparate(blend[0], blend[1], blend[2], blend[3]); glBlendEquationSeparate(blend[4], blend[5]);
++    glColorMask(color_mask[0], color_mask[1], color_mask[2], color_mask[3]); glDepthMask(depth_write);
++    for (int i = 0; i < 5; i++) { if (was[i]) glEnable(flags[i]); else glDisable(flags[i]); }
++    glBindVertexArray(vao); glUseProgram(program); glActiveTexture(active);
++  }
++
++ private:
++  static constexpr int kLevels = 6;
++  static void bind(int unit, GLuint tex) { glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(GL_TEXTURE_2D, tex); }
++  void pass(int index, GLuint fbo, int w, int h) {
++    glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h);
++    glUniform1i(m_pass, index); glDrawArrays(GL_TRIANGLES, 0, 3);
++  }
++  static void target(GLuint& tex, GLuint& fbo, int w, int h, GLenum format, GLenum layout, GLint min_filter) {
++    glGenTextures(1, &tex); bind(27, tex);
++    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, layout, GL_FLOAT, nullptr);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
++  }
++  void allocate(int w, int h) {
++    if (w == m_width && h == m_height) return;
++    clear(); m_width = w; m_height = h;
++    for (int i = 0; i < kLevels; i++) {
++      m_w[i] = std::max(1, w >> (i + 1)); m_h[i] = std::max(1, h >> (i + 1));
++      target(m_tex[i], m_fbo[i], m_w[i], m_h[i], GL_RGBA16F, GL_RGBA, GL_LINEAR);
++    }
++    target(m_luma, m_luma_fbo, 64, 64, GL_R16F, GL_RED, GL_LINEAR_MIPMAP_NEAREST);
++    for (int i = 0; i < 2; i++) target(m_adapt[i], m_adapt_fbo[i], 1, 1, GL_R32F, GL_RED, GL_NEAREST);
++    m_adapted = false;
++  }
++  void clear() {
++    if (!m_width) return;
++    glDeleteTextures(kLevels, m_tex); glDeleteFramebuffers(kLevels, m_fbo);
++    glDeleteTextures(1, &m_luma); glDeleteFramebuffers(1, &m_luma_fbo);
++    glDeleteTextures(2, m_adapt); glDeleteFramebuffers(2, m_adapt_fbo);
++    m_width = m_height = 0;
++  }
++  std::unique_ptr<Shader> m_shader;
++  LiquidSnapshot m_scene;
++  GLuint m_vao = 0, m_tex[kLevels] = {}, m_fbo[kLevels] = {}, m_luma = 0, m_luma_fbo = 0, m_adapt[2] = {}, m_adapt_fbo[2] = {};
++  int m_w[kLevels] = {}, m_h[kLevels] = {}, m_width = 0, m_height = 0, m_side = 0;
++  GLint m_pass = -1, m_blend = -1;
++  float m_last = -10.f;
++  bool m_adapted = false;
++};
+diff --git a/game/graphics/opengl_renderer/ModernWeather.h b/game/graphics/opengl_renderer/ModernWeather.h
+index c7f16e72..99c8dda2 100644
+--- a/game/graphics/opengl_renderer/ModernWeather.h
++++ b/game/graphics/opengl_renderer/ModernWeather.h
+@@ -77,6 +77,7 @@ class ModernWeather {
+       WeatherLook::sun_dir = {m_sun_dir.x, m_sun_dir.y, m_sun_dir.z};
+       WeatherLook::sun_color = {m_sun_color.x, m_sun_color.y, m_sun_color.z};
+       WeatherLook::time = now;
++      WeatherLook::day = smooth(-.02f, .20f, sun[1]);
+     }
+   }
+ 
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.cpp b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+index 56ff5d85..ee30e942 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.cpp
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+@@ -73,7 +73,9 @@ void GLAPIENTRY opengl_error_callback(GLenum source,
+ OpenGLRenderer::OpenGLRenderer(std::shared_ptr<TexturePool> texture_pool,
+                                std::shared_ptr<Loader> loader,
+                                GameVersion version)
+-    : m_render_state(texture_pool, loader, version),
++    : m_render_state(texture_pool,
++                     loader,
++                     (Hdr::active = version == GameVersion::Jak3, version)),  // avant tout shader
+       m_collide_renderer(version),
+       m_version(version) {
+   // requires OpenGL 4.3
+@@ -902,10 +904,10 @@ Fbo make_fbo(int w, int h, int msaa, bool make_zbuf_and_stencil) {
+   glActiveTexture(GL_TEXTURE0);
+   if (use_multisample) {
+     glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, tex);
+-    glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaa, GL_RGBA8, w, h, GL_TRUE);
++    glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaa, Hdr::internal_format(), w, h, GL_TRUE);
+   } else {
+     glBindTexture(GL_TEXTURE_2D, tex);
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++    glTexImage2D(GL_TEXTURE_2D, 0, Hdr::internal_format(), w, h, 0, GL_RGBA, Hdr::type(), nullptr);
+   }
+   // make depth and stencil buffers that will hold the... depth and stencil buffers
+   if (make_zbuf_and_stencil) {
+@@ -1488,6 +1490,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       // sur la profondeur du decor : devant le ciel elle serait opaque et effacerait la flamme.
+       if (m_modern_fire.enabled()) m_modern_fire.render(&m_render_state);
+       m_modern_glow.render(&m_render_state);   // rayonnement des lampes (lieux fermes), avant l'interface
++      m_modern_tone.render(&m_render_state);   // HDR -> ecran : halo, exposition, courbe
+     }
+     if (bucket_id == (int)jak3::BucketId::TEX_HUD_HUD_ALPHA) {
+       auto p = prof.make_scoped_child("color-filter");
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.h b/game/graphics/opengl_renderer/OpenGLRenderer.h
+index 1239bb96..0ac09352 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.h
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.h
+@@ -16,6 +16,7 @@
+ #include "game/graphics/opengl_renderer/ModernSky.h"
+ #include "game/graphics/opengl_renderer/ModernWeather.h"
+ #include "game/graphics/opengl_renderer/ModernGlow.h"
++#include "game/graphics/opengl_renderer/ModernTone.h"
+ #include "game/graphics/opengl_renderer/ModernBeam.h"
+ #include "game/graphics/opengl_renderer/ModernAO.h"
+ #include "game/graphics/opengl_renderer/ModernShadows.h"
+@@ -131,6 +132,7 @@ class OpenGLRenderer {
+   ModernSky m_modern_sky;
+   ModernWeather m_modern_weather;
+   ModernGlow m_modern_glow;
++  ModernTone m_modern_tone;
+   ModernBeam m_modern_beam;
+   ModernAO m_modern_ao;
+   ModernShadows m_modern_shadows;
+diff --git a/game/graphics/opengl_renderer/Shader.cpp b/game/graphics/opengl_renderer/Shader.cpp
+index 4aaa33e7..efc010dc 100644
+--- a/game/graphics/opengl_renderer/Shader.cpp
++++ b/game/graphics/opengl_renderer/Shader.cpp
+@@ -6,6 +6,7 @@
+ #include "common/util/Assert.h"
+ #include "common/util/FileUtil.h"
+ 
++#include "game/graphics/opengl_renderer/HdrState.h"
+ #include "game/graphics/pipelines/opengl.h"
+ 
+ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(shader_name) {
+@@ -38,6 +39,8 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
+   frag_src = std::regex_replace(frag_src, std::regex("SCISSOR_HEIGHT"), scissor_height);
+   vert_src = std::regex_replace(vert_src, std::regex("SCISSOR_ADJUST"), "(" + scissor_adjust + ")");
+ 
++  frag_src = Hdr::wrap_fragment(shader_name, frag_src);
++
+   m_vert_shader = glCreateShader(GL_VERTEX_SHADER);
+   const char* src = vert_src.c_str();
+   glShaderSource(m_vert_shader, 1, &src, nullptr);
+diff --git a/game/graphics/opengl_renderer/WeatherWorld.h b/game/graphics/opengl_renderer/WeatherWorld.h
+index 572ea1ea..30b1fe2f 100644
+--- a/game/graphics/opengl_renderer/WeatherWorld.h
++++ b/game/graphics/opengl_renderer/WeatherWorld.h
+@@ -4,6 +4,7 @@
+ #include <cstring>
+ #include <mutex>
+ #include "game/graphics/opengl_renderer/BucketRenderer.h"
++#include "game/graphics/opengl_renderer/HdrState.h"
+ #include "game/graphics/opengl_renderer/WeatherState.h"
+ 
+ // Couleurs du moment calculees par ModernWeather::update (ciel reflechi, soleil) et uniformes meteo du
+@@ -14,6 +15,7 @@ inline std::array<float, 3> sky{.55f, .6f, .68f};       // ciel reflechi par les
+ inline std::array<float, 3> sun_dir{0.f, 1.f, 0.f};
+ inline std::array<float, 3> sun_color{0.f, 0.f, 0.f};
+ inline float time = 0.f;
++inline float day = 1.f;     // 0 = nuit, 1 = jour. Ne pas deduire le jour de sun_dir : la nuit, c'est la direction de la lune
+ }  // namespace WeatherLook
+ 
+ // Reflets des flaques : copie de l'image precedente (couleur + profondeur, avant le brouillard, la pluie et
+@@ -59,7 +61,7 @@ inline void capture(SharedRenderState* state) {
+     glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+     glActiveTexture(GL_TEXTURE21);
+     glGenTextures(1, &color); glBindTexture(GL_TEXTURE_2D, color);
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++    glTexImage2D(GL_TEXTURE_2D, 0, Hdr::internal_format(), width, height, 0, GL_RGBA, Hdr::type(), nullptr);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+@@ -123,12 +125,13 @@ inline void weather_bind_world(GLuint program) {
+   }
+   glUniform1f(glGetUniformLocation(program, "weather_outdoor"), outdoor_now);   // exterieur a decouvert (0..1)
+   glUniform1f(glGetUniformLocation(program, "weather_cloud"), cloud);           // couverture nuageuse (ombres)
+-  std::array<float, 3> sky, sun_dir, sun_color; float time;
++  std::array<float, 3> sky, sun_dir, sun_color; float time, day;
+   {
+     std::lock_guard<std::mutex> guard(WeatherLook::mutex);
+     sky = WeatherLook::sky; sun_dir = WeatherLook::sun_dir; sun_color = WeatherLook::sun_color;
+-    time = WeatherLook::time;
++    time = WeatherLook::time; day = WeatherLook::day;
+   }
++  glUniform1f(glGetUniformLocation(program, "weather_day"), day);
+   glUniform1f(glGetUniformLocation(program, "weather_wet"), wet);
+   glUniform1f(glGetUniformLocation(program, "weather_puddles"), puddles);
+   glUniform1f(glGetUniformLocation(program, "weather_snow"), snow);
+diff --git a/game/graphics/opengl_renderer/background/Hfrag.cpp b/game/graphics/opengl_renderer/background/Hfrag.cpp
+index 40e93f1a..1909c870 100644
+--- a/game/graphics/opengl_renderer/background/Hfrag.cpp
++++ b/game/graphics/opengl_renderer/background/Hfrag.cpp
+@@ -496,6 +496,7 @@ void Hfrag::render_hfrag_level(Hfrag::HfragLevel* lev,
+       sun = WeatherLook::sun_dir;
+     }
+     glUniform3fv(glGetUniformLocation(program, "weather_sun_dir"), 1, sun.data());
++    { std::lock_guard<std::mutex> guard(WeatherLook::mutex); glUniform1f(glGetUniformLocation(program, "weather_day"), WeatherLook::day); }
+     // tests : pc-remaster-lighting bit 3 = relief du sable coupe (bits 4..6 : rides, grain, teintes seuls)
+     glUniform1i(glGetUniformLocation(program, "sand_detail"), (~LightingState::flags.load() >> 3) & 15);
+     // tests : bit 7 = couleur des sommets seule (mesure des zones peintes en eau / herbe par les artistes)
+diff --git a/game/graphics/opengl_renderer/background/LiquidSnapshot.h b/game/graphics/opengl_renderer/background/LiquidSnapshot.h
+index ecc97ff9..47f396b4 100644
+--- a/game/graphics/opengl_renderer/background/LiquidSnapshot.h
++++ b/game/graphics/opengl_renderer/background/LiquidSnapshot.h
+@@ -3,6 +3,7 @@
+ #include <chrono>
+ 
+ #include "game/graphics/opengl_renderer/BucketRenderer.h"
++#include "game/graphics/opengl_renderer/HdrState.h"
+ #include "game/graphics/opengl_renderer/background/ShoreField.h"
+ 
+ // A private, resolved copy: sampling the framebuffer being written is undefined.
+@@ -24,8 +25,8 @@ class LiquidSnapshot {
+       glGenTextures(1, &m_color);
+       glActiveTexture(GL_TEXTURE25);
+       glBindTexture(GL_TEXTURE_2D, m_color);
+-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_width, m_height, 0, GL_RGBA,
+-                   GL_UNSIGNED_BYTE, nullptr);
++      glTexImage2D(GL_TEXTURE_2D, 0, Hdr::internal_format(), m_width, m_height, 0, GL_RGBA,
++                   Hdr::type(), nullptr);
+       parameters(GL_LINEAR);
+       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_color, 0);
+       glGenTextures(1, &m_depth);
+diff --git a/game/graphics/opengl_renderer/opengl_utils.cpp b/game/graphics/opengl_renderer/opengl_utils.cpp
+index e576bc0d..3b279a10 100644
+--- a/game/graphics/opengl_renderer/opengl_utils.cpp
++++ b/game/graphics/opengl_renderer/opengl_utils.cpp
+@@ -1,5 +1,7 @@
+ #include "opengl_utils.h"
+ 
++#include "game/graphics/opengl_renderer/HdrState.h"
++
+ #include <array>
+ #include <cstdio>
+ 
+@@ -201,7 +203,7 @@ FramebufferCopier::FramebufferCopier() {
+   glGenTextures(1, &m_fbo_texture);
+   glBindTexture(GL_TEXTURE_2D, m_fbo_texture);
+ 
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, m_fbo_width, m_fbo_height, 0, GL_RGB, GL_UNSIGNED_BYTE,
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), m_fbo_width, m_fbo_height, 0, GL_RGB, Hdr::type(),
+                NULL);
+ 
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+@@ -228,7 +230,7 @@ void FramebufferCopier::copy_now(int render_fb_w, int render_fb_h, GLuint render
+ 
+     glBindTexture(GL_TEXTURE_2D, m_fbo_texture);
+ 
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, m_fbo_width, m_fbo_height, 0, GL_RGB, GL_UNSIGNED_BYTE,
++    glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), m_fbo_width, m_fbo_height, 0, GL_RGB, Hdr::type(),
+                  NULL);
+ 
+     glBindTexture(GL_TEXTURE_2D, 0);
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index 2ccf68fd..a046d220 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -25,6 +25,7 @@ uniform int gfx_hack_no_tex;
+ //  - paillettes qui scintillent au soleil ;
+ //  - sable HD peint (texture Codex) en fin detail ;
+ //  - ombres portees du soleil (roches, falaises).
++uniform float weather_day;   // 0 = nuit, 1 = jour
+ uniform vec3 weather_sun_dir;
+ uniform vec3 weather_sun_color;
+ uniform vec3 weather_sky;
+@@ -204,7 +205,7 @@ vec3 genshinSand(vec3 c0) {
+   float footprint = max(length(dFdx(P)), length(dFdy(P)));   // metres par pixel
+   vec2 dxq = dFdx(P.xz), dyq = dFdy(P.xz);   // (derivees hors des branches : paillettes lointaines)
+   vec3 Lsun = normalize(weather_sun_dir);
+-  float day = smoothstep(-.02, .22, Lsun.y) * clamp(weather_sun_strength, .25, 1.);
++  float day = weather_day * clamp(weather_sun_strength, .25, 1.);
+   // lumiere rasante stylisee pour le modele : sous un soleil haut, les dunes gardent un flanc d'ombre lisible
+   vec2 hdir = normalize(Lsun.xz + vec2(1e-4));
+   float ly = clamp(Lsun.y, .20, .42);
+@@ -283,7 +284,7 @@ vec3 genshinSand(vec3 c0) {
+       vec3 facet = normalize(nT + rnd * 1.7);
+       vec3 H = normalize(Lsun + V);
+       float s = pow(max(dot(facet, H), 0.), 180.);
+-      c += vec3(1., .93, .78) * s * 3.2 * sparkleVis;
++      c += vec3(1., .93, .78) * s * 1.3 * sparkleVis;
+     }
+   }
+   // paillettes lointaines : au loin, un grain qui brille couvre un pixel. Cellules alignees sur la vue (un pixel
+@@ -301,7 +302,7 @@ vec3 genshinSand(vec3 c0) {
+       vec3 rnd = vec3(sandHash(cell + 9.1) - .5, 0., sandHash(cell + 27.3) - .5);
+       vec3 facet = normalize(nT + rnd * 1.4);
+       float s = pow(max(dot(facet, normalize(Lsun + V)), 0.), 70.);
+-      c += vec3(1., .93, .78) * s * 1.6 * farVis;
++      c += vec3(1., .93, .78) * s * .7 * farVis;
+     }
+   }
+   // eclat du soleil sur le sable (face au soleil) : reflet large et doux, surtout au loin, le sable brille
+diff --git a/game/graphics/opengl_renderer/shaders/modern_tone.frag b/game/graphics/opengl_renderer/shaders/modern_tone.frag
+new file mode 100644
+index 00000000..2c738f11
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/modern_tone.frag
+@@ -0,0 +1,75 @@
++#version 410 core
++// Mise a l'ecran de l'image HDR : halo des vraies sources, exposition qui s'adapte lentement, courbe douce.
++//  0 : extraction (moitie)   1 : reduction   2 : agrandissement   3 : luminance (log)   4 : adaptation   5 : image finale
++in vec2 uv;
++out vec4 color;
++uniform sampler2D tone_scene;    // image de la scene
++uniform sampler2D tone_input;    // etage precedent / luminance
++uniform sampler2D tone_extra;    // adaptation precedente
++uniform int tone_pass;
++uniform float tone_blend;        // vitesse d'adaptation, ou poids d'un etage du halo
++uniform float tone_bloom;        // force du halo
++uniform float tone_night;        // 1 : nuit, dehors
++uniform float tone_on;           // 0 : image bornee a 1, sans courbe (comparaison)
++
++float luma(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
++float peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
++// identique a l'image d'origine sous le coude, puis arrondi progressif jusqu'au blanc
++float shoulder(float x) { const float k = .74; return x <= k ? x : k + (1. - k) * (1. - exp(-(x - k) / (1. - k))); }
++
++void main() {
++  if (tone_pass == 0) {
++    // seule l'energie au-dela du blanc rayonne : le sable et les murs clairs ne brillent pas. La moyenne ponderee par
++    // 1/(1+max) empeche un point isole de clignoter quand la camera bouge.
++    vec2 px = 1. / vec2(textureSize(tone_scene, 0)); vec3 sum = vec3(0.); float w = 0.;
++    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
++      vec3 c = min(texture(tone_scene, uv + (vec2(x, y) - .5) * 2. * px).rgb, vec3(16.));
++      float m = peak(c), k = smoothstep(1.02, 1.6, m), p = 1. / (1. + m);
++      sum += c * k * p; w += p;
++    }
++    color = vec4(sum / max(w, 1e-4), 1.);
++  } else if (tone_pass == 1) {
++    vec2 px = 1. / vec2(textureSize(tone_input, 0));
++    vec3 c = texture(tone_input, uv).rgb * 4.;
++    c += texture(tone_input, uv + px * vec2(-1., -1.)).rgb + texture(tone_input, uv + px * vec2(1., -1.)).rgb;
++    c += texture(tone_input, uv + px * vec2(-1., 1.)).rgb + texture(tone_input, uv + px * vec2(1., 1.)).rgb;
++    color = vec4(c / 8., 1.);
++  } else if (tone_pass == 2) {
++    vec2 px = 1. / vec2(textureSize(tone_input, 0)); vec3 c = vec3(0.);
++    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
++      c += texture(tone_input, uv + vec2(x, y) * px).rgb * float((2 - abs(x)) * (2 - abs(y)));
++    color = vec4(c / 16. * tone_blend, 1.);
++  } else if (tone_pass == 3) {
++    float l = 0.;
++    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
++      l += log(max(luma(texture(tone_scene, uv + (vec2(x, y) - 1.5) / 256.).rgb), .004));
++    color = vec4(l / 16.);
++  } else if (tone_pass == 4) {
++    float now = textureLod(tone_input, vec2(.5), 20.).r, old = texture(tone_extra, vec2(.5)).r;
++    color = vec4(mix(old, now, tone_blend));
++  } else {
++    vec3 c = max(texture(tone_scene, uv).rgb, vec3(0.));
++    if (tone_on < .5) { color = vec4(min(c, vec3(1.)), 1.); return; }
++    // clair de lune : la nuit, l'oeil perd les couleurs des zones sombres et les voit bleutees. Les lumieres chaudes
++    // (feux, lampes, fenetres) gardent leur couleur : ce sont elles qui ressortent.
++    if (tone_night > 0.) {
++      // chaleur jugee sur une petite zone (sinon chaque grain clair du sol passe a l'orange tout seul)
++      vec2 px = 5. / vec2(textureSize(tone_scene, 0)); vec3 area = vec3(0.);
++      for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) area += min(texture(tone_scene, uv + vec2(i, j) * px).rgb, vec3(1.5));
++      area /= 25.;
++      float y = luma(c), warm = smoothstep(.14, .32, area.r - area.b) * smoothstep(.34, .62, peak(area));
++      float blue = clamp((area.b - area.r) / max(peak(area), .05) * 1.6, 0., 1.);   // deja bleu : ne pas en rajouter
++      vec3 moon = mix(c * vec3(.68, .79, 1.05), y * vec3(.56, .70, 1.02), .45);
++      c = mix(c, moon, tone_night * (1. - .75 * blue) * (1. - max(warm, smoothstep(.8, 1.2, peak(c)))));
++    }
++    // l'oeil : amplitude volontairement faible, la nuit reste la nuit et le plein jour reste clair
++    float average = exp(texture(tone_extra, vec2(.5)).r);
++    float exposure = clamp(pow(.30 / max(average, .02), .22), .86, 1.22);
++    c = (c + texture(tone_input, uv).rgb * tone_bloom) * exposure;
++    // moitie par la luminosite (garde la teinte : bleus profonds), moitie par canal (les tres fortes lumieres blanchissent)
++    float m = peak(c);
++    vec3 hue = m > 1e-4 ? c * (shoulder(m) / m) : c;
++    vec3 channel = vec3(shoulder(c.r), shoulder(c.g), shoulder(c.b));
++    color = vec4(mix(hue, channel, .5), 1.);
++  }
++}
+diff --git a/game/graphics/opengl_renderer/shaders/modern_tone.vert b/game/graphics/opengl_renderer/shaders/modern_tone.vert
+new file mode 100644
+index 00000000..9edfa400
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/modern_tone.vert
+@@ -0,0 +1,6 @@
++#version 410 core
++out vec2 uv;
++void main() {
++  uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
++  gl_Position=vec4(uv*2.0-1.0,0.0,1.0);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/post_processing.frag b/game/graphics/opengl_renderer/shaders/post_processing.frag
+index b68f2624..b7a3c01e 100644
+--- a/game/graphics/opengl_renderer/shaders/post_processing.frag
++++ b/game/graphics/opengl_renderer/shaders/post_processing.frag
+@@ -8,5 +8,7 @@ uniform vec4 color_mult;
+ uniform vec4 color_add;
+ 
+ void main() {
+-  color = vec4(texture(tex_T0, tex_coord).rgb * color_mult.rgb * color_mult.a, 1.0) + color_add;
++  // tramage d'un demi-niveau : pas de bandes dans les degrades du ciel (image calculee en virgule flottante)
++  float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
++  color = vec4(texture(tex_T0, tex_coord).rgb * color_mult.rgb * color_mult.a, 1.0) + color_add + vec4(vec3(grain / 255.), 0.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 95af357e..fffa50b6 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -651,6 +651,7 @@ uniform float weather_rain;         // 0..1 : pluie en cours (ronds dans les fla
+ uniform float weather_time;
+ uniform float weather_flash;        // eclair
+ uniform vec3 weather_sky;           // ciel reflechi a cette heure et par ce temps
++uniform float weather_day;   // 0 = nuit, 1 = jour
+ uniform vec3 weather_sun_dir;
+ uniform vec3 weather_sun_color;
+ float wxHash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+@@ -922,6 +923,8 @@ vec3 genshinLight(vec3 light) {
+   // rendu clair (« high-key ») : les zones moyennes et claires de l'eclairage d'origine sont rapprochees d'une franche
+   // lumiere de jour (les textures peintes se lisent au lieu d'etre ecrasees) ; tres sombre (interieurs, nuit) : garde
+   float lifted = mix(y, max(y, 1.02), .50 * k * smoothstep(.22, .85, y));
++  // plein soleil : lumiere bornee en douceur, le dessin du sable et des murs clairs ne brule plus
++  if (lifted > .82) lifted = .82 + .24 * (1. - exp(-(lifted - .82) / .24));
+   vec3 tinted = light * (lifted / max(y, 1e-3));
+   return mix(tinted, vec3(lifted) * vec3(1.03, 1.0, .96), .65 * k);
+ }
+@@ -947,7 +950,7 @@ float gCloudShadow(vec2 q, float t) {   // meme calcul que hfrag.frag (sable) :
+ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+   float k = genshin_look;
+   vec3 Ls = normalize(weather_sun_dir);
+-  float day = smoothstep(-.02, .20, Ls.y);
++  float day = weather_day;
+   // soleil un peu rasant pour le modele : les faces verticales restent lisibles meme a midi
+   vec2 hdir = normalize(Ls.xz + vec2(1e-4));
+   float ly = clamp(Ls.y, .22, .55), lh = sqrt(1. - ly * ly);
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3_Distort.cpp b/game/graphics/opengl_renderer/sprite/Sprite3_Distort.cpp
+index f71cb6e4..8f5942c2 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3_Distort.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3_Distort.cpp
+@@ -1,4 +1,6 @@
+ #include "Sprite3.h"
++
++#include "game/graphics/opengl_renderer/HdrState.h"
+ #include "game/graphics/opengl_renderer/dma_helpers.h"
+ 
+ namespace {
+@@ -24,8 +26,8 @@ void Sprite3::opengl_setup_distort() {
+   glGenTextures(1, &m_distort_ogl.fbo_texture);
+   glBindTexture(GL_TEXTURE_2D, m_distort_ogl.fbo_texture);
+ 
+-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, m_distort_ogl.fbo_width, m_distort_ogl.fbo_height, 0,
+-               GL_RGB, GL_UNSIGNED_BYTE, NULL);
++  glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), m_distort_ogl.fbo_width, m_distort_ogl.fbo_height, 0,
++               GL_RGB, Hdr::type(), NULL);
+ 
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+@@ -632,8 +634,8 @@ void Sprite3::distort_setup_framebuffer_dims(SharedRenderState* render_state) {
+ 
+     glBindTexture(GL_TEXTURE_2D, m_distort_ogl.fbo_texture);
+ 
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, m_distort_ogl.fbo_width, m_distort_ogl.fbo_height, 0,
+-                 GL_RGB, GL_UNSIGNED_BYTE, NULL);
++    glTexImage2D(GL_TEXTURE_2D, 0, Hdr::copy_format(), m_distort_ogl.fbo_width, m_distort_ogl.fbo_height, 0,
++                 GL_RGB, Hdr::type(), NULL);
+ 
+     glBindTexture(GL_TEXTURE_2D, 0);
+   }
+-- 
+2.54.0.windows.1
+
