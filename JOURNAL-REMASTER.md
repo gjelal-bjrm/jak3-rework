@@ -584,3 +584,7 @@ dans `qa/memoire-log.txt`.
 - **Plage** : la bande de sable jaune étirée (`wascity-beach-wet-01/02`) devient le même sable, humide vers l'eau (matière 3).
 - **Grès** : lits et cassures interrompus, sans liseré clair ; plus de sable coupé en ligne droite sous les surplombs.
 - Vérifié à la plage, 14 h et 22 h. Piège : pas de recherche dans tout le dossier du projet (plusieurs minutes).
+- **Gravats jaunes au pied des murs** : morceaux d'enduit dessinés par le programme des plantes ; recréés (`cityPebble`, matière 10).
+- Pointes peintes, marches rouges, cheminées, gaine d'ascenseur, sas : passés en métal peint usé.
+- Carte graphique au marché, face aux murs : 80 à 96 % avant allègement, 79 % après, image inchangée (`groundNear`). Entrée : 49 %.
+- Vérifié marché 11 h et entrée 15 h. Reste à Spargus : traces des véhicules et des habitants dans le sable, portes d'ascenseur.

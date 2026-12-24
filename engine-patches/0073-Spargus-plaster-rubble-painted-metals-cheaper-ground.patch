@@ -1,0 +1,113 @@
+From 995f978bda7a9a1d67cbefc2cbbce84d7d081492 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:11:38 +0100
+Subject: [PATCH] Spargus: plaster rubble, painted metals, cheaper ground
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/background/PalaceMaterials.h    |  3 +++
+ .../opengl_renderer/shaders/ground_city.glsl        | 13 +++++++++++--
+ game/graphics/opengl_renderer/shaders/shrub.frag    |  6 +++++-
+ .../opengl_renderer/shaders/stone_city.glsl         |  5 +++--
+ 4 files changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 38209779..a7f52bbf 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -282,6 +282,9 @@ class PalaceMaterials {
+         {"wascity-ditch-wall-top-to-ground", 14}, {"wascity-ditch-wall-top-to-ground-edging", 14},
+         {"wascity-ditch-wall-top-to-beach", 14}, {"wascity-wallspike-01", 10}, {"wascity-wall-weathered", 10 + 16},
+         {"wascity-steps", 13}, {"wascity-beach-01", 1}, {"wascity-beach-wet-01", 3}, {"wascity-beach-wet-02", 3}, {"wascity-rock-small", 14}, {"wascity-ocean-shore-rocks", 14 + 32}, {"wascity-ground2ocean-shore-rocks", 14 + 32}, {"wascitya-stone-top-door", 10 + 16}, {"wascitya-stone-bottom-door", 11 + 16},
++        {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
++        {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 16}, {"wascitya-airlock-metal", 15 + 16},
++        {"wascitya-airlock-groove", 15 + 16}, {"wascity-satellite-piece-01", 15 + 32},
+         {"wascity-metal-pole", 9}, {"wascity-wood-plain", 9 + 16},
+         {"wascity-metal-piece-01", 15}, {"wascity-metal-piece-02", 15}, {"wascity-metal-piece-03", 15}, {"wascity-metal-dirty", 15},
+         {"wascity-steel-bar", 15}, {"wascity-metal-spike-01", 15}, {"wascitya-redish-metal", 15 + 32}, {"wascity-greenmetal-tube", 15 + 32},
+diff --git a/game/graphics/opengl_renderer/shaders/ground_city.glsl b/game/graphics/opengl_renderer/shaders/ground_city.glsl
+index 7cf15bfc..18fecc79 100644
+--- a/game/graphics/opengl_renderer/shaders/ground_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/ground_city.glsl
+@@ -18,6 +18,11 @@ vec2 groundWarp(vec3 P) {      // bord irregulier : casse l'alignement sur la gr
+   vec2 q = P.xz + P.y * vec2(.37, .61);
+   return vec2(gNoise(q * 5.3), gNoise(q * 5.3 + 11.)) * .055 + vec2(gNoise(q * 13.), gNoise(q * 13. + 5.)) * .030;
+ }
++float groundNear(vec2 q) {     // idem sans interpolation : une seule lecture, pour les tests grossiers
++  vec2 uv = (q - ground_place.xy) * ground_place.z;
++  if (min(uv.x, uv.y) < 0. || max(uv.x, uv.y) > 1.) return -1e4;
++  float d = textureLod(ground_map, uv, 0.).r; return d > .9999 ? -1e4 : ground_place.w - d * 130.;
++}
+ float snz(vec2 p, float f, float px) {        // bruit qui s'efface avant de scintiller
+   float k = 1. - smoothstep(.18, .60, px * f);
+   return k > 0. ? gNoise(p * f + f * 3.7) * k : 0.;
+@@ -60,12 +65,16 @@ float sandCover(vec3 P, vec3 N, float px) {
+   return max(foot, spill);
+ }
+ vec4 terraceEdge(vec3 P, float px) {
+-  if (ground_on == 0 || px > .16) return vec4(0.);
++  if (ground_on == 0 || px > .10) return vec4(0.);
++  // loin de tout rebord (presque partout) : huit lectures simples et c'est fini
++  { float lo = 1e4; for (int i = 0; i < 4; i++) { float h = groundNear(P.xz + vec2(i % 2 == 0 ? .75 : -.75, i < 2 ? .75 : -.75)); if (h > -9e3) lo = min(lo, h); }
++    for (int i = 0; i < 4; i++) { float s = i < 2 ? .7 : -.7; float h = groundNear(P.xz + (i % 2 == 0 ? vec2(s, 0.) : vec2(0., s))); if (h > -9e3) lo = min(lo, h); }
++    if (P.y - lo < .24) return vec4(0.); }
+   float n = gNoise(P.xz * 1.1 + 9.) * .55 + gNoise(P.xz * 3.1) * .35 + snz(P.xz, 8.5, px) * .2, d = 1.; vec2 dir = vec2(0.);
+   vec2 wq = P.xz + groundWarp(P);
+   for (int i = 0; i < 8; i++) {
+     float a = float(i) * .7854; vec2 u = vec2(cos(a), sin(a));
+-    float far = groundAt(wq + u * .62); if (far > -9e3 && P.y - far < .5) continue;     // sol continu de ce cote
++    float far = groundNear(wq + u * .62); if (far > -9e3 && P.y - far < .5) continue;     // sol continu de ce cote
+     for (int k = 0; k < 3; k++) {
+       float r = k == 0 ? .16 : k == 1 ? .36 : .62; float h = k == 2 ? far : groundAt(wq + u * r);
+       if (h > -9e3 && P.y - h > .14 + r * .75) { d = min(d, r); dir += u * (.7 - r); break; }
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 2e105246..158f3e97 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -152,6 +152,10 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   float kb = 1. - smoothstep(.05, .16, foot), kd = 1. - smoothstep(.014, .05, foot);
+   vec3 g = a.yzw * .22 + b.yzw * .26 * kb + d.yzw * .20 * kd, n = normalize(N - (g - N * dot(g, N)));
+   vec3 c = mix(vec3(.58, .41, .29), vec3(.75, .59, .43), a.x) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
++  if (sand_ground == 10) {        // gravats d'enduit : chaux dessus, cassure brune et granuleuse sur les cotes
++    float skin = smoothstep(.45, .70, N.y + (b.x - .5) * .5);
++    c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), skin) * (1. + .20 * (b.x - .5) * kb + .22 * (d.x - .5) * kd);
++  }
+   c = mix(c, vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.35, .65, b.x * .5 + a.x * .5));       // sable pose dessus
+   vec3 L = normalize(weather_sun_dir); L = normalize(vec3(L.x, clamp(L.y, .3, .6), L.z));
+   float y = max(dot(light, vec3(.2126, .7152, .0722)), 1e-3);
+@@ -172,7 +176,7 @@ void main() {
+     color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+     if (genshin_look > 0.) color.rgb = genshinGrade(color.rgb);
+     { vec3 fn = normalize(cross(dFdx(arena_world), dFdy(arena_world)));
+-      if (sand_ground == 14) color.rgb = cityPebble(fragment_color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn);
++      if (sand_ground == 14 || sand_ground == 10) color.rgb = cityPebble(fragment_color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn);
+       color.rgb = lavaRock(color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn); }
+     if (weather_wet > .003) {
+       float wy = dot(color.rgb, vec3(.2126, .7152, .0722));
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 7b254740..d731e0b7 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -85,7 +85,7 @@ vec4 stoneSurface(vec2 p, float px, float low) {
+ }
+ // couleur (rvb) et pente (sortie) dans le plan p
+ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+-  float e = max(.010, px * .8), relief = 1. - smoothstep(.08, .30, px);
++  float e = max(.010, px * .8), relief = 1. - smoothstep(.045, .15, px);
+   vec4 w = stoneSurface(p, px, low);
+   slope = vec2(0.);
+   if (relief > 0.) slope = clamp(vec2(stoneSurface(p + vec2(e, 0.), px, low).x - w.x, stoneSurface(p + vec2(0., e), px, low).x - w.x) / e, gk == 14 ? -.6 : -.85, gk == 14 ? .6 : .85) * relief;
+@@ -121,7 +121,8 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   // badigeons successifs : grandes reprises plus claires ou plus usees ; fissures fines ; piqures de pres
+   float coat = smoothstep(-.30, .30, gNoise(p * .37 + 51.) + snz(p * mat2(.8, .6, -.6, .8), 2.3, px) * .22);
+   lime *= mix(.95, 1.05, coat);
+-  lime *= 1. - .13 * smoothstep(.42, .66, snz(p, 27., px)) + .045 * snz(p * mat2(.6, .8, -.8, .6), 5.1, px) + .035 * snz(p * mat2(.8, -.6, .6, .8), 12., px);
++  vec2 pr = p * mat2(.8, .6, -.6, .8);
++  lime *= 1. - .11 * smoothstep(.30, .62, snz(pr, 23., px) * .62 + snz(pr.yx * mat2(.6, .8, -.8, .6), 41., px) * .5) + .045 * snz(p * mat2(.6, .8, -.8, .6), 5.1, px) + .035 * snz(p * mat2(.8, -.6, .6, .8), 12., px);
+   if (px < .03 && w.w > 1.) lime *= 1. - .42 * slabCrack(p * .55 + 90., px * .55) * (1. - smoothstep(.012, .03, px));
+   vec3 under = mix(vec3(.60, .47, .34), stone_tint * .82, .30) * (1. + .10 * snz(p, 5., px) + .12 * snz(p, 24., px) + grain);
+   c = mix(mix(rock, under, min(w.w, 1.)), lime, max(w.w - 1., 0.));
+-- 
+2.54.0.windows.1
+
