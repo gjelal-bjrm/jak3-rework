@@ -588,3 +588,10 @@ dans `qa/memoire-log.txt`.
 - Pointes peintes, marches rouges, cheminées, gaine d'ascenseur, sas : passés en métal peint usé.
 - Carte graphique au marché, face aux murs : 80 à 96 % avant allègement, 79 % après, image inchangée (`groundNear`). Entrée : 49 %.
 - Vérifié marché 11 h et entrée 15 h. Reste à Spargus : traces des véhicules et des habitants dans le sable, portes d'ascenseur.
+
+### 38. Porte du garage et cailloux du désert, premier essai (24/12)
+
+- **Taches « camouflage » des métaux** : créées par l'agrandissement des textures de 2004. `cityMetal` n'en garde que le dessin, lissé.
+- **Cailloux du désert** (`des-shrub-pebbles`, `des-rock-shrub-01`) : grès doré des montagnes au lieu de gris-bleu et jaune vif (matière 8).
+- Vu à la porte, 14 h, sans erreur de shader. **À reprendre** : bordures du rail trop lisses, bandes jaune vif du rail,
+  sol jaunâtre à pierres plates devant la porte, ponton du port d'Abriville (mêmes taches).
