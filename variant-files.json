@@ -298,6 +298,7 @@
   "game/graphics/opengl_renderer/shaders/sand_trail.glsl",
   "game/graphics/opengl_renderer/shaders/sand_city.glsl",
   "game/graphics/opengl_renderer/shaders/ground_city.glsl",
+  "game/graphics/opengl_renderer/shaders/rock_desert.glsl",
   "game/graphics/opengl_renderer/shaders/stone_city.glsl",
   "out/jak3/iso/COMBA.DGO",
   "out/jak3/iso/RAILA.DGO",

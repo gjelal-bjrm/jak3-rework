@@ -1,0 +1,321 @@
+From ee048f25be02e74a017d9f648fa376ccc32f83b6 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:56:35 +0100
+Subject: [PATCH] Desert sandstone, seamless sand and riveted gate plates
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundMap.h     |  2 +-
+ game/graphics/opengl_renderer/GroundState.h   |  4 +
+ .../opengl_renderer/background/Hfrag.cpp      |  3 +
+ .../background/PalaceMaterials.h              | 15 +++-
+ .../opengl_renderer/shaders/hfrag.frag        |  1 +
+ .../opengl_renderer/shaders/rock_desert.glsl  | 79 +++++++++++++++++++
+ .../opengl_renderer/shaders/sand_city.glsl    |  2 +
+ .../opengl_renderer/shaders/shrub.frag        |  5 +-
+ .../opengl_renderer/shaders/stone_city.glsl   | 16 +++-
+ .../opengl_renderer/shaders/tfrag3.frag       |  2 +
+ 10 files changed, 121 insertions(+), 8 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/rock_desert.glsl
+
+diff --git a/game/graphics/opengl_renderer/GroundMap.h b/game/graphics/opengl_renderer/GroundMap.h
+index 6fc78dac..44efc0b5 100644
+--- a/game/graphics/opengl_renderer/GroundMap.h
++++ b/game/graphics/opengl_renderer/GroundMap.h
+@@ -73,7 +73,7 @@ class GroundMap {
+     for (const auto& d : draws) {
+       if (d.tree_tex_id < 0 || size_t(d.tree_tex_id) >= lev.textures.size()) continue;
+       const int kind = PalaceMaterials::city_ground(lev.textures[d.tree_tex_id].debug_name) & 15;
+-      if (kind < 1 || kind > 3) continue;
++      if (kind < 1 || kind > 4) continue;
+       GLsizei n = 0; for (const auto& g : d.vis_groups) n += g.num_inds;
+       if (!n) continue;
+       t.counts.push_back(n); t.offsets.push_back((const void*)(size_t(d.unpacked.idx_of_first_idx_in_full_buffer) * sizeof(u32)));
+diff --git a/game/graphics/opengl_renderer/GroundState.h b/game/graphics/opengl_renderer/GroundState.h
+index 26fb647c..73644f51 100644
+--- a/game/graphics/opengl_renderer/GroundState.h
++++ b/game/graphics/opengl_renderer/GroundState.h
+@@ -6,6 +6,7 @@
+ namespace GroundState {
+ inline float place[4] = {};      // coin x, z (m) ; 1 / cote ; hauteur du haut de la carte
+ inline bool valid = false;
++inline GLuint desert_height = 0;  // hauteurs du sable du desert (Hfrag.cpp), 512 x 512 sommets tous les 8 m
+ }  // namespace GroundState
+ inline void ground_bind(GLuint program) {
+   static GLuint noise = 0;
+@@ -18,6 +19,9 @@ inline void ground_bind(GLuint program) {
+     for (GLenum p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, p, GL_NEAREST);
+     for (GLenum p : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, p, GL_REPEAT);
+   } else glBindTexture(GL_TEXTURE_2D, noise);
++  if (GroundState::desert_height) { glActiveTexture(GL_TEXTURE17); glBindTexture(GL_TEXTURE_2D, GroundState::desert_height); }
++  glUniform1i(glGetUniformLocation(program, "desert_height"), 17);
++  glUniform1i(glGetUniformLocation(program, "desert_on"), GroundState::desert_height ? 1 : 0);
+   glActiveTexture(active);
+   glUniform1i(glGetUniformLocation(program, "noise_map"), 18);
+   glUniform1i(glGetUniformLocation(program, "ground_map"), 19);
+diff --git a/game/graphics/opengl_renderer/background/Hfrag.cpp b/game/graphics/opengl_renderer/background/Hfrag.cpp
+index d8bcda85..0efe7497 100644
+--- a/game/graphics/opengl_renderer/background/Hfrag.cpp
++++ b/game/graphics/opengl_renderer/background/Hfrag.cpp
+@@ -1,3 +1,4 @@
++#include "game/graphics/opengl_renderer/GroundState.h"
+ #include "Hfrag.h"
+ #include "game/graphics/opengl_renderer/SandTrail.h"
+ #include "game/graphics/opengl_renderer/ocean/ModernOcean.h"
+@@ -193,6 +194,7 @@ void Hfrag::unload_hfrag_level(Hfrag::HfragLevel* lev) {
+ 
+   glDeleteVertexArrays(1, &lev->montage_vao);
+   glDeleteBuffers(1, &lev->montage_vertices);
++  if (lev->height_texture && GroundState::desert_height == lev->height_texture) GroundState::desert_height = 0;
+   if (lev->height_texture) glDeleteTextures(1, &lev->height_texture);
+   lev->height_texture = 0;
+ 
+@@ -297,6 +299,7 @@ void Hfrag::load_hfrag_level(const std::string& load_name,
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+     glBindTexture(GL_TEXTURE_2D, 0);
++    GroundState::desert_height = lev->height_texture;   // sable au pied des rochers (rock_desert.glsl)
+   }
+   for (size_t i = 0; i < data->level->textures.size() && i < data->textures.size(); i++) {
+     if (data->level->textures[i].debug_name == "des-sand-hd-v1") lev->sand_hd_texture = data->textures[i];
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 42f00270..0f54df94 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -172,7 +172,10 @@ class PalaceMaterials {
+       if (m_genshin > 0.f && !(look_flags & 8192) && texture >= 0 && size_t(texture) < m_sand.size()) sand = m_sand[texture];
+       if (sand >= 9 && (look_flags & 16384)) sand = 0;   // bit 14 : anciens murs (comparaisons)
+       glUniform1i(glGetUniformLocation(program, "sand_ground"), sand & 15);
+-      if (sand >= 10) {
++      if ((sand & 15) == 5) {   // gres du desert : dore, rouge, roux (montagne de Spargus)
++        static const float rock[3][3] = {{1.f, 1.f, 1.f}, {1.05f, .72f, .58f}, {1.02f, .86f, .74f}};
++        glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, rock[(sand >> 4) % 3]);
++      } else if (sand >= 10) {
+         // couleur de l'enduit : 0 blanchi, 1 creme, 2 ocre
+         static const float tint[3][3] = {{.83f, .76f, .63f}, {.80f, .68f, .49f}, {.78f, .58f, .37f}};
+         static const float peel[3] = {.45f, .25f, .60f};
+@@ -183,7 +186,7 @@ class PalaceMaterials {
+         // metal : 0 peint uni, 1 panneau dessine (rivets, cadres gardes), 2 tole cannelee ou tube ; bois : 0 fil en v, 1 fil en u
+         const int k = (sand >> 4) % 3; const bool wood = (sand & 15) == 9;
+         static const float keep[3] = {.12f, .72f, .50f}, rust[3] = {.38f, .30f, .45f};
+-        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && k == 1 ? 1.f : 0.f, 0.f, 0.f);
++        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && k == 1 ? 1.f : 0.f, k == 1 ? 1.f : 0.f, 0.f);
+         glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? .25f : keep[k]);
+         glUniform1f(glGetUniformLocation(program, "metal_rust"), rust[k]);
+       }
+@@ -282,16 +285,20 @@ class PalaceMaterials {
+         {"wascity-ditch-wall-top-to-ground", 14}, {"wascity-ditch-wall-top-to-ground-edging", 14},
+         {"wascity-ditch-wall-top-to-beach", 14}, {"wascity-wallspike-01", 10}, {"wascity-wall-weathered", 10 + 16},
+         {"wascity-steps", 13}, {"wascity-beach-01", 1}, {"wascity-beach-wet-01", 3}, {"wascity-beach-wet-02", 3}, {"wascity-rock-small", 14}, {"wascity-ocean-shore-rocks", 14 + 32}, {"wascity-ground2ocean-shore-rocks", 14 + 32}, {"wascitya-stone-top-door", 10 + 16}, {"wascitya-stone-bottom-door", 11 + 16},
+-        {"wascitya-airlock-door", 15 + 16}, {"wascitya-airlock-metal-bits", 15 + 16}, {"wascity-steel-bar-HI", 15},
++        {"wascitya-airlock-door", 15 + 16}, {"wascitya-airlock-metal-bits", 15 + 16}, {"wascity-steel-bar-HI", 15 + 16},
+         {"des-wascity-cement-road", 13}, {"des-wascity-outerwall-metal-b", 15 + 32}, {"des-wascity-outerwall-metal-d", 15 + 16},
+         {"des-corral-metal-01", 15 + 16}, {"des-corral-plate-02", 15 + 16},
++        {"des-beach-01", 4},
++        {"des-rock-01", 5}, {"des-mount-01", 5}, {"des-mount-02", 5}, {"des-mount-bottom-01", 5}, {"des-cliff-trans-01", 5},   // roche du desert
++        {"des-cliff-01", 5}, {"des-cliff-top-01", 5}, {"des-cliff-top-02", 5}, {"des-cliff-top-03", 5}, {"des-cliff-top-04", 5},
++        {"des-cliff-top-05", 5}, {"des-red-rock-01", 5 + 16}, {"des-wascity-outerwall-rock", 5 + 32},
+         {"des-shrub-pebbles", 8}, {"des-rock-shrub-01", 8},      // cailloux du desert (shrub.frag)
+         {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
+         {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 16}, {"wascitya-airlock-metal", 15 + 16},
+         {"wascitya-airlock-groove", 15 + 16}, {"wascity-satellite-piece-01", 15 + 32},
+         {"wascity-metal-pole", 9}, {"wascity-wood-plain", 9 + 16},
+         {"wascity-metal-piece-01", 15}, {"wascity-metal-piece-02", 15}, {"wascity-metal-piece-03", 15}, {"wascity-metal-dirty", 15},
+-        {"wascity-steel-bar", 15}, {"wascity-metal-spike-01", 15}, {"wascitya-redish-metal", 15 + 32}, {"wascity-greenmetal-tube", 15 + 32},
++        {"wascity-steel-bar", 15 + 16}, {"wascity-metal-spike-01", 15}, {"wascitya-redish-metal", 15 + 32}, {"wascity-greenmetal-tube", 15 + 32},
+         {"wascity-metal-segments", 15 + 32}, {"wascity-roof-1", 15 + 32}, {"wascity-metal-wall-base-plate", 15 + 16},
+         {"wascity-outerwall-metal", 15 + 16}, {"wascity-outerwall-metal-b", 15 + 32}, {"wascity-outerwall-metal-c", 15 + 32},
+         {"wascity-outerwall-metal-d", 15 + 16}, {"wascity-wall-canister", 15 + 16}, {"wascity-metal-door-01", 15 + 32},
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index c851cf17..38b2cc7e 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -349,6 +349,7 @@ vec3 genshinSand(vec3 c0) {
+   float sheen = pow(max(dot(n, Hs), 0.), 16.) * (.35 + .65 * smoothstep(.3, 4., footprint));
+   float shadowed = cloudShadow(q, sand_time);
+   c += base * weather_sun_color * sheen * .30 * day * (1. - .7 * shadowed);
++  c *= mix(vec3(1.), vec3(1.10, 1.075, 1.12), day);      // meme clarte que le sable devant la porte (sand_city.glsl)
+   // ombres des nuages : grandes taches bleutees et douces qui glissent sur les dunes
+   c *= mix(vec3(1.), vec3(.80, .82, .93), shadowed * .8 * day);
+   return c;
+diff --git a/game/graphics/opengl_renderer/shaders/rock_desert.glsl b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+new file mode 100644
+index 00000000..e1d2825a
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+@@ -0,0 +1,79 @@
++// Roche du desert (matiere 5) : gres dore en bancs, calcule dans le monde, en metres. Remplace les textures repetees des
++// montagnes, falaises et dalles. Trois tailles de bancs (6 m, 1,5 m, 40 cm) : chacune s'efface avant de scintiller, donc la
++// montagne garde son dessin de loin et gagne du detail en approchant. stone_tint : teinte ; stone_peel : part de rouge.
++float drBand(float y, float seed, float px, float size, out float id) {   // profil d'un banc : face bombee, lit en creux
++  float row = floor(y), f = fract(y); id = gHash(vec2(row, seed));
++  float w = clamp(.10 + px / size, .10, .5);
++  float up = gHash(vec2(row + 1., seed)), down = gHash(vec2(row - 1., seed)), h = id;
++  h = mix(h, (id + up) * .5, smoothstep(1. - w, 1., f)); h = mix(h, (id + down) * .5, 1. - smoothstep(0., w, f));
++  float bed = 1. - smoothstep(0., w * .8, min(f, 1. - f));
++  return h - bed * .35 * step(.35, gHash(vec2(row + step(.5, f), seed + 3.)));
++}
++float dr_bend;                 // ondulation des bancs, commune aux faces d'un meme rocher
++vec4 drHeight(vec2 p, float px) {      // x : relief (m) ; yzw : numero au hasard du banc, par taille
++  float chip = snz(p, 1.1, px) * .16 + snz(p, 3.1, px) * .055 + snz(p, 8., px) * .024;
++  float y = p.y + dr_bend + chip, i1, i2, i3, h = 0.;
++  float k1 = 1. - smoothstep(1.2, 3.5, px), k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
++  h += drBand(y / 6.1 + .30 * sin(y * .21), 5., px, 6.1, i1) * 1.10 * k1;
++  h += drBand(y / 1.5 + .35 * sin(y * .9), 23., px, 1.5, i2) * .34 * k2;
++  h += drBand(y / .40 + .30 * sin(y * 2.7), 61., px, .40, i3) * .075 * k3;
++  // cassures verticales : blocs de 2 a 6 m, propres a chaque banc, une sur deux ouverte
++  float row = floor(y / 1.5 + .35 * sin(y * .9)), len = mix(2.2, 6., gHash(vec2(row, 9.))), x = (p.x + chip * 1.4) / len + gHash(vec2(row, 13.)) * 9.;
++  float cell = floor(x + .5), j = abs(x - cell) * len;
++  h -= (1. - smoothstep(.01, .10 + px, j)) * step(.5, gHash(vec2(row, cell + 40.))) * .11 * k2;
++  // surface mangee par le vent : creux larges, puis grain
++  h += gNoise(p * .33) * .30 * k1 + snz(p, 1.7, px) * .060 + snz(p, 4.6, px) * .024 + snz(p, 13., px) * .0085 + snz(p, 31., px) * .0034 + snz(p, 70., px) * .0014;
++  return vec4(h, i1, i2, i3);
++}
++vec3 drPlane(vec2 p, float px, out vec2 slope) {
++  float e = max(.012, px * .9); vec4 h = drHeight(p, px);
++  slope = clamp(vec2(drHeight(p + vec2(e, 0.), px).x - h.x, drHeight(p + vec2(0., e), px).x - h.x) / e, -1.1, 1.1) * (1. - .55 * smoothstep(.15, 1.5, px));
++  float k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
++  float t = h.y * .55 + mix(.5, h.z, k2) * .30 + mix(.5, h.w, k3) * .15;
++  vec3 c = mix(vec3(.585, .430, .285), vec3(.735, .580, .400), smoothstep(.20, .80, t));
++  c = mix(c, vec3(.80, .675, .50), smoothstep(.80, .96, h.y) * .42 * smoothstep(-.35, .45, gNoise(p * vec2(.045, .12) + 71.)));                                    // bancs creme
++  c = mix(c, vec3(.60, .385, .25), smoothstep(.82, .98, mix(.5, h.z, k2)) * .45);                       // lits plus roux
++  c *= 1. + .10 * gNoise(p * .11 + 7.) + .08 * snz(p, 1.3, px) + .09 * snz(p, 5., px) + .10 * snz(p, 17., px) + .10 * snz(p, 48., px);
++  // vernis du desert : longues coulures sombres sur les faces raides
++  float run = gNoise(vec2(p.x * .33, p.y * .035) + 41.) * .6 + gNoise(vec2(p.x * 1.1, p.y * .09) + 3.) * .4;
++  return c * mix(vec3(1.), vec3(.70, .64, .61), smoothstep(.08, .55, run) * .55);
++}
++uniform sampler2D desert_height;   // sable du desert (meme carte que les dunes, hfrag.frag)
++uniform int desert_on;
++// sable amoncele au pied des rochers et sur les dalles basses (0..1)
++float desertDrift(vec3 P, vec3 N, float px) {
++  if (desert_on == 0) return 0.;
++  float d = P.y - texture(desert_height, (P.xz / 8. + .5) / 512.).r / 4096.;
++  if (d < -4. || d > 3.) return 0.;
++  float n = gNoise(P.xz * .13 + 3.) * .55 + gNoise(P.xz * .47) * .30 + gNoise(P.xz * 1.6 + 5.) * .16 + snz(P.xz + P.y, 5., px) * .07 + snz(P.xz + P.y, 14., px) * .035;
++  float up = mix(.35, 1.15, smoothstep(.15, .75, N.y));          // un amas tient mieux sur une pente douce
++  return 1. - smoothstep(-.03, .05 + px, d - up * (.30 + .85 * n));
++}
++vec3 desertRock(vec3 light, vec3 P, vec3 N) {
++  float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
++  vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N, a = abs(n0), c = vec3(0.), g = vec3(0.); vec2 s;
++  dr_bend = gNoise(P.xz * .011) * 6. + gNoise(P.xz * .045 + 3.) * 1.6 + gNoise(P.xz * .19) * .35;
++  float flat_ = smoothstep(.66, .86, n0.y);
++  if (flat_ < 1.) {
++    float w = smoothstep(.35, .65, a.x * a.x / (a.x * a.x + a.z * a.z + 1e-5));
++    if (w > 0.) { c += w * drPlane(P.zy, px, s); g += w * vec3(0., s.y, s.x); }
++    if (w < 1.) { c += (1. - w) * drPlane(P.xy + vec2(37., 0.), px, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++  }
++  if (flat_ > 0.) {      // dessus : dalle usee par le vent, fissuree, sable dans les creux
++    gk = 13; vec3 t = stonePlane(P.xz, px, 0., s) * vec3(1.0, .91, .78);
++    float d = smoothstep(.02, .30 + px, gNoise(P.xz * .23 + 11.) * .6 + snz(P.xz, 1.1, px) * .35 + snz(P.xz, 6., px) * .12 + (n0.y - .86) * 1.6);
++    t = mix(t, vec3(.77, .625, .43) * (1. + .05 * snz(P.xz, 30., px)), d * .9); s *= 1. - .8 * d;
++    c = mix(c, t, flat_); g = mix(g, vec3(s.x, 0., s.y), flat_);
++  }
++  c *= stone_tint;
++  vec3 n = normalize(n0 - (g - n0 * dot(g, n0)));
++  vec3 L = normalize(weather_sun_dir); vec2 hd = normalize(L.xz + 1e-4);
++  float ly = clamp(L.y, .30, .60); L = vec3(hd.x * sqrt(1. - ly * ly), ly, hd.y * sqrt(1. - ly * ly));
++  vec3 F = normalize(n0 * .5 + vec3(0., .85, 0.));
++  float d0 = .24 + .75 * max(dot(n0, L), 0.) * weather_day + .55 * max(dot(n0, F), 0.);
++  float d1 = .24 + .75 * max(dot(n, L), 0.) * weather_day + .55 * max(dot(n, F), 0.);
++  vec3 gl = groundLight(light), lit = c * clamp(d1 / d0, .42, 1.6) * gl;
++  float cov = max(sandCover(P, n0, px), desertDrift(P, n0, px));
++  if (cov > 0.) { float calm; vec2 ss; sand_steep = 1. - flat_; vec3 sc = sandAlbedo(P.xz, px, .2, ss, calm) * mix(vec3(1.), vec3(.86, .82, .72), smoothstep(14., 80., distance(P.xz, vec2(2266., 258.)))); lit = mix(lit, sandLit(sc, ss, normalize(n0 + vec3(0., 1.2, 0.)), gl), cov); }
++  return lit;
++}
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index 959436f1..f166c5a9 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -62,6 +62,8 @@ vec3 citySand(vec3 light, vec3 P, vec3 N) {
+   vec2 q = P.xz, slope; float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel))), calm, near = 0.;
+   vec4 edge = terraceEdge(P, px);            // x : roche mise a nu ; y : proximite du rebord ; zw : direction du vide
+   vec3 up = N.y < 0. ? -N : N, c = sandAlbedo(q, px, edge.y, slope, calm);
++  // 4 : sable du desert. Pres de la porte, celui de la ville ; il prend peu a peu le ton plus dore des dunes (hfrag.frag)
++  if (sand_ground == 4) c *= mix(vec3(1.), vec3(.86, .82, .72), smoothstep(14., 80., distance(q, vec2(2266., 258.)) + gNoise(q * .06) * 9.));
+   vec4 trail = sandTrail(P);
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy * .8;
+   c *= 1. - .20 * clamp(trail.z, 0., 1.) + .12 * trail.w;
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 95dbcf94..35f92111 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -154,13 +154,14 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   vec3 c = mix(vec3(.58, .41, .29), vec3(.75, .59, .43), a.x) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
+   if (sand_ground == 8) {         // desert : gres dore des montagnes, quelques pierres plus sombres
+     float dark = smoothstep(.45, .75, palaceNoiseGradient(P * .55 + 17.).x);
+-    c = mix(vec3(.60, .455, .29), vec3(.74, .585, .39), a.x) * mix(1., .70, dark) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
++    c = mix(vec3(.60, .455, .29), vec3(.74, .585, .39), a.x) * mix(1., .82, dark) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
+   }
++  if (sand_ground == 8) c *= .86;
+   if (sand_ground == 10) {        // gravats d'enduit : chaux dessus, cassure brune et granuleuse sur les cotes
+     float skin = smoothstep(.45, .70, N.y + (b.x - .5) * .5);
+     c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), skin) * (1. + .20 * (b.x - .5) * kb + .22 * (d.x - .5) * kd);
+   }
+-  c = mix(c, vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.35, .65, b.x * .5 + a.x * .5));       // sable pose dessus
++  c = mix(c, sand_ground == 8 ? vec3(.70, .55, .35) : vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.35, .65, b.x * .5 + a.x * .5));       // sable pose dessus
+   vec3 L = normalize(weather_sun_dir); L = normalize(vec3(L.x, clamp(L.y, .3, .6), L.z));
+   float y = max(dot(light, vec3(.2126, .7152, .0722)), 1e-3);
+   y = min(mix(mix(.34, .92, weather_day), y, .62), y * 1.6);
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index dcdacb02..50905e44 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -176,11 +176,22 @@ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up) {      // roche qui affleure au bord d'
+ // ---- Metal peint (15) et bois brut (9) : meme principe, en metres. Teinte d'origine conservee (moyenne de la texture) ;
+ // stone_peel : part du dessin d'origine gardee (panneaux, rivets, cannelures).
+ uniform float metal_rust;
++// toles : joints tous les 2,4 m (decales d'une rangee a l'autre) et rivets de part et d'autre. x : relief (m), y : ombre du joint
++vec2 metalPlates(vec2 p, float px) {
++  if (stone_tint.y < .5 || px > .05) return vec2(0.);
++  float row = floor(p.y / 1.5); vec2 g = vec2(p.x + 1.2 * mod(row, 2.), p.y), c = vec2(2.4, 1.5), q = (fract(g / c)) * c;
++  vec2 e = min(q, c - q); float d = min(e.x, e.y), k = 1. - smoothstep(.015, .05, px);
++  float groove = 1. - smoothstep(.005, .014 + px, d);
++  vec2 r = e.x < e.y ? vec2(e.x - .07, (fract(q.y / .30) - .5) * .30) : vec2((fract(q.x / .30) - .5) * .30, e.y - .07);
++  float rv = 1. - smoothstep(.010, .022 + px * .5, length(r));
++  return vec2(rv * .009 - groove * .006, groove) * k;
++}
+ float metalHeight(vec2 p, float px, out float rust, out float edge) {
+   float m = gNoise(p * .55 + 4.) * .50 + gNoise(p * 1.7 + 11.) * .32 + snz(p, 5.3, px) * .22 + snz(p, 14., px) * .13 + snz(p, 37., px) * .06;
+   float th = mix(.62, .10, metal_rust);
+   rust = smoothstep(th - .015 - px, th + .015 + px, m); edge = smoothstep(th - .16, th, m) * (1. - rust);
+-  float dent = gNoise(p * 1.3 + 21.) * .010 + snz(p, 3.7, px) * .0035;
++  vec2 pl = metalPlates(p, px); edge = max(edge, pl.y * .8);
++  float dent = pl.x + gNoise(p * 1.3 + 21.) * .010 + snz(p, 3.7, px) * .0035;
+   return dent + (1. - rust) * .0022 + rust * (snz(p, 19., px) * .0016 + snz(p, 45., px) * .0009);
+ }
+ vec3 metalPlane(vec2 p, float px, vec3 paint, out vec2 slope, out float rust) {
+@@ -220,6 +231,9 @@ vec3 cityMetal(vec3 light, vec3 P, vec3 N, vec2 uv, vec3 T0) {
+   float soft = max(log2(float(max(textureSize(tex_T0, 0).x, 1)) / 96.), 0.);
+   vec3 low = textureLod(tex_T0, uv, max(textureQueryLod(tex_T0, uv).x, soft)).rgb;
+   vec3 paint = mix(textureLod(tex_T0, uv, 7.).rgb, low, stone_peel);
++  // peinture de metal : jamais jaune vif ni plus claire que le sable
++  { float y = dot(paint, vec3(.2126, .7152, .0722)), t = y > .30 ? .30 + .16 * (1. - exp(-(y - .30) / .16)) : y;
++    paint = mix(paint, vec3(y) * vec3(1.05, 1., .92), .45 * smoothstep(.22, .45, y)) * t / max(y, 1e-3); }
+   if (sand_ground == 9) {
+     // fil du bois : axe v de la texture (u pour les planches), remis en metres
+     vec3 d1 = dFdx(eye_rel), d2 = dFdy(eye_rel); vec2 u1 = dFdx(uv), u2 = dFdy(uv); float det = u1.x * u2.y - u1.y * u2.x;
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 89ebf344..0ef875d6 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1024,6 +1024,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
+ #include "sand_city.glsl"
+ #include "stone_city.glsl"
++#include "rock_desert.glsl"
+ 
+ // ---------------------------------------------------------------- INTERIOR_LOOK
+ // Interieurs facon Genshin : la lumiere precalculee du jeu (flaques des lampes, des feux, des cristaux) devient plus
+@@ -1091,6 +1092,7 @@ void main() {
+       }
+       color = vec4(base_light, fragment_color.a) * T0;
+     if (sand_ground == 15 || sand_ground == 9) color.rgb = cityMetal(base_light, arena_world, world_uv_normal, tex_coord.xy, T0.rgb);
++    else if (sand_ground == 5) color.rgb = desertRock(base_light, arena_world, world_uv_normal);
+     else if (sand_ground >= 10) color.rgb = cityStone(base_light, arena_world, world_uv_normal, tex_coord.y);
+     else if (sand_ground != 0) color.rgb = citySand(base_light, arena_world, world_uv_normal);
+     else color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+-- 
+2.54.0.windows.1
+

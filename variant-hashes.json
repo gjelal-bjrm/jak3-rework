@@ -306,11 +306,12 @@
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "f3e08b6441f573d6bc4d414aa21096d36bfb9a7e610fc0bc478e2fe30b2d3783",
-    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "67529921e0a397ed468273a3f976bd1be537984730556034c510491d3b55e921"
+    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "67529921e0a397ed468273a3f976bd1be537984730556034c510491d3b55e921",
+    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "400a258b46d53e502f8a7438a9792366308f6e0480c68e8d83dd9affaf96c35c"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "a39a6e1431d99ad5cc61d8d297bdfee9713cb16ad1a9bb595ce4e3d4d34f7e49",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "19c93ca27d68165552464458e24454d9ccd42b9d97ef4cd3db9f15f7996074d3",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "f91a83cde14b229b942f69b5e7398b72f0f2617b601f16cfbda6ca10d763c1f4",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
     "game/graphics/opengl_renderer/shaders/tie_wind.frag": "a4eb11239678e214610efcd045fc9e3d05dc2a2fe8d4780dd9b2a7ede75848a0",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "19aa9c7b268b862c903ee06b49a10fe7efe30fc1cc37cfeadb318f946e45a612",
@@ -338,7 +339,7 @@
     "game/graphics/opengl_renderer/shaders/fire_embers.vert": "503e270a77de4af9c6f04f4ea6d95d9787ea3bb8c2d587dd91d61ea71220f445",
     "game/graphics/opengl_renderer/shaders/fire_embers.frag": "26413440dfffc4d7623c7cca911d8cb92947e3bd6a6f63550230f809b526c047",
     "game/graphics/opengl_renderer/shaders/shrub.vert": "d330e0429e955eb5da06a96277ff155341b93d063b5d9631c37f2e88a59e4cfc",
-    "game/graphics/opengl_renderer/shaders/shrub.frag": "9c6a32fc99e323d42f381ac818da3f9cfc2651fe3fd9cf30302ab1bdc49cb26a",
+    "game/graphics/opengl_renderer/shaders/shrub.frag": "b6a61e976e8f7ba60a68bf99143321465a18985ec308878c0e5c9ff417890dde",
     "game/graphics/opengl_renderer/shaders/ocean_common.frag": "ca7daf116835a7d6d672e4b855061e6b9dd43a304ab501a4835278d692afc6a6",
     "game/graphics/opengl_renderer/shaders/direct_basic_textured.frag": "65b9bd704200df99ea4b652754555f54e26a710dd6da3f273c8d7aa47811f4ae",
     "game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert": "0069beea7c286eb3769e732bbe60cd3620aa517d7594b43a7a0aff8a9634e97c",
@@ -486,7 +487,7 @@
     "out/jak3/fr3/intpfall.fr3": "cb8bec822d4617063720aea6aef3bfb853bb853ad778f68e938f730fc012ba34",
     "out/jak3/fr3/forestb.fr3": "a5ba02ccab8aa6c90c5ff789271a471ab9fd159044020d8d7a8891f18fc9b19d",
     "game/graphics/opengl_renderer/shaders/hfrag.vert": "e022e5c1357c87abf1ebff1b778f3e286c303e55e90eba63adcb3c3c2a28f54e",
-    "game/graphics/opengl_renderer/shaders/hfrag.frag": "d7dec2a5f1c2693d3ad3a21addadbebfad6bd5df8ca4f254d5f11587d735af29",
+    "game/graphics/opengl_renderer/shaders/hfrag.frag": "1161d252829e0d2af64b93783176ba5920d1f56f9d6db95692441187ab362c74",
     "out/jak3/fr3/combn.fr3": "c834ffe3c2bca57f9c92eeb2d179313b041f5b26e5a9d4a8cc667b974473e191",
     "out/jak3/fr3/combx.fr3": "fa21311b5d6260c3ef230ad29c41e47a3d2de3c1d8da515778e6f149ca7bfcbe",
     "out/jak3/fr3/ctyslumb.fr3": "ca58f71540152c2d6ca742fe031f6c4949ab7b548405c7f59fccc55b412dbcdb",
@@ -610,12 +611,13 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.frag": "9e26c325702714de74a0c04a1150f64b5cd25a796d54c3592ff53e517e1519ae",
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "95f7aa1a5a66a86d57f12e5ba66468d6dddf33297412b30d67826ca0688f7916",
     "game/graphics/opengl_renderer/shaders/sand_trail.vert": "5f510bb680f8d352a5966109303750ddcda4a62054f1ae47ee761de52895ddfd",
-    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "8746b887281bb853ae83414d422f696396e23af4e7aab8f59d1dd3767b045bb8",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "eec9b74e22a3789af0a34f495439b5f9e67ed42a4f83e7ad8c97fd3bd2b9c8e1",
+    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "93a546f03d91166898d542b3ea4d78f4a9eaab4ce9d3c488fa1c8624426e79b9",
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "43adc572647a67b5c57fdf8479a407e2dd1f8de499ad1cae93218505c0ccbaee",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
-    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "3f6e76c68d4911fab19b56551007beda6f35b2d4143827e1c7b93a08334226c5"
+    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "3f6e76c68d4911fab19b56551007beda6f35b2d4143827e1c7b93a08334226c5",
+    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "b94e1af844b52bb83dbd75a28be5c959f2a43ab27474c1214ef0b0ca140097c4"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -924,6 +926,7 @@
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "d78d0db510a87d1ae3f2538c104490f3b68b0062b6c7b747c7214c9717eba843",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "cef9faa7a2ef03aac6f53dc0a561b85fce0804d7ab651fb96ded0b8610b9e008",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "f3e08b6441f573d6bc4d414aa21096d36bfb9a7e610fc0bc478e2fe30b2d3783",
-    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "67529921e0a397ed468273a3f976bd1be537984730556034c510491d3b55e921"
+    "game/graphics/opengl_renderer/shaders/ground_city.glsl": "67529921e0a397ed468273a3f976bd1be537984730556034c510491d3b55e921",
+    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "400a258b46d53e502f8a7438a9792366308f6e0480c68e8d83dd9affaf96c35c"
   }
 }

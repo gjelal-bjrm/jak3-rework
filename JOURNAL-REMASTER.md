@@ -595,3 +595,26 @@ dans `qa/memoire-log.txt`.
 - **Cailloux du désert** (`des-shrub-pebbles`, `des-rock-shrub-01`) : grès doré des montagnes au lieu de gris-bleu et jaune vif (matière 8).
 - Vu à la porte, 14 h, sans erreur de shader. **À reprendre** : bordures du rail trop lisses, bandes jaune vif du rail,
   sol jaunâtre à pierres plates devant la porte, ponton du port d'Abriville (mêmes taches).
+
+### Demande de Gjelal (24/12) : tout refaire comme Spargus, sans oublier un détail
+
+Même méthode que pour la ville : vraies matières recréées, jugées en taille réelle, de près, de loin, de jour et de nuit.
+
+- [ ] Désert : sable et raccords, dessus de falaises, plage, boue
+- [ ] Désert : montagnes et rochers (toutes les zones), rochers bas et cailloux
+- [ ] Désert : végétation (herbes, cactus, palmiers, pins, buissons, roseaux)
+- [ ] Désert : constructions (corral, ponts, ruines, temple, totems, métaux, maison des maraudeurs)
+- [ ] Spargus : végétation et feuillages (palmiers, cactus, arbustes, plantes en pot, fleurs)
+- [ ] TOUTE la végétation, partout : herbe, fleurs, cactus, arbres, et les petites plantes ou fleurs accrochées aux maisons
+- [ ] Garage du désert : murs, sol, porte, rail, objets
+- [ ] Garage du désert : véhicules (tous)
+- [ ] Ciel : petits nuages flous du beau temps
+
+### 39. Désert : sable d'un seul tenant et montagnes en grès (24/12)
+
+- **Sol verdâtre devant la porte** : `des-beach-01`, remplacé par le vrai sable (matière 4), qui prend peu à peu le ton des dunes.
+- **Montagnes, falaises, dalles** : textures répétées remplacées par `rock_desert.glsl` (matière 5), des bancs de grès de trois
+  tailles, vernis sombre, dessus ensablés. **Sable au pied des rochers** partout, d'après la carte des dunes (`desert_height`).
+- **Porte** : tôles rivetées, plus de bandes jaune vif (`metalPlates`, `cityMetal`).
+- Piège : l'unité de texture 20 sert déjà aux empreintes ; `desert_height` est sur la 17. Un doublon fait de grandes ombres noires.
+- Vérifié à la porte, 14 h. Carte graphique : 56 à 67 %. Reste : cailloux en pyramide, herbe trop jaune, nuages.
