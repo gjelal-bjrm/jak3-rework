@@ -176,3 +176,5 @@ materials-v2/*/*-surfaces.json
 variant-hashes.lock
 plants-v4/out/
 plants-v4/textures.json
+plants-v4/geo/
+plants-v4/*.rgba

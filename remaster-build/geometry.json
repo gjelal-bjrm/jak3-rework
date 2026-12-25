@@ -118,5 +118,53 @@
   "patches": [
    "desert-remaster/plants/wasdoors-grass-patch.json"
   ]
+ },
+ "ctysluma": {
+  "base": "remaster-build/bases/ctysluma.fr3",
+  "patches": [
+   "plants-v4/geo/ctysluma-roseau-bidonville-patch.json"
+  ]
+ },
+ "ctyfarma": {
+  "base": "remaster-build/bases/ctyfarma.fr3",
+  "patches": [
+   "plants-v4/geo/ctyfarma-roseau-ferme-patch.json"
+  ]
+ },
+ "ctyfarmb": {
+  "base": "remaster-build/bases/ctyfarmb.fr3",
+  "patches": [
+   "plants-v4/geo/ctyfarmb-roseau-ferme-patch.json"
+  ]
+ },
+ "mhcitya": {
+  "base": "remaster-build/bases/mhcitya.fr3",
+  "patches": [
+   "plants-v4/geo/mhcitya-roseau-ferme-patch.json"
+  ]
+ },
+ "ctyslumb": {
+  "base": "remaster-build/bases/ctyslumb.fr3",
+  "patches": [
+   "plants-v4/geo/ctyslumb-herbe-quartier-patch.json"
+  ]
+ },
+ "ctyslumc": {
+  "base": "remaster-build/bases/ctyslumc.fr3",
+  "patches": [
+   "plants-v4/geo/ctyslumc-herbe-quartier-patch.json"
+  ]
+ },
+ "slumbset": {
+  "base": "remaster-build/bases/slumbset.fr3",
+  "patches": [
+   "plants-v4/geo/slumbset-herbe-quartier-patch.json"
+  ]
+ },
+ "minec": {
+  "base": "remaster-build/bases/minec.fr3",
+  "patches": [
+   "plants-v4/geo/minec-herbe-mine-patch.json"
+  ]
  }
 }

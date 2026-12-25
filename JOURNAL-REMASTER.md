@@ -691,4 +691,8 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
   tester : `REMASTER_WEATHER_START=pluie` (noms français, un nom inconnu est ignoré sans message). La mine C est à ciel ouvert.
 - **Registre des variantes** : verrou dans `sync_variant.py`. L'installation du moteur et la construction des niveaux, lancées ensemble,
   effaçaient les empreintes l'une de l'autre et le lanceur refusait de démarrer.
-- Reste : herbes en grands polygones plats (`*-cattail-grass`, `cityslumc-grass`), à refaire en géométrie.
+- **Herbes en vrais brins** (`plants-v4/herbes.py`) : les herbes en grands polygones plats sont remplacées par des touffes de brins dans
+  8 niveaux (bidonville, fermes, nouveau quartier, ville des Metal Heads, mine C). Contrôlé au bidonville, à la mine C et à la ferme.
+- **Lieux « ferme »** : le jeu n'a pas de point de reprise aux champs. `lieux_suite.py` (`_ferme`) détourne celui du port le temps de la session.
+- **Bord de l'eau** : fin pointillé blanc le long des berges supprimé. Cause : la taille d'un pixel était mesurée après un `discard`,
+  donc nulle sur les bords. Règle : dans un shader, faire tous les `dFdx`/`dFdy` avant le premier `discard`.

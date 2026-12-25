@@ -39,6 +39,9 @@ vérifie alors qu'il flotte à cette hauteur.
 État au 25/12/2026 : une quarantaine de lieux ajoutés dans `lieux_suite.py` (mines, égouts, Haven, ruines, ville des Metal Heads, tour,
 forêt, usine, noyau des Précurseurs). Contrôlés, sauf `egoutsf`, `egoutsh`, `egoutsj`, `egoutsl`, `egoutsm`, `egoutso` et `usinec`.
 
+`fermea` et `fermeb` (champs de Haven) n'ont pas de point de reprise dans le jeu : `SUITE_POSES` détourne celui du port. Dans une
+commande `setup`, écrire les positions en unités du jeu : `meters` et `set-vector!` n'existent pas dans la console neuve.
+
 Points de reprise à ne pas utiliser :
 - `forestb-start` : le jeu quitte (0xc0000094), aussi dans la version originale. Utiliser `foresta-statue-4`.
 - `factoryb-start` : extérieur de l'usine, sans sol, on n'y arrive qu'en vol.
