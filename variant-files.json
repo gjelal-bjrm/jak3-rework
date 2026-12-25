@@ -299,6 +299,7 @@
   "game/graphics/opengl_renderer/shaders/sand_city.glsl",
   "game/graphics/opengl_renderer/shaders/ground_city.glsl",
   "game/graphics/opengl_renderer/shaders/rock_desert.glsl",
+  "game/graphics/opengl_renderer/shaders/rock_world.glsl",
   "game/graphics/opengl_renderer/shaders/vehicle.glsl",
   "game/graphics/opengl_renderer/shaders/merc_shadow.vert",
   "game/graphics/opengl_renderer/shaders/merc_shadow.frag",

@@ -341,11 +341,12 @@
     "custom_assets/jak3/city-interiors/leaning-male.json": "215229fc3f0655a74c4c95870c71e91f17cfa92fa89b6d6785d7ad3191211629",
     "custom_assets/jak3/city-interiors/leaning-female.bin": "18d0ebb211ebe74dfefae8c9e6bd1ddfe1f3ef3ca0a12390a0dccc2aae265cd4",
     "custom_assets/jak3/city-interiors/leaning-female.json": "d776a2c9c82b52af9d108906f1192841447c85f5e8ed4be966424835b2f779c6",
-    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb"
+    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb",
+    "game/graphics/opengl_renderer/shaders/rock_world.glsl": "731cf24ff5aeb471605711a9cdef20f96928bcf6c8bf5b645b0327050454e92a"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "494f63338f7c89b08e3c007273d8f42c2a46260702f5ca229a29e62e167a5fc3",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "3b11f89822b962e4f12013a404a4a5f168e3a73c91ba6abc52adb2229bdcbc1b",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "b35f7a998a5969d60432bfb0a5f95dc2ce4556b876a1b551f7310bac167a1e67",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
     "game/graphics/opengl_renderer/shaders/tie_wind.frag": "a4eb11239678e214610efcd045fc9e3d05dc2a2fe8d4780dd9b2a7ede75848a0",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "19aa9c7b268b862c903ee06b49a10fe7efe30fc1cc37cfeadb318f946e45a612",
@@ -478,7 +479,7 @@
     "game/graphics/opengl_renderer/shaders/modern_fire.vert": "9b55c38fb46e2401902451a179bfdd55bd9fbd12e8e5e688d18ffedd02eba2d3",
     "game/graphics/opengl_renderer/shaders/modern_fire.frag": "0918af42b2aa05d44bfba7a96a8683c035010d5b2049b3017a7662c1a8109f84",
     "game/graphics/opengl_renderer/shaders/modern_fire_light.vert": "6e4b4b1e9108f195e6149f11b091ecf7ad1adc58e7ccd87aac9dde9eaa36a632",
-    "game/graphics/opengl_renderer/shaders/modern_fire_light.frag": "73e8e35187692dbc259d8e8c18450c0aa7eee825aac17df0e1056334e016c437",
+    "game/graphics/opengl_renderer/shaders/modern_fire_light.frag": "993efd211b4d8cc44a970f4c6798680b2cd954810eac3c09dd305ab4b26665a1",
     "game/graphics/opengl_renderer/shaders/modern_fire_sparks.vert": "dae6ccacb983410d403cff1db8b38f4ff4afafc80992d94ca6bfa448e7686367",
     "game/graphics/opengl_renderer/shaders/modern_fire_sparks.frag": "f95783ee84d560fa2287a3485737e1f0e274aa469b1a135d5116c8f9a3fd9b50",
     "out/jak3/fr3/ctysluma.fr3": "0bdde1ff9223427e00fdd9b34f179c2fcaad1209b39dfc7d55d9d8fe75720d84",
@@ -685,7 +686,8 @@
     "custom_assets/jak3/city-interiors/leaning-male.json": "215229fc3f0655a74c4c95870c71e91f17cfa92fa89b6d6785d7ad3191211629",
     "custom_assets/jak3/city-interiors/leaning-female.bin": "18d0ebb211ebe74dfefae8c9e6bd1ddfe1f3ef3ca0a12390a0dccc2aae265cd4",
     "custom_assets/jak3/city-interiors/leaning-female.json": "d776a2c9c82b52af9d108906f1192841447c85f5e8ed4be966424835b2f779c6",
-    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb"
+    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb",
+    "game/graphics/opengl_renderer/shaders/rock_world.glsl": "2b814528794e29eb397cd7ddbdfed573fb8c779cf19287a719aa4b6659ac3356"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -1029,6 +1031,7 @@
     "custom_assets/jak3/city-interiors/leaning-male.json": "215229fc3f0655a74c4c95870c71e91f17cfa92fa89b6d6785d7ad3191211629",
     "custom_assets/jak3/city-interiors/leaning-female.bin": "18d0ebb211ebe74dfefae8c9e6bd1ddfe1f3ef3ca0a12390a0dccc2aae265cd4",
     "custom_assets/jak3/city-interiors/leaning-female.json": "d776a2c9c82b52af9d108906f1192841447c85f5e8ed4be966424835b2f779c6",
-    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb"
+    "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb",
+    "game/graphics/opengl_renderer/shaders/rock_world.glsl": "731cf24ff5aeb471605711a9cdef20f96928bcf6c8bf5b645b0327050454e92a"
   }
 }
