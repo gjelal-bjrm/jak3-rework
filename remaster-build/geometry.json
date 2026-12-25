@@ -98,19 +98,22 @@
  "templex": {
   "base": "temple-remaster/rocks/templex-before-rocks.fr3",
   "patches": [
-   "temple-remaster/rocks/templex-rocks-patch.json"
+   "temple-remaster/rocks/templex-rocks-patch.json",
+   "temple-remaster/rocks/templex-rocks-doublure.json"
   ]
  },
  "volcanox": {
   "base": "volcano-remaster/rocks/volcanox-before-rocks.fr3",
   "patches": [
-   "volcano-remaster/rocks/volcanox-rocks-patch.json"
+   "volcano-remaster/rocks/volcanox-rocks-patch.json",
+   "volcano-remaster/rocks/volcanox-rocks-doublure.json"
   ]
  },
  "volcanoa": {
   "base": "volcano-remaster/rocks/volcanoa-before-rocks.fr3",
   "patches": [
-   "volcano-remaster/rocks/volcanoa-rocks-patch.json"
+   "volcano-remaster/rocks/volcanoa-rocks-patch.json",
+   "volcano-remaster/rocks/volcanoa-rocks-doublure.json"
   ]
  },
  "wasdoors": {

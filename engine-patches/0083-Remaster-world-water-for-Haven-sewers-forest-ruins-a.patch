@@ -1,0 +1,299 @@
+From ba9c53d20b631faef231e52ce74f054be21592e9 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:51:29 +0100
+Subject: [PATCH] Remaster: world water for Haven, sewers, forest, ruins and
+ temple, full mipmaps for animated textures (AI-assisted)
+
+Work in progress: Haven fountains and the top of the sewer falls still need tuning.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/TextureAnimator.cpp       |  1 +
+ .../background/PalaceRockNormals.h            | 23 +++++-
+ .../opengl_renderer/background/TFragment.cpp  | 14 +++-
+ .../opengl_renderer/background/Tie3.cpp       | 12 ++-
+ .../background/WorldMaterials.inc             |  1 +
+ .../background/background_common.h            |  9 ++-
+ .../opengl_renderer/shaders/tfrag3.frag       |  5 ++
+ .../opengl_renderer/shaders/water_world.glsl  | 78 +++++++++++++++++++
+ 8 files changed, 133 insertions(+), 10 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/water_world.glsl
+
+diff --git a/game/graphics/opengl_renderer/TextureAnimator.cpp b/game/graphics/opengl_renderer/TextureAnimator.cpp
+index 8e27a976..865ca225 100644
+--- a/game/graphics/opengl_renderer/TextureAnimator.cpp
++++ b/game/graphics/opengl_renderer/TextureAnimator.cpp
+@@ -2717,6 +2717,7 @@ void TextureAnimator::run_fixed_animation(FixedAnim& anim, float time) {
+   // Finish
+   m_private_output_slots.at(anim.dest_slot) = anim.fbt->texture();
+   glBindTexture(GL_TEXTURE_2D, anim.fbt->texture());
++  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 12);  // remaster : toutes les tailles (bloque a 1 par FramebufferTexturePair)
+   glGenerateMipmap(GL_TEXTURE_2D);
+   glBindTexture(GL_TEXTURE_2D, 0);
+ }
+diff --git a/game/graphics/opengl_renderer/background/PalaceRockNormals.h b/game/graphics/opengl_renderer/background/PalaceRockNormals.h
+index a596e004..d82f27fb 100644
+--- a/game/graphics/opengl_renderer/background/PalaceRockNormals.h
++++ b/game/graphics/opengl_renderer/background/PalaceRockNormals.h
+@@ -2,6 +2,19 @@
+ #include <map>
+ #include <cmath>
+ #include "common/custom_data/Tfrag3Data.h"
++#include "common/texture/texture_slots.h"
++#include "game/graphics/opengl_renderer/background/background_common.h"
++
++// Eaux animees redessinees (bassins, chutes) : la pente lissee evite les triangles durs en haut des chutes.
++inline bool remaster_water_draw(const std::string& level,s32 tex) {
++  if(tex>=0)return false;
++  const auto& names=jak3_animated_texture_slots();const size_t slot=size_t(-(tex+1));
++  return slot<names.size() && remaster_water_material(level,names[slot])>=3;
++}
++inline bool remaster_has_water(const std::string& level,const tfrag3::TfragTree& tree) {
++  for(const auto& draw:tree.draws)if(remaster_water_draw(level,draw.tree_tex_id))return true;
++  return false;
++}
+ 
+ // Weld natural-rock and upholstered-cushion lighting normals at load. Carved
+ // architectural edges keep their geometric normals.
+@@ -10,6 +23,7 @@ inline std::vector<std::array<float,3>> palace_rock_normals(
+   using Key=std::array<s32,3>;
+   using Normal=std::array<float,3>;
+   std::map<Key,Normal> accumulated;
++  bool water=false;
+   auto key=[](const tfrag3::PreloadedVertex& p) -> Key {
+     return {s32(std::lround(p.x/8.f)),s32(std::lround(p.y/8.f)),s32(std::lround(p.z/8.f))};
+   };
+@@ -23,13 +37,16 @@ inline std::vector<std::array<float,3>> palace_rock_normals(
+       Normal n={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+       float length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+       if(length<1e-8f)return;
++      if(water && n[1]<0.f)for(auto& c:n)c=-c;   // nappes a double face : toujours vers le haut
+       // Equal face weights avoid a large top polygon overwhelming bevel sides.
+       for(auto id:{ai,bi,ci})for(int axis=0;axis<3;axis++)accumulated[key(vertices[id])][axis]+=n[axis]/length;
+     };
+     for(const auto& draw:tree.draws) {
+-      if(draw.tree_tex_id<0)continue;
+-      const auto& name=level.textures.at(draw.tree_tex_id).debug_name;
+-      if(name.rfind("waspala-cliff-rock",0)!=0 && name!="waspala-small-rocks" && name!="waspala-throne-cushion")continue;
++      water=remaster_water_draw(level.level_name,draw.tree_tex_id);
++      if(draw.tree_tex_id<0 && !water)continue;
++      const std::string name=water?"":level.textures.at(draw.tree_tex_id).debug_name;
++      if(!water && level.level_name!="waspala")continue;
++      if(!water && name.rfind("waspala-cliff-rock",0)!=0 && name!="waspala-small-rocks" && name!="waspala-throne-cushion")continue;
+       size_t begin=draw.unpacked.idx_of_first_idx_in_full_buffer,count=0;
+       for(const auto& group:draw.vis_groups)count+=group.num_inds;
+       u32 previous[2]={};int run=0;
+diff --git a/game/graphics/opengl_renderer/background/TFragment.cpp b/game/graphics/opengl_renderer/background/TFragment.cpp
+index 3f975232..2b52ffe2 100644
+--- a/game/graphics/opengl_renderer/background/TFragment.cpp
++++ b/game/graphics/opengl_renderer/background/TFragment.cpp
+@@ -335,7 +335,7 @@ void TFragment::update_load(const std::vector<tfrag3::TFragmentTreeKind>& tree_k
+                                sizeof(tfrag3::PreloadedVertex),  // stride
+                                (void*)offsetof(tfrag3::PreloadedVertex, color_index)  // offset (0)
+         );
+-        if(lev_data->level_name=="waspala") {
++        if(lev_data->level_name=="waspala" || remaster_has_water(lev_data->level_name,tree)) {
+           const auto normals=palace_rock_normals(*lev_data,geom,tree);
+           glGenBuffers(1,&tree_cache.palace_normal_buffer);
+           glBindBuffer(GL_ARRAY_BUFFER,tree_cache.palace_normal_buffer);
+@@ -505,7 +505,9 @@ void TFragment::render_tree(int geom,
+     glUniform1i(glGetUniformLocation(liquid_shader, "fluid_kind"), liquid_kind);
+     glUniform1i(glGetUniformLocation(liquid_shader, "fluid_edge"), draw.mode.get_clamp_s_enable() ? 1 : 0);
+     m_palace_materials.bind(liquid_shader,tex_idx,render_state,m_textures);
+-    if (liquid_kind) {
++    if (liquid_kind == 5) {
++      glUniform1f(glGetUniformLocation(liquid_shader, "fluid_time"), LiquidSnapshot::seconds());  // ruban d'ecume : melange natif garde
++    } else if (liquid_kind) {
+       if (liquid_kind >= 2) m_liquid_snapshot.bind(render_state, liquid_shader);
+       if (liquid_kind == 1) {
+         m_palace_materials.bind_lava(liquid_shader, m_textures);
+@@ -520,7 +522,13 @@ void TFragment::render_tree(int geom,
+       }
+       // The water shader composes the resolved scene itself. A second alpha blend
+       // would add the old gray veil back on top of the refracted scene.
+-      glDisable(GL_BLEND);
++      if (liquid_kind == 4) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
++        glEnable(GL_BLEND);
++        glBlendEquation(GL_FUNC_ADD);
++        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++      } else {
++        glDisable(GL_BLEND);
++      }
+       glUniform1f(glGetUniformLocation(liquid_shader, "alpha_min"), -1.f);
+       glUniform1f(glGetUniformLocation(liquid_shader, "alpha_max"), 10.f);
+       double_draw.kind = DoubleDrawKind::NONE;
+diff --git a/game/graphics/opengl_renderer/background/Tie3.cpp b/game/graphics/opengl_renderer/background/Tie3.cpp
+index 4ac2cf58..59d4d524 100644
+--- a/game/graphics/opengl_renderer/background/Tie3.cpp
++++ b/game/graphics/opengl_renderer/background/Tie3.cpp
+@@ -613,7 +613,9 @@ void Tie3::draw_matching_draws_for_tree(int idx,
+     const auto program = render_state->shaders[draw_shader].id();
+     m_palace_materials.bind(program,draw.tree_tex_id,render_state,m_textures);
+     glUniform1i(glGetUniformLocation(program, "fluid_kind"), water_kind);
+-    if (modern_water) {
++    if (water_kind == 5) {
++      glUniform1f(glGetUniformLocation(program, "fluid_time"), LiquidSnapshot::seconds());  // ruban d'ecume : melange natif garde
++    } else if (modern_water) {
+       if (!m_logged_prototype_water) {
+         fmt::print("Prototype water activated: tie {}, slot {}, category {}\n", m_level_name,
+                     -(draw.tree_tex_id + 1), (int)category);
+@@ -621,7 +623,13 @@ void Tie3::draw_matching_draws_for_tree(int idx,
+       }
+       glUniform1f(glGetUniformLocation(program, "fluid_time"), LiquidSnapshot::seconds());
+       m_liquid_snapshot.bind(render_state, program);
+-      glDisable(GL_BLEND);
++      if (water_kind == 4) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
++        glEnable(GL_BLEND);
++        glBlendEquation(GL_FUNC_ADD);
++        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++      } else {
++        glDisable(GL_BLEND);
++      }
+       glUniform1f(glGetUniformLocation(program, "alpha_min"), -1.f);
+       glUniform1f(glGetUniformLocation(program, "alpha_max"), 10.f);
+       double_draw.kind = DoubleDrawKind::NONE;
+diff --git a/game/graphics/opengl_renderer/background/WorldMaterials.inc b/game/graphics/opengl_renderer/background/WorldMaterials.inc
+index b3a7c1ab..68cae1f7 100644
+--- a/game/graphics/opengl_renderer/background/WorldMaterials.inc
++++ b/game/graphics/opengl_renderer/background/WorldMaterials.inc
+@@ -1231,6 +1231,7 @@
+ {"vol-metal-01", 9},
+ {"vola-cable", 14},
+ {"vola-dp-tendon", 14},
++{"vola-grass-floor-01", 1},
+ {"vola-lava-rock-01", 4},
+ {"vola-rock-side", 4},
+ {"vola-rock-side-wall", 4},
+diff --git a/game/graphics/opengl_renderer/background/background_common.h b/game/graphics/opengl_renderer/background/background_common.h
+index bc08b945..1a167b1f 100644
+--- a/game/graphics/opengl_renderer/background/background_common.h
++++ b/game/graphics/opengl_renderer/background/background_common.h
+@@ -110,11 +110,16 @@ u32 make_index_list_from_vis_and_proto_string(std::pair<int, int>* group_out,
+ 
+ // Remaster : eaux dessinees par le rendu d'eau moderne (bassins et cascades du palais, cascades du desert et du
+ // temple). Le nom est celui de la texture animee native de l'eau.
+-// Retour : 0 = rendu natif, 2 = eau moderne du palais (bassins, petites cascades), 3 = grande cascade.
++// Retour : 0 = rendu natif, 2 = eau moderne du palais (bassins, petites cascades), 3 = grande cascade, 4 = eau du monde, 5 = ruban d'ecume pose dessus (water_world.glsl).
+ inline int remaster_water_material(const std::string& level, const std::string& material) {
+-  if (level == "waspala") return material == "waspala-water-dest" || material == "waspala-waterfall-dest" ? 2 : 0;
++  if (level == "waspala") return material == "waspala-water-dest" ? 2 : material == "waspala-waterfall-dest" ? 4 : 0;
+   // noms de texture propres a ces cascades : pas de test sur le nom du niveau (les niveaux du desert ont des noms
+   // internes courts, ex. dst)
+   if (material == "des-waterfall-dest" || material == "temple-waterfall-dest") return 3;
++  // autres lieux : textures d'eau animees du jeu (…-dest). Les rubans d'ecume poses par-dessus (wave, highlight, froth) deviennent une ecume calculee.
++  const auto has = [&](const char* part) { return material.find(part) != std::string::npos; };
++  if (!has("-dest") || has("lava")) return 0;
++  if (has("water-wave") || has("highlight") || has("froth")) return 5;
++  if (has("-water") || has("fountain-fall") || has("base-goo")) return 4;
+   return 0;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 683fb818..af9ad9c6 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1019,6 +1019,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ #include "materials_v2.glsl"
+ #include "lava_v2.glsl"
+ #include "water_v2.glsl"
++#include "water_world.glsl"
+ #include "sand_trail.glsl"
+ #include "ground_city.glsl"
+ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
+@@ -1069,6 +1070,10 @@ void main() {
+       color = vec4(lava_maps != 0 ? lavaV2(arena_world, arena_light) : shadeModernLava(arena_world),1.0);
+     } else if (fluid_kind == 3) {
+       color = vec4(shadeWaterfall(arena_world, surface_normal, T0), 1.0);
++    } else if (fluid_kind == 4) {
++      color = waterWorld(arena_world, world_uv_normal, T0, interior_look > 0. ? interiorLight(arena_light) : arena_light);
++    } else if (fluid_kind == 5) {
++      color = wwFroth(arena_world, interior_look > 0. ? interiorLight(arena_light) : arena_light, textureLod(tex_T0, tex_coord.xy, 2.5).a * fragment_color.a);
+     } else if (fluid_kind == 2) {
+       fluidCoverHint = textureLod(tex_T0, tex_coord.xy, 3.5).a*fragment_color.a*2.0;   // couverture floue
+       if (water_v2 != 0 && abs(surface_normal.y) > .65) color = vec4(waterV2(arena_world, fragment_color.rgb), 1.0);
+diff --git a/game/graphics/opengl_renderer/shaders/water_world.glsl b/game/graphics/opengl_renderer/shaders/water_world.glsl
+new file mode 100644
+index 00000000..742bd5df
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/water_world.glsl
+@@ -0,0 +1,78 @@
++// Eau du monde (fluid_kind 4) : fontaines de Haven, foret, egouts, ruines, temple. Bassins et cascades dans la meme fonction.
++// La TEINTE et l'opacite viennent de la texture animee d'origine (moyenne) : vert des egouts, vert-jaune des ruines, noir-bleu du
++// temple... Le mouvement, la transparence, les reflets et l'ecume sont calcules en metres.
++vec3 wwSky(vec3 R, float lum) {        // dehors : ciel du moment ; lieu clos : penombre de la salle, un peu plus claire en haut
++  vec3 room = lum * mix(vec3(.10, .13, .15), vec3(.34, .40, .42), smoothstep(0., .9, R.y));
++  vec3 sky = max(weather_sky, vec3(.05, .065, .11)) * (.55 + .75 * clamp(R.y, 0., 1.));
++  return interior_look > 0. ? room : sky;
++}
++vec3 wwPool(vec3 P, vec3 tint, float dense, vec3 light) {
++  vec2 size = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / size;
++  vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - P); float t = fluid_time, range = length(eye - P); bool under = eye.y < P.y;
++  vec2 p = P.xz; float foot = range * 1.2 / size.y / max(abs(V.y), .10), wake;
++  vec2 slope = (w2Waves(p * 1.9, t, foot * 1.9) * .42 + w2Waves(p.yx * vec2(1., -1.) * 2.7 + 9., t * .9, foot * 2.7).yx * vec2(-1., 1.) * .30) + waterContactSlope(P, wake);
++  vec3 N = normalize(vec3(-slope.x, 1., -slope.y)); if (under) N = -N;
++  float z0 = texture(tex_T26, screen).r, deep0 = clamp(length(fluidUnproject(screen, z0) - P), 0., 3.);
++  vec2 bend = fluidProject(P + vec3(N.x, 0., N.z) * (.08 + .20 * deep0)).xy - fluidProject(P).xy;
++  vec2 uv = clamp(screen + bend, vec2(.001), vec2(.999)); float z = texture(tex_T26, uv).r;
++  if (z > gl_FragCoord.z) { uv = screen; z = z0; }
++  vec3 bed = fluidUnproject(uv, z), below = texture(tex_T25, uv).rgb;
++  float path = under ? min(range, 4.) : min(length(bed - P), 9.), depth = max(P.y - bed.y, 0.), lum = dot(light, vec3(.2126, .7152, .0722));
++  if (!under) { float web = min(w2Caustic(bed.xz * .8, t * .40), 2.2) * smoothstep(.03, .30, depth) * exp(-depth * .5) * (1. - smoothstep(.05, .16, foot)); below *= .93 + web * .6 * clamp(lum * 1.6, .25, 1.); }
++  // l'eau absorbe surtout les couleurs qui ne sont pas les siennes
++  vec3 hue = tint / max(max(tint.r, max(tint.g, tint.b)), .02), absorb = mix(vec3(1.5), vec3(.16), hue) * mix(.35, 1.5, dense);
++  vec3 body = mix(tint, tint * hue, .55) * mix(1.05, .62, 1. - exp(-path * .4)) * light;
++  vec3 inside = below * exp(-absorb * path) + body * (1. - exp(-path * mix(.45, 2.2, dense)));
++  inside += tint * light * .35 * smoothstep(.05, .24, length(slope)) * max(dot(normalize(vec3(V.x, .25, V.z)), vec3(-slope.x, .35, -slope.y)), 0.);
++  float facing = max(dot(N, V), 0.); vec3 R = reflect(-V, normalize(mix(N, vec3(0., under ? -1. : 1., 0.), .25))); R.y = abs(R.y) + .015; R = normalize(R);
++  float fresnel = .028 + .97 * pow(1. - facing, 5.); fresnel = mix(fresnel, min(fresnel, .60), smoothstep(8., 40., range));
++  vec4 ss = under ? vec4(0.) : w2Reflect(P, R); vec3 mirror = under ? body : mix(wwSky(R, lum), ss.rgb, ss.a);
++  vec3 result = mix(inside, mirror, fresnel);
++  if (!under) {
++    vec3 L = interior_look > 0. ? normalize(vec3(.42, .72, .30)) : normalize(weather_sun_dir), H = normalize(V + L);
++    float tight = mix(240., 40., smoothstep(.004, .05, foot)), sun = interior_look > 0. ? .22 * lum : .50 * weather_day * (1. - weather_cloud * .8);
++    result += mix(vec3(1.), hue, .3) * pow(max(dot(N, H), 0.), tight) * sun * mix(1., .35, smoothstep(.004, .05, foot));
++  }
++  // mince ecume vivante la ou l'eau touche la pierre ; effacee quand elle devient plus fine qu'un pixel
++  float rim = (1. - smoothstep(.02, .14, depth)) * smoothstep(.40, .72, fluidNoise(p * 6. + t * .35)) * (1. - smoothstep(.02, .10, foot)) * (z0 > 0. ? 1. : 0.);
++  float froth = clamp(rim * .30 + wake * smoothstep(.25, .65, fluidNoise(p * 19. + t * vec2(1.9, .7))), 0., .7);
++  return mix(result, mix(vec3(.90, .93, .91), hue, .25) * clamp(lum * 1.5, .12, .95), froth);
++}
++vec4 wwFall(vec3 P, vec3 n, vec3 tint, float cover, float dense, vec3 light) {
++  // chutes plus petites que celle du desert : filets deux fois plus fins.
++  float k = 1.9, foot = max(length(dFdx(P)), length(dFdy(P))) * k, run = P.y * 1.25;
++  vec2 w = pow(abs(n.xz) + 1e-3, vec2(4.)); w /= w.x + w.y;
++  vec3 r = fallRelief(P.z * k, run, foot) * w.x + fallRelief(P.x * k + 37., run, foot) * w.y;
++  float lum = dot(light, vec3(.2126, .7152, .0722)), air = smoothstep(mix(.42, .30, dense), mix(.70, .60, dense), r.x);
++  vec3 hue = tint / max(max(tint.r, max(tint.g, tint.b)), .02), deep = mix(tint * 1.15, tint * hue, .4);
++  vec3 foam = mix(vec3(.86, .92, .93), hue, .22) * mix(.80, 1.02, smoothstep(.40, .64, r.x));
++  float shade = clamp(1. + r.y * .5 - r.z * .5, .72, 1.18);
++  vec3 col = mix(deep * light * 1.25, foam * clamp(lum * 1.55, .10, 1.) * mix(vec3(1.), light / max(lum, .02), .45), air) * mix(.86, 1.06, smoothstep(.75, 1.15, shade));
++  return vec4(col, cover * mix(mix(.12, .85, dense), .95, air));   // fontaine : voile entre les filets ; egout : nappe pleine
++}
++// ruban d'ecume pose sur l'eau (rives, courants, pied des chutes) : la texture d'origine dit OU et bouge ; la dentelle est calculee
++vec4 wwFroth(vec3 P, vec3 light, float native_alpha) {
++  vec4 mean = textureLod(tex_T0, tex_coord.xy, 12.), soft = textureLod(tex_T0, tex_coord.xy, 2.5);
++  float foot = max(length(dFdx(P)), length(dFdy(P))), t = fluid_time, lum = dot(light, vec3(.2126, .7152, .0722));
++  vec2 p = P.xz + P.y * vec2(.7, -.6), w = vec2(fluidNoise(p * 1.7 + t * .22), fluidNoise(p * 1.9 - t * .19 + 5.)) - .5;
++  float a = abs(fluidNoise(p * 3.1 + w * 1.6 + t * .10) - .5) * 2., b = abs(fluidNoise(p * 7.3 - w * 2.2 - t * .14) - .5) * 2.;
++  float lace = 1. - smoothstep(.06, .42, min(a, b + .10)); lace = mix(lace, .34, smoothstep(.05, .22, foot));
++  float zone = smoothstep(.75, 1.7, soft.a / max(mean.a, .03));
++  vec3 hue = mean.rgb / max(max(mean.r, max(mean.g, mean.b)), .02);
++  return vec4(mix(vec3(.90, .94, .93), hue, .30) * clamp(lum * 1.45, .10, .95), native_alpha * zone * lace * .85);
++}
++vec4 waterWorld(vec3 P, vec3 n, vec4 texel, vec3 light) {
++  vec4 mean = textureLod(tex_T0, tex_coord.xy, 12.); vec3 tint = clamp(mean.rgb, vec3(.01), vec3(1.)); float va = fragment_color.a * 2., raw = clamp(mean.a * va, 0., 1.);
++  float flatness = smoothstep(.72, .90, abs(n.y)), pa = smoothstep(.0, .14, va); vec4 pool = vec4(0.), fall = vec4(0.);
++  light = clamp(light, vec3(.03), vec3(1.4));
++  if (flatness > 0.) pool = vec4(wwPool(P, tint, mix(raw, .70, .65), light), pa);
++  if (flatness < 1.) {
++    // le contour de la nappe vient de la texture (bords effiloches des fontaines) lue floue, et du sommet (fondus du jeu)
++    float edge = textureLod(tex_T0, tex_coord.xy, 2.5).a / max(mean.a, .04), side = fluid_edge != 0 ? min(tex_coord.x, 1. - tex_coord.x) : .5;
++    float tear = fluidNoise(vec2((P.x + P.z) * 3.1, (P.y + fluid_time * 7.) * .35));
++    float cover = smoothstep(.08, .55, edge) * smoothstep(0., .14, side - (tear - .3) * .10) * smoothstep(.0, .30, va);
++    fall = wwFall(P, n, tint, cover, smoothstep(.22, .50, raw), light);
++  }
++  float a = mix(fall.a, pool.a, flatness);
++  return vec4(mix(fall.rgb * fall.a, pool.rgb * pool.a, flatness) / max(a, .001), a);
++}
+-- 
+2.54.0.windows.1
+

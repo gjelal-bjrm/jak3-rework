@@ -5,7 +5,7 @@ M = json.load(open('materials-v3/inventaire.json'))
 R = [  # (famille ou None = laisser tel quel, motif)
  # lumieres, ecrans, lave, eau, verre, vegetation, noir, vues lointaines, monde numerique, interieur du ver
  (None, r'light(?!wall|post)|lamp-(red|gold|small)|lava(?!-rock)|drip-rock|cracked-rock-top|glow|litwindow|spotlight|redmarker|billc|bigtext|coal|eggskin|pupeyes|eggtop|dplight|blue-glue'
-        r'|black$|sewer-black|city-ind-black|common-(black|white)|window|glass|iris|grass|leaf|clover|fern|flower|root|slime|stream-rocks|env-|terraformer|^pow-|^desw-|background|awning-(red|green)'
+        r'|black$|sewer-black|city-ind-black|common-(black|white)|window|glass|iris|(?<!vola-)grass|leaf|clover|fern|flower|root|slime|stream-rocks|env-|terraformer|^pow-|^desw-|background|awning-(red|green)'
         r'|stadium-lightbank|palcab-low.*(mark|slum|stadium|farm-(road|wall))|lowres|lores|lorez|comb-|^des-|^wasc|^wstd|placeholder|holo|screen|monitor|sky|water|starmap|billboard|DEBUG|-LOW$'),
  # pierre : roches et falaises
  (0, r'^nsta-(wall|cave-(stalags|sides|mites|trim|plain-edging))|^sewer-natural-rock|^cav-stone'),

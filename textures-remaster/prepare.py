@@ -31,6 +31,7 @@ KIT = HERE / 'codex'
 OUT = HERE / 'out'
 MAX_SIDE = 1024
 VERSION = 6                      # 3 : balance des blancs ; 4 : + FORCE_HUE ; 6 : ville en couleurs Codex ; teinte ramenee vers l'original (balance des blancs) si elle s'en ecarte franchement
+WORLD_VERSION = 'monde-2'         # monde-2 : grain nettoye (plus d'ecailles)
 HUE_LIMIT, HUE_BACK, LIGHT_BACK = 20.0, .8, .5
 # teinte ramenee quel que soit l'ecart (constat en jeu) : dalles plates du desert, orange vif sur le sable pale
 FORCE_HUE = {'des-rock-01', 'vola-grass-floor-01',   # + sol de mousse du volcan devenu pave brun
@@ -69,10 +70,32 @@ def keep_hue(pix, orig_rgb, force=False):
 
 
 def world_names():
-    """Textures des lieux hors Spargus et desert (classees par materials-v3/classer.py)."""
+    """Textures des lieux hors Spargus et desert : classees par materials-v3/classer.py, ou jamais utilisees a Spargus / dans le desert."""
     import re
     f = ROOT / 'engine-src/game/graphics/opengl_renderer/background/WorldMaterials.inc'
-    return set(re.findall(r'\{"([^"]+)"', f.read_text(encoding='utf-8'))) if f.exists() else set()
+    names = set(re.findall(r'\{"([^"]+)"', f.read_text(encoding='utf-8'))) if f.exists() else set()
+    inventory = json.loads((ROOT / 'remaster-build/textures-by-level.json').read_text())
+    south, north = set(), set()
+    for level, used in inventory.items(): (south if level.startswith(('was', 'des', 'arena', 'oasis', 'comb')) else north).update(u[0] for u in used)
+    return names | {n for n in north - south if not n.startswith(('des-', 'wasc', 'wstd', 'comb-'))} | {n for n in north if n.startswith('des-low')}
+
+
+def smooth(a, r, k=2.5, guide=None):
+    """Lissage qui garde les bords nets (filtre guide) : efface le grain faible, laisse fissures, joints et contours.
+    `r` = rayon en pixels ; la force s'adapte au grain de l'image. L'image se repete : les bords sont enroules."""
+    r = max(int(round(r)), 1); n = 2 * r + 1
+    def box(x):
+        for ax in (0, 1):
+            pad = [(0, 0)] * x.ndim; pad[ax] = (r + 1, r)
+            c = np.cumsum(np.pad(x, pad, 'wrap'), axis=ax); L = x.shape[ax]
+            x = (np.take(c, np.arange(n, n + L), ax) - np.take(c, np.arange(0, L), ax)) / n
+        return x
+    g = guide if guide is not None else (a if a.ndim == 2 else a @ np.array([.3, .59, .11]))
+    if min(g.shape) < 2 * n: return a
+    m = box(g); v = np.maximum(box(g * g) - m * m, 0); eps = k * np.median(v) + 1.
+    def one(x):
+        mx = box(x); A = (box(g * x) - m * mx) / (v + eps); return box(A) * g + box(mx - A * m)
+    return one(a) if a.ndim == 2 else np.dstack([one(a[..., i]) for i in range(a.shape[2])])
 
 
 def faithful(pix, orig_rgb):
@@ -89,6 +112,9 @@ def faithful(pix, orig_rgb):
         n = 4; q = np.pad(a, ((n, n), (n, n), (0, 0)), 'wrap'); kx, ky = W / a.shape[1], H / a.shape[0]
         big = size(q, int(round(q.shape[1] * kx)), int(round(q.shape[0] * ky)), Image.BICUBIC); x, y = int(round(n * kx)), int(round(n * ky)); return big[y:y + H, x:x + W]
     if ow >= w or oh >= h: return size(orig_rgb.astype(float), w, h, Image.LANCZOS)
+    # Codex a redessine chaque pixel du grain d'origine en petite ecaille ronde (trame visible en jeu, temple) : on nettoie le
+    # grain des deux images avant de les assembler. Le grain de la pierre est ajoute par le shader, a l'echelle du monde.
+    orig_rgb = np.clip(smooth(orig_rgb.astype(float), 1.), 0, 255); pix = np.clip(smooth(pix, max(w / ow, h / oh) * 1.1), 0, 255)
     up = np.clip(wrap(orig_rgb.astype(float), w, h), 0, 255); L = pix @ Y
     small = size(L, ow, oh, Image.BOX); low = wrap(small[..., None], w, h)[..., 0]
     def local(a):                                      # contraste local, sur ~9 pixels d'origine
@@ -111,7 +137,7 @@ def main():
         rgba = OUT / f'{png.stem}.rgba'
         entry = None
         meta = json.loads((OUT / f'{png.stem}.json').read_text()) if (OUT / f'{png.stem}.json').exists() else {}
-        if rgba.exists() and rgba.stat().st_mtime >= png.stat().st_mtime and meta.get('version') == (VERSION if png.stem not in world else 'monde-1'):
+        if rgba.exists() and rgba.stat().st_mtime >= png.stat().st_mtime and meta.get('version') == (VERSION if png.stem not in world else WORLD_VERSION):
             entry = meta
         else:
             ow, oh = e['source_size']; nx, ny = e['tiles']
@@ -140,7 +166,7 @@ def main():
                 rgba.write_bytes(data)
                 Image.fromarray(out[..., :3]).save(OUT / f'{png.stem}.png')
                 made += 1
-            entry = {'name': png.stem, 'rgba_file': str(rgba), 'width': w, 'height': h, 'version': VERSION if png.stem not in world else 'monde-1',
+            entry = {'name': png.stem, 'rgba_file': str(rgba), 'width': w, 'height': h, 'version': VERSION if png.stem not in world else WORLD_VERSION,
                      'hue_gap': round(gap, 1), 'hue_back': (gap > HUE_LIMIT or png.stem in FORCE_HUE or png.stem.startswith(FORCE_HUE_PREFIX)) and not png.stem.startswith(KEEP_CODEX_HUE)}
             (OUT / f'{png.stem}.json').write_text(json.dumps(entry))
         listing.append(entry)

@@ -696,3 +696,15 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Lieux « ferme »** : le jeu n'a pas de point de reprise aux champs. `lieux_suite.py` (`_ferme`) détourne celui du port le temps de la session.
 - **Bord de l'eau** : fin pointillé blanc le long des berges supprimé. Cause : la taille d'un pixel était mesurée après un `discard`,
   donc nulle sur les bords. Règle : dans un shader, faire tous les `dFdx`/`dFdy` avant le premier `discard`.
+
+## 44. Textures nettoyées, trous du volcan, eau du monde (25/12/2026, arrêt demandé en cours de route)
+
+- **Fait, 126 niveaux reconstruits** : textures sans grain « écailles »/hachures (`textures-remaster/prepare.py`, `monde-2`), sol du volcan reclassé
+  (`materials-v3/classer.py`), doublure derrière les roches sculptées (volcanox, volcanoa, templex). **Pas encore revu en jeu** (templea, volcano).
+- **Eau du monde** (`water_world.glsl`, `fluid_kind` 4 = eau, 5 = rubans d'écume) : Haven, forêt, égouts, ruines, temple, petites cascades du palais.
+  Liste des eaux : `python materials-v3/inventaire_eaux.py <dossier temporaire>` → `qa/eaux.txt`.
+- **Moteur** : `MAX_LEVEL` des textures animées était bloqué à 1 (pas de vraie moyenne, grésillement au loin) ; pentes lissées par sommet pour l'eau
+  (`PalaceRockNormals.h`) ; vraie transparence entre couches empilées.
+- **Regardé** : égouts sewc (bon), petites cascades du palais (vue avant les derniers réglages). **À reprendre** : fontaines de Haven encore trop
+  blanches et bassin trop laiteux ; triangles visibles en haut des chutes (sewm). **Jamais regardé** : forêt, ruines, temple, goo de mhcity, nuit.
+- Correctif moteur : 0083. Les doublures de roche (`*-rocks-doublure.json`) restent locales (géométrie du jeu) : `remodel_rocks.py … -- config.json doublure` les refait.

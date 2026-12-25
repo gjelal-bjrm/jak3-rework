@@ -51,6 +51,7 @@ PLACES = [
     ('Volcan (intérieur, végétation, lave)', ['--scene', 'volcanoa']),
     ('Nid des Metal Heads (entrée)', ['--scene', 'nest']),
     ('Nid des Metal Heads (caverne du fond)', ['--scene', 'nestb']),
+    ('Temple précurseur (première salle)', ['--scene', 'templea']),
     ("Temple précurseur (salles de l'oracle)", ['--scene', 'templeb']),
     ('Catacombes (entrée)', ['--scene', 'comb']),
     ('Catacombes (salle de la statue)', ['--scene', 'combn']),

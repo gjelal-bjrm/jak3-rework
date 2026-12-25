@@ -312,6 +312,7 @@
   "game/graphics/opengl_renderer/shaders/lava_v2.glsl",
   "game/graphics/opengl_renderer/shaders/lava_rock.glsl",
   "game/graphics/opengl_renderer/shaders/water_v2.glsl",
+  "game/graphics/opengl_renderer/shaders/water_world.glsl",
   "game/graphics/opengl_renderer/shaders/post_processing.frag",
   "custom_assets/jak3/city-interiors/v3-wca-house-west.bin",
   "custom_assets/jak3/city-interiors/v3-wca-house-west.json",

@@ -520,6 +520,32 @@ VIEWS = [tuple(map(tuple, v)) for v in CONFIG['views']] if 'views' in CONFIG els
          ((2280.0, 19.5, -442.4), (2210.0, 22.0, -442.0)),
          ((2272.5, 30.0, -450.4), (2330.0, 60.0, -560.0))]
 
+def lining():
+    """Doublure : la paroi d'origine, reculee juste derriere la roche sculptee. Aux raccords entre deux blocs, la sculpture peut
+    laisser un jour (triangle de ciel au fond du volcan) : on y voit alors de la roche. Patch separe, n'enleve rien."""
+    add = []
+    for (tt, tree, p, i), fs in sorted(groups.items()):
+        NV, F, fn = weld_orient(fs); NV = np.asarray(NV, float); N = np.zeros_like(NV)
+        for index, ids in F:
+            A, B, C = NV[ids[0]], NV[ids[1]], NV[ids[2]]; area = np.linalg.norm(np.cross(B - A, C - A))
+            for v in ids: N[v] += fn[index] * area
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        H = NV[:, [0, 2]] - NV[:, [0, 2]].mean(0); minor = float(np.ptp(H @ np.linalg.eigh(H.T @ H)[1][:, 0])) if len(NV) > 2 else 1.
+        size = float(np.ptp(NV, axis=0).max())
+        back = min(min(CONFIG.get('depth_max', 1.25), .08 * size) * CONFIG.get('depth_scale', 1.0), CONFIG.get('thin_ratio', 1.) * minor) + .15
+        W = NV - N * min(back, .25 * minor)
+        for index, ids in F:
+            f = fs[index]; rec = {k: f[k] for k in ('tree_type', 'geom', 'tree', 'draw', 'group')}; q = np.array([v['p'] for v in f['vertices']])
+            order = [int(np.argmin(np.linalg.norm(NV[list(ids)] - x, axis=1))) for x in q]
+            rec['vertices'] = [{'p': [round(float(x), 3) for x in W[ids[o]]], 'uv': v['uv'], 'normal': [round(float(x), 3) for x in N[ids[o]]],
+                                'color_indices': [v['color']] * 3, 'color_weights': [1., 0., 0.]} for o, v in zip(order, f['vertices'])]
+            add.append(rec)
+    path = Path(CONFIG['patch'].replace('-patch.json', '-doublure.json'))
+    path.write_text(json.dumps({'description': 'Doublure des rochers sculptes', 'remove': [], 'add': add}, separators=(',', ':')))
+    print('Doublure :', len(add), 'triangles ->', path.name, flush=True)
+
+
+if MODE == 'doublure': lining(); sys.exit(0)
 t0 = time.time()
 patch = {'description': 'Arene : falaises sculptees en strates de gres (v2)', 'remove': [], 'add': []}
 report, before, after = [], [], []
