@@ -687,7 +687,7 @@
     "custom_assets/jak3/city-interiors/leaning-female.bin": "18d0ebb211ebe74dfefae8c9e6bd1ddfe1f3ef3ca0a12390a0dccc2aae265cd4",
     "custom_assets/jak3/city-interiors/leaning-female.json": "d776a2c9c82b52af9d108906f1192841447c85f5e8ed4be966424835b2f779c6",
     "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb",
-    "game/graphics/opengl_renderer/shaders/rock_world.glsl": "2b814528794e29eb397cd7ddbdfed573fb8c779cf19287a719aa4b6659ac3356"
+    "game/graphics/opengl_renderer/shaders/rock_world.glsl": "85d7c4286bdb47cef8ca7e8abe9f87c7be590362c656cebc5f474094734c3874"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",

@@ -24,7 +24,8 @@ import time
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('variant', choices=('original', 'remaster', 'remaster-v1'))
-parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desf', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'puits', 'corniche', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn', 'tortue', 'serpent', 'scorpion', 'crapaud', 'renard', 'rhino', 'mirage', 'xride'), default='arena')
+from lieux_suite import SUITE, scenes
+parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desf', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'puits', 'corniche', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn', 'tortue', 'serpent', 'scorpion', 'crapaud', 'renard', 'rhino', 'mirage', 'xride', *(s for s, _, _ in SUITE)), default='arena')
 parser.add_argument('--face', metavar='X,Z', help='scenes de ville : point (m) vers lequel Jak se tourne apres placement')
 parser.add_argument('--burst', type=int, metavar='N', help='scenes de ville : N captures a 3 s d intervalle dans qa/ (test)')
 parser.add_argument('--stops', metavar='X,Y,Z/FX,FZ;...', help='scenes de ville : apres le premier placement, enchaine ces arrets (position puis point vise), avec une rafale --burst a chacun')
@@ -114,6 +115,7 @@ CITY_SCENES = {
     'mine': {'continue': 'minea-start', 'arrival': (-89.9, -98.5), 'viewpoint': (-89.9, 85.0, -98.5),
              'label': 'entree des mines'},
 }
+CITY_SCENES |= scenes()   # suite de l'histoire (lieux_suite.py)
 route_scene = 'palace' if args.scene in CITY_SCENES else args.scene
 
 lock = (ROOT / 'prototype.lock').open('a+b')

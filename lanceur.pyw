@@ -10,6 +10,8 @@ from ctypes import wintypes
 import tkinter as tk
 from tkinter import ttk
 
+from lieux_suite import SUITE
+
 ROOT = Path(__file__).resolve().parent
 PYTHON = Path(sys.executable).with_name('python.exe')
 LOG = ROOT / 'qa' / 'lanceur.log'
@@ -53,6 +55,7 @@ PLACES = [
     ('Catacombes (entrée)', ['--scene', 'comb']),
     ('Catacombes (salle de la statue)', ['--scene', 'combn']),
     ('Mines (entrée)', ['--scene', 'mine']),
+    *((name, ['--scene', scene]) for scene, _, name in SUITE),
 ]
 WEATHERS = [
     ('Au hasard (comme en jeu)', 'hasard'), ('Beau temps', 'beau-temps'), ('Voilé', 'voile'),

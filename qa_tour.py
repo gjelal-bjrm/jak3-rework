@@ -17,7 +17,9 @@ def places():
     out = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and node.targets[0].id == 'PLACES':
-            for label, args in ast.literal_eval(node.value):
+            from lieux_suite import SUITE
+            fixed = [ast.literal_eval(e) for e in node.value.elts if not isinstance(e, ast.Starred)]
+            for label, args in fixed + [(n, ['--scene', s]) for s, _, n in SUITE]:
                 key = 'plage' if '--viewpoint' in args else args[args.index('--scene') + 1]
                 out[key] = (label, args)
     return out

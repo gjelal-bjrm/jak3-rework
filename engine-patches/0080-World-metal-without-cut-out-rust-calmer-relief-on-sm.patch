@@ -1,0 +1,235 @@
+From 5a4028f1cfc6cb5d14995d7f4d2a1d58320a2c12 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:51:28 +0100
+Subject: [PATCH] World metal without cut-out rust, calmer relief on small
+ patterns (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../background/PalaceMaterials.h              |   8 +-
+ .../background/WorldMaterials.inc             | 134 +++++++++---------
+ .../opengl_renderer/shaders/rock_world.glsl   |  25 +++-
+ 3 files changed, 91 insertions(+), 76 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 0fecc4fb..25f779b7 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -183,11 +183,11 @@ class PalaceMaterials {
+             {.35f, 1.0f, .35f, .25f, .30f, .20f, 2.8f, 1.0f, 0.f, 0.f, 0.f, 0.f},     //  5 roche de mine
+             {.00f, .00f, 1.0f, .00f, 1.3f, .00f, 1.4f, .30f, 0.f, 0.f, 0.f, 0.f},     //  6 dallage, briques dessinees
+             {.60f, .40f, .80f, .60f, 1.0f, .00f, 1.8f, .40f, 0.f, 0.f, 0.f, 0.f},     //  7 concretions, coulees de calcaire
+-            {.00f, .00f, 1.0f, .00f, 1.0f, .00f, 1.0f, .00f, 1.f, .7f, 1.f, .22f},    //  8 metal peint
+-            {.00f, .00f, 1.0f, .00f, 1.0f, .00f, 1.0f, .00f, 1.f, .3f, 1.f, .48f},    //  9 metal rouille
+-            {.00f, .00f, 1.0f, .00f, .9f, .00f, 1.0f, .00f, 1.f, 1.f, .45f, .04f},    // 10 metal propre (Haven, usine)
++            {.00f, .00f, 1.0f, .00f, .60f, .00f, 1.0f, .00f, 1.f, .7f, .7f, .10f},    //  8 metal peint
++            {.00f, .00f, 1.0f, .00f, .75f, .00f, 1.0f, .00f, 1.f, .4f, 1.f, .50f},    //  9 metal rouille
++            {.00f, .00f, 1.0f, .00f, .55f, .00f, 1.0f, .00f, 1.f, 1.f, .35f, .00f},    // 10 metal propre (Haven, usine)
+             {.00f, .06f, 1.0f, .00f, 1.1f, .00f, 1.6f, .10f, 0.f, .5f, 0.f, 0.f},     // 11 metal precurseur, pierre polie
+-            {.00f, .10f, .85f, .05f, .8f, .00f, 2.6f, .55f, 0.f, 0.f, 0.f, 0.f},      // 12 beton
++            {.00f, .06f, .90f, .00f, .55f, .00f, 2.6f, .35f, 0.f, 0.f, 0.f, 0.f},      // 12 beton
+             {.00f, .00f, 1.0f, .00f, 1.0f, .00f, 1.0f, .00f, 0.f, 0.f, 0.f, 0.f},     // 13 bois, corde, tissu dessines
+             {.00f, .10f, 1.0f, .50f, 1.2f, .00f, 1.2f, .00f, 0.f, .4f, 0.f, 0.f},     // 14 organique
+             {.00f, .00f, 1.0f, .00f, .6f, .00f, 1.0f, .00f, 0.f, 0.f, 0.f, 0.f}};     // 15 dessin seul, grain leger
+diff --git a/game/graphics/opengl_renderer/background/WorldMaterials.inc b/game/graphics/opengl_renderer/background/WorldMaterials.inc
+index dd76f63c..b3a7c1ab 100644
+--- a/game/graphics/opengl_renderer/background/WorldMaterials.inc
++++ b/game/graphics/opengl_renderer/background/WorldMaterials.inc
+@@ -284,7 +284,7 @@
+ {"citywide-stadium-lightpost-base-02", 8},
+ {"citywide-stadium-lightpost-end", 8},
+ {"citywide-stadium-lightpost-end-02", 8},
+-{"citywide-wall-boltedmetal", 9},
++{"citywide-wall-boltedmetal", 8},
+ {"citywide-wall-brown-strip", 12},
+ {"citywide-wall-frame", 8},
+ {"citywide-wall-grey", 8},
+@@ -544,74 +544,74 @@
+ {"hip-gun-magport", 8},
+ {"hip-gun-main", 8},
+ {"hip-gun-pump", 8},
+-{"hip-tamblit01", 9},
+-{"hip-tblack-trim01", 9},
+-{"hip-tbluecup", 9},
+-{"hip-tbluelit01", 9},
+-{"hip-tbooth01", 9},
+-{"hip-tbooth02", 9},
+-{"hip-tcounter01", 9},
+-{"hip-tcounter02", 9},
+-{"hip-tcounter03", 9},
+-{"hip-tcounter04", 9},
+-{"hip-temp-02", 9},
+-{"hip-tgreen-try01", 9},
+-{"hip-tgreendark01", 9},
+-{"hip-tgreenlite01", 9},
+-{"hip-tgreenmed01", 9},
+-{"hip-tgreenmetal01", 9},
+-{"hip-tlogorag01", 9},
+-{"hip-tmetbooth01", 9},
+-{"hip-tmetfloor-vent04", 9},
+-{"hip-tmetfloor01", 9},
+-{"hip-tmetfloor02", 9},
+-{"hip-tmetfloor03", 9},
+-{"hip-tmetfloor04", 9},
+-{"hip-tmetfloor06", 9},
+-{"hip-tmetfloor08", 9},
+-{"hip-tmetfloor11", 9},
+-{"hip-tmetfloor12", 9},
+-{"hip-tmetfloor13", 9},
+-{"hip-tpillerpaint01", 9},
+-{"hip-tpillerpaint02", 9},
+-{"hip-tpillerpaint03", 9},
+-{"hip-tpillerpaint04", 9},
+-{"hip-tpillerpaint05", 9},
+-{"hip-tpillerpaint06", 9},
+-{"hip-tpinup02", 9},
+-{"hip-tred-check01", 9},
+-{"hip-tred-check02", 9},
+-{"hip-tred-check05", 9},
+-{"hip-tred-check06", 9},
+-{"hip-tred-check07", 9},
+-{"hip-tred-check08", 9},
+-{"hip-tred-check09", 9},
+-{"hip-tred-check10", 9},
+-{"hip-tred-check11", 9},
+-{"hip-tred-check12", 9},
+-{"hip-tred-step01", 9},
+-{"hip-tred-step02", 9},
+-{"hip-tred-step03", 9},
+-{"hip-tred-step04", 9},
+-{"hip-tred-step05", 9},
+-{"hip-tred-step06", 9},
+-{"hip-tred-steptrim01", 9},
+-{"hip-tred-trim01", 9},
+-{"hip-tred-trim02", 9},
+-{"hip-tred-trim03", 9},
+-{"hip-treddark01", 9},
+-{"hip-tredlite01", 9},
+-{"hip-tredmed01", 9},
+-{"hip-tredmetal03", 9},
+-{"hip-tredmetal04", 9},
+-{"hip-tredmetal09", 9},
+-{"hip-troofmetal01", 9},
++{"hip-tamblit01", 8},
++{"hip-tblack-trim01", 8},
++{"hip-tbluecup", 8},
++{"hip-tbluelit01", 8},
++{"hip-tbooth01", 8},
++{"hip-tbooth02", 8},
++{"hip-tcounter01", 8},
++{"hip-tcounter02", 8},
++{"hip-tcounter03", 8},
++{"hip-tcounter04", 8},
++{"hip-temp-02", 8},
++{"hip-tgreen-try01", 8},
++{"hip-tgreendark01", 8},
++{"hip-tgreenlite01", 8},
++{"hip-tgreenmed01", 8},
++{"hip-tgreenmetal01", 8},
++{"hip-tlogorag01", 8},
++{"hip-tmetbooth01", 8},
++{"hip-tmetfloor-vent04", 12},
++{"hip-tmetfloor01", 12},
++{"hip-tmetfloor02", 12},
++{"hip-tmetfloor03", 12},
++{"hip-tmetfloor04", 12},
++{"hip-tmetfloor06", 12},
++{"hip-tmetfloor08", 12},
++{"hip-tmetfloor11", 12},
++{"hip-tmetfloor12", 12},
++{"hip-tmetfloor13", 12},
++{"hip-tpillerpaint01", 8},
++{"hip-tpillerpaint02", 8},
++{"hip-tpillerpaint03", 8},
++{"hip-tpillerpaint04", 8},
++{"hip-tpillerpaint05", 8},
++{"hip-tpillerpaint06", 8},
++{"hip-tpinup02", 8},
++{"hip-tred-check01", 8},
++{"hip-tred-check02", 8},
++{"hip-tred-check05", 8},
++{"hip-tred-check06", 8},
++{"hip-tred-check07", 8},
++{"hip-tred-check08", 8},
++{"hip-tred-check09", 8},
++{"hip-tred-check10", 8},
++{"hip-tred-check11", 8},
++{"hip-tred-check12", 8},
++{"hip-tred-step01", 8},
++{"hip-tred-step02", 8},
++{"hip-tred-step03", 8},
++{"hip-tred-step04", 8},
++{"hip-tred-step05", 8},
++{"hip-tred-step06", 8},
++{"hip-tred-steptrim01", 8},
++{"hip-tred-trim01", 8},
++{"hip-tred-trim02", 8},
++{"hip-tred-trim03", 8},
++{"hip-treddark01", 8},
++{"hip-tredlite01", 8},
++{"hip-tredmed01", 8},
++{"hip-tredmetal03", 8},
++{"hip-tredmetal04", 8},
++{"hip-tredmetal09", 8},
++{"hip-troofmetal01", 8},
+ {"hip-twood01", 13},
+ {"hip-twood02", 13},
+-{"hip-tyellmetal01", 9},
+-{"hip-tyellmetal02", 9},
+-{"hip-tyellmetal03", 9},
+-{"hip-tyellmetal04", 9},
++{"hip-tyellmetal01", 8},
++{"hip-tyellmetal02", 8},
++{"hip-tyellmetal03", 8},
++{"hip-tyellmetal04", 8},
+ {"hip-tyellwall01", 12},
+ {"hip-tyellwall02", 12},
+ {"hip-tyellwall03", 12},
+diff --git a/game/graphics/opengl_renderer/shaders/rock_world.glsl b/game/graphics/opengl_renderer/shaders/rock_world.glsl
+index 4d653fc5..3e923795 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_world.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_world.glsl
+@@ -62,6 +62,21 @@ vec3 rwPlane(vec2 p, float px, float up, out vec2 slope) {
+   c *= mix(vec3(1.), vec3(1.22, 1.17, 1.06), smoothstep(.20, .60, gNoise(vec2(p.x * .9, p.y * .16) + 77.) + .3 * snz(p, 4., px)) * (1. - up) * .55 * rock_look.x);
+   return c * mix(1., .46, crack);
+ }
++// metal : tole peinte ou brute. Pas de panneaux inventes (le dessin d'origine a deja les siens) ; la rouille part des creux du dessin
++// et en coulures sur les murs, dans la teinte de la tole, sans taches decoupees.
++vec3 rwMetal(vec2 p, float px, vec3 paint, float up, float hollow, out vec2 slope, out float rust) {
++  float e = max(.008, px * .85), g = gNoise(p * 1.1 + 21.) * .010 + snz(p, 3.7, px) * .0028 + snz(p, 38., px) * .0006;
++  slope = clamp(vec2(gNoise((p + vec2(e, 0.)) * 1.1 + 21.) * .010 + snz(p + vec2(e, 0.), 3.7, px) * .0028 + snz(p + vec2(e, 0.), 38., px) * .0006 - g,
++                     gNoise((p + vec2(0., e)) * 1.1 + 21.) * .010 + snz(p + vec2(0., e), 3.7, px) * .0028 + snz(p + vec2(0., e), 38., px) * .0006 - g) / e, -.5, .5);
++  float m = gNoise(p * .45 + 4.) * .55 + gNoise(p * 1.5 + 11.) * .30 + snz(p, 5.3, px) * .20 + snz(p, 14., px) * .12 + snz(p, 37., px) * .06, th = mix(.95, .30, metal_rust);
++  rust = smoothstep(th - .16, th + .22, m + hollow * .55) * smoothstep(.02, .30, metal_rust) * mix(1., .45, up);
++  float run = smoothstep(.20, .85, gNoise(vec2(p.x * 2.3, p.y * .22) + 7.) * .7 + snz(vec2(p.x, p.y * .06), 9., px) * .35) * (1. - up);
++  vec3 c = paint * (1. + .10 * gNoise(p * .4 + 2.) + .05 * snz(p, 6., px) + .05 * snz(p, 60., px) + .04 * snz(p, 150., px));
++  c = mix(c, c * vec3(.80, .68, .56), run * (.25 + .6 * metal_rust));
++  float scr = smoothstep(.60, .78, snz(vec2(p.x * .22 + p.y * .9, p.y * .22 - p.x * .9) * vec2(1., .12), 26., px)); c *= 1. + .16 * scr * (1. - rust);
++  float L = dot(paint, vec3(.3, .59, .11)); vec3 ox = mix(vec3(1.02, .72, .50), vec3(1.42, .84, .50), smoothstep(-.5, .6, snz(p, 7., px) * .6 + snz(p, 23., px) * .5)) * L * .85;
++  return mix(c, ox, rust * .72);
++}
+ vec3 worldRock(vec3 light, vec3 P, vec3 N, vec2 uv) {
+   vec3 d1 = dFdx(eye_rel), d2 = dFdy(eye_rel); vec2 u1 = dFdx(uv), u2 = dFdy(uv); float px = max(length(d1), length(d2));
+   vec3 V = normalize(shadow_eye - P), n0 = dot(N, V) < 0. ? -N : N, a = abs(n0), k = vec3(0.), g = vec3(0.); vec2 s;
+@@ -86,13 +101,13 @@ vec3 worldRock(vec3 light, vec3 P, vec3 N, vec2 uv) {
+     vec3 pu = (d1 * u2.y - d2 * u1.y) / det, pv = (d2 * u1.x - d1 * u2.x) / det; float lu = length(pu), lv = length(pv);
+     const vec3 Y = vec3(.3, .59, .11); float e = 1.2 / exp2(want), h = dot(draw, Y), L0 = floor(lod + .5), fade = 1. - smoothstep(.2, 1.2, textureQueryLod(tex_T0, uv).x - lod + .5);
+     vec2 dh = vec2(dot(rwTexel(uv + vec2(e, 0.), L0), Y) - h, dot(rwTexel(uv + vec2(0., e), L0), Y) - h) / e / max(dot(mean, Y), .08);
+-    if (lu > .05 && lv > .05) g += clamp(pu / lu * dh.x / lu * .13 + pv / lv * dh.y / lv * .13, vec3(-.9), vec3(.9)) * rock_look2.x * fade;
++    if (lu > .05 && lv > .05) g += clamp(pu / lu * dh.x / max(lu, 2.6) * .13 + pv / lv * dh.y / max(lv, 2.6) * .13, vec3(-.9), vec3(.9)) * rock_look2.x * fade;
+   }
+-  float rust = 0.;
++  float rust = 0., hollow = clamp(dot(blur - draw, vec3(.33)) / max(dot(mean, vec3(.33)), .06), 0., 1.);
+   if (rock_look3.x > 0.) {       // metal : peinture, rouille, rayures ; le dessin (rivets, panneaux) reste celui d'origine
+-    if (a.y > .72) { k = metalPlane(P.xz, px, base, s, rust); g += vec3(s.x, 0., s.y) * rock_look3.z; }
+-    else if (a.x * a.x > .5 * (a.x * a.x + a.z * a.z)) { k = metalPlane(P.zy, px, base, s, rust); g += vec3(0., s.y, s.x) * rock_look3.z; }
+-    else { k = metalPlane(P.xy + vec2(37., 0.), px, base, s, rust); g += vec3(s.x, s.y, 0.) * rock_look3.z; }
++    if (a.y > .72) { k = rwMetal(P.xz, px, base, 1., hollow, s, rust); g += vec3(s.x, 0., s.y) * rock_look3.z; }
++    else if (a.x * a.x > .5 * (a.x * a.x + a.z * a.z)) { k = rwMetal(P.zy, px, base, 0., hollow, s, rust); g += vec3(0., s.y, s.x) * rock_look3.z; }
++    else { k = rwMetal(P.xy + vec2(37., 0.), px, base, 0., hollow, s, rust); g += vec3(s.x, s.y, 0.) * rock_look3.z; }
+     base = vec3(1.);
+   }
+   vec3 c = base * k, n = normalize(n0 - (g - n0 * dot(g, n0)));
+-- 
+2.54.0.windows.1
+
