@@ -39,7 +39,7 @@ GEOMETRY = {
     'wasstadc': {'base': AO / 'wasstadc-before-textures.fr3', 'patches': []},
 }
 # niveaux ou les textures neuves de la geometrie comptent dans l'empreinte (redessinees souvent)
-OWN_TEXTURES = {'wascitya', 'wascityb'}
+OWN_TEXTURES = {'wascitya', 'wascityb', 'wasdoors'} | {f'desert{c}' for c in 'abcdefgh'}
 # patchs de geometrie ajoutes par les chantiers suivants (ville, desert...) : fichier registre
 REGISTRY = HERE / 'geometry.json'
 

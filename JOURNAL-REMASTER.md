@@ -600,15 +600,15 @@ dans `qa/memoire-log.txt`.
 
 Même méthode que pour la ville : vraies matières recréées, jugées en taille réelle, de près, de loin, de jour et de nuit.
 
-- [ ] Désert : sable et raccords, dessus de falaises, plage, boue
-- [ ] Désert : montagnes et rochers (toutes les zones), rochers bas et cailloux
-- [ ] Désert : végétation (herbes, cactus, palmiers, pins, buissons, roseaux)
-- [ ] Désert : constructions (corral, ponts, ruines, temple, totems, métaux, maison des maraudeurs)
+- [x] Désert : sable et raccords, dessus de falaises, plage, boue
+- [x] Désert : montagnes et rochers (toutes les zones), rochers bas et cailloux
+- [x] Désert : végétation (herbes, cactus, palmiers, pins, buissons, roseaux)
+- [x] Désert : constructions (corral, ponts, ruines, temple, totems, métaux, maison des maraudeurs)
 - [x] Spargus : végétation et feuillages (palmiers, cactus, arbustes, fleurs) ; reste le palais
 - [ ] TOUTE la végétation, partout : herbe, fleurs, cactus, arbres, et les petites plantes ou fleurs accrochées aux maisons
 - [x] Garage du désert : murs, sol, porte, rail, objets
 - [x] Garage du désert : véhicules (tous)
-- [ ] Ciel : petits nuages flous du beau temps
+- [x] Ciel : petits nuages flous du beau temps
 
 ### 39. Désert : sable d'un seul tenant et montagnes en grès (24/12)
 
@@ -651,3 +651,21 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
   tourne : **à relancer après chaque démarrage du PC, avant toute construction**, et vérifier `PROTEGE` dans `qa/garde-memoire.txt`.
   Avec lui : trois constructions identiques sur trois. Vraie réparation : trouver et remplacer la barrette.
 - Construction (`remaster-build/build.py`) : géométrie gardée en cache, textures à part, deux niveaux à la fois.
+
+### 42. Désert : constructions, feux, argile et roseaux (25/12)
+
+- **Constructions** : ruines (enduit bleu passé et chaux dorée tombant sur la brique), temple et totems (pierres de taille,
+  1,7 et 2,9 fois les moellons de la ville), grottes, ponts et camp des maraudeurs (planches de 72 cm avec clous et jours),
+  tôles et torches (métal peint rouillé). Tout est calculé dans le monde, sans image répétée. Table : `PalaceMaterials.h`.
+- **Feux** : 363 feux fixes (désert, temple) dessinaient l'image « explosion-nebula » avec un halo qui naissait et mourait
+  toutes les 0,2 s (éblouissant et clignotant). Remplacés par ModernFire : table `WorldFireSources.inc`, faite par
+  `fire-v1/world_fires.py` ; rayons mesurés sur les vasques. Un feu ne brûle que si le jeu dessine encore le sien. De jour la
+  flamme masque le fond (avant : blanche sur le sable) ; dans les grottes et le temple elle éclaire comme la nuit.
+  Reste à faire : feux de Haven (barils, décombres), qui n'ont pas la même forme.
+- **Argile sèche** (matière 6) à la place des flaques orange « camouflage » de la zone B.
+- **Végétation** : palmiers éventail, roseaux à massettes, pieds des troncs enterrés. **Pierres rouges** de la zone B refaites.
+- **Sable** : ombre neutre (l'ancienne, rose, faisait des bandes mauves) ; fin liseré noir des rives supprimé (mer et rivières).
+- Nouveau lieu du lanceur : **zone F (camp des maraudeurs)**. Charge mesurée à la rivière (zone D) : 7,2 ms par image.
+- Plantage : la version **originale** (exécutable officiel v0.3.6) quitte en c0000005 quand on pilote la caméra libre en zone H,
+  2 fois sur 2. Un plantage du **remaster** a été noté à 02:44, avant le garde-mémoire ; cause non lue (moteur recompilé depuis).
+- Vu en passant, à reprendre : palais, voile clair vertical à bord net à droite du trône ; murs « camouflage » du temple.

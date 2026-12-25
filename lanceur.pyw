@@ -38,6 +38,7 @@ PLACES = [
     ('Désert : zone D (grande plaine, mer)', ['--scene', 'desd']),
     ('Désert : zone E (oasis, palmiers)', ['--scene', 'dese']),
     ('Désert : zone G (ruines)', ['--scene', 'desg']),
+    ('Désert : zone F (camp des maraudeurs)', ['--scene', 'desf']),
     ('Désert : zone H (plage, totems)', ['--scene', 'desh']),
     ('Désert : grande cascade et rivière', ['--scene', 'cascade']),
     ('Temple : grand puits aux plateformes', ['--scene', 'puits']),

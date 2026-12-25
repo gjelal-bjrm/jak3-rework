@@ -169,3 +169,6 @@ materials-v2/*/*-surfaces.json
 
 /remaster-build/geo/
 /city-remaster/environment/stones-v3/*patch*.json
+/desert-remaster/stones-v3/*patch*.json
+/desert-remaster/plants-v3/*patch*.json
+/desert-remaster/plants-v3/*.rgba

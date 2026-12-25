@@ -12,7 +12,7 @@ u = np.linspace(0, 1, W)[None, :]
 # deuxieme brin : touffes rousses de Spargus (argument « roux »)
 import sys
 ROUX = 'roux' in sys.argv; NAME = 'grass-blade-roux' if ROUX else 'grass-blade'
-tip = np.array([188, 170, 112]); mid = np.array([146, 124, 76]); base = np.array([112, 90, 54])
+tip = np.array([200, 187, 148]); mid = np.array([156, 140, 102]); base = np.array([110, 96, 68])
 if ROUX: tip = np.array([214, 172, 104]); mid = np.array([186, 126, 66]); base = np.array([116, 78, 46])
 col = np.where(v[..., None] < .5, tip + (mid - tip) * (v[..., None] / .5), mid + (base - mid) * ((v[..., None] - .5) / .5))
 col = np.broadcast_to(col, (H, W, 3)).copy()

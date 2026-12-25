@@ -27,7 +27,9 @@
   "patches": [
    "desert-remaster/rocks/desertb-rocks-patch.json",
    "desert-remaster/palms/desertb-palms-patch.json",
-   "desert-remaster/plants/desertb-grass-patch.json"
+   "desert-remaster/plants/desertb-grass-patch.json",
+   "desert-remaster/plants-v3/desertb-plants-patch.json",
+   "desert-remaster/stones-v3/desertb-stones-patch.json"
   ]
  },
  "desert": {
@@ -57,7 +59,8 @@
   "base": "desert-remaster/rocks/desertd-before-rocks.fr3",
   "patches": [
    "desert-remaster/rocks/desertd-rocks-patch.json",
-   "desert-remaster/plants/desertd-grass-patch.json"
+   "desert-remaster/plants/desertd-grass-patch.json",
+   "desert-remaster/plants-v3/desertd-plants-patch.json"
   ]
  },
  "deserte": {
@@ -65,7 +68,8 @@
   "patches": [
    "desert-remaster/rocks/deserte-rocks-patch.json",
    "desert-remaster/palms/deserte-palms-patch.json",
-   "desert-remaster/plants/deserte-grass-patch.json"
+   "desert-remaster/plants/deserte-grass-patch.json",
+   "desert-remaster/plants-v3/deserte-plants-patch.json"
   ]
  },
  "deserth": {
@@ -73,7 +77,8 @@
   "patches": [
    "desert-remaster/rocks/deserth-rocks-patch.json",
    "desert-remaster/palms/deserth-palms-patch.json",
-   "desert-remaster/plants/deserth-grass-patch.json"
+   "desert-remaster/plants/deserth-grass-patch.json",
+   "desert-remaster/plants-v3/deserth-plants-patch.json"
   ]
  },
  "desertf": {

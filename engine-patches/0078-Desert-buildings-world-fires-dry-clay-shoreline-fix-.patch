@@ -1,0 +1,1003 @@
+From 30a14f19bc0dd6b0d1ab29dbc6dd773b1a8e8ffe Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 06:02:23 +0100
+Subject: [PATCH] Desert buildings, world fires, dry clay, shoreline fix
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/FireField.h     |  37 ++
+ game/graphics/opengl_renderer/ModernFire.h    |  32 +-
+ .../opengl_renderer/WorldFireSources.inc      | 366 ++++++++++++++++++
+ .../background/PalaceMaterials.h              |  42 +-
+ .../opengl_renderer/shaders/hfrag.frag        |   4 +-
+ .../shaders/modern_clouds.frag                |   6 +-
+ .../opengl_renderer/shaders/modern_fire.frag  |   7 +-
+ .../shaders/modern_fire_light.frag            |   7 +-
+ .../shaders/modern_ocean_surface.frag         |   3 +
+ .../opengl_renderer/shaders/rock_desert.glsl  |  54 ++-
+ .../opengl_renderer/shaders/stone_city.glsl   |  38 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   1 +
+ .../opengl_renderer/sprite/Sprite3.cpp        |  21 +
+ .../opengl_renderer/sprite/Sprite3_Glow.cpp   |   8 +-
+ 14 files changed, 589 insertions(+), 37 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/WorldFireSources.inc
+
+diff --git a/game/graphics/opengl_renderer/FireField.h b/game/graphics/opengl_renderer/FireField.h
+index 48daed12..4031ce25 100644
+--- a/game/graphics/opengl_renderer/FireField.h
++++ b/game/graphics/opengl_renderer/FireField.h
+@@ -1,6 +1,10 @@
+ #pragma once
++#include <array>
++#include <cmath>
++#include <iterator>
+ #include <mutex>
+ #include <string>
++#include <unordered_map>
+ #include <vector>
+ #include "common/common_types.h"
+ 
+@@ -47,4 +51,37 @@ inline bool replaced(const Particle& p) {
+ inline bool matches(const std::string& name) {
+   return name.size() >= 8 && name.compare(name.size() - 8, 8, "/flame01") == 0;
+ }
++// Feux fixes du desert, du temple et de Haven : leurs flammes natives utilisent l'image « explosion-nebula », avec un
++// halo (« glow ») et des braises (« glow-hotdot »). Un feu de la table brule tant que le jeu dessine ses flammes :
++// une vasque eteinte par l'histoire reste eteinte.
++#include "WorldFireSources.inc"
++inline std::array<bool, std::size(kWorldFires)> world_seen{};
++inline int world_kind(const std::string& name) {      // 0 : rien, 1 : flamme, 2 : halo ou braises
++  auto ends = [&](const char* s, size_t n) { return name.size() >= n && name.compare(name.size() - n, n, s) == 0; };
++  if (ends("/explosion-nebula", 17)) return 1;
++  return ends("/glow", 5) || ends("/glow-hotdot", 12) ? 2 : 0;
++}
++inline bool world_claim(const Particle& p, int kind) {
++  static const auto grid = [] {
++    std::unordered_map<long long, std::vector<int>> g;
++    for (int i = 0; i < int(std::size(kWorldFires)); i++) {
++      const float reach = kWorldFires[i][3] * 1.8f + 1.5f;
++      for (int cx = int(std::floor((kWorldFires[i][0] - reach) / 32.f)); cx <= int(std::floor((kWorldFires[i][0] + reach) / 32.f)); cx++)
++        for (int cz = int(std::floor((kWorldFires[i][2] - reach) / 32.f)); cz <= int(std::floor((kWorldFires[i][2] + reach) / 32.f)); cz++)
++          g[cx * 1000003LL + cz].push_back(i);
++    }
++    return g;
++  }();
++  const auto it = grid.find((long long)std::floor(p.x / 32.f) * 1000003LL + (long long)std::floor(p.z / 32.f));
++  if (it == grid.end()) return false;
++  bool claimed = false;
++  for (int i : it->second) {
++    const auto* f = kWorldFires[i];
++    const float dx = p.x - f[0], dz = p.z - f[2], reach = f[3] * 1.8f + 1.5f;
++    if (dx * dx + dz * dz > reach * reach || p.y < f[1] - 1.5f || p.y > f[1] + f[4] * 2.2f + 3.f) continue;
++    if (kind == 1) world_seen[i] = true;
++    claimed = true;
++  }
++  return claimed;
++}
+ }  // namespace FireField
+diff --git a/game/graphics/opengl_renderer/ModernFire.h b/game/graphics/opengl_renderer/ModernFire.h
+index 8ffae8e9..376bb258 100644
+--- a/game/graphics/opengl_renderer/ModernFire.h
++++ b/game/graphics/opengl_renderer/ModernFire.h
+@@ -37,6 +37,7 @@ class ModernFire {
+  public:
+   struct Source {
+     float x, y, z, r, h, seed, strength;
++    float dark = 0.f;   // 1 : lieu sombre meme en plein jour (grotte, temple) : la flamme y eclaire comme la nuit
+   };
+ 
+   ~ModernFire() { if (m_vao) glDeleteVertexArrays(1, &m_vao); }
+@@ -79,7 +80,7 @@ class ModernFire {
+     std::vector<float> pos(4 * n), info(4 * n);
+     for (int i = 0; i < n; i++) {
+       pos[4 * i] = sources[i].x; pos[4 * i + 1] = sources[i].y; pos[4 * i + 2] = sources[i].z; pos[4 * i + 3] = sources[i].r;
+-      info[4 * i] = sources[i].h; info[4 * i + 1] = sources[i].seed; info[4 * i + 2] = sources[i].strength; info[4 * i + 3] = 0;
++      info[4 * i] = sources[i].h; info[4 * i + 1] = sources[i].seed; info[4 * i + 2] = sources[i].strength; info[4 * i + 3] = sources[i].dark;
+     }
+     float negated[16], inv_camera[16];
+     for (int i = 0; i < 16; i++) negated[i] = -state->prototype_camera[i];
+@@ -95,18 +96,20 @@ class ModernFire {
+       glUniform4fv(glGetUniformLocation(id, "fire_info"), count, info.data());
+       glUniform1f(glGetUniformLocation(id, "viewport_height"), float(state->render_fb_h));
+       glUniformMatrix4fv(glGetUniformLocation(id, "fire_inv_camera"), 1, GL_FALSE, inv_camera);
++      { std::lock_guard<std::mutex> guard(WeatherLook::mutex); glUniform1f(glGetUniformLocation(id, "fire_day"), WeatherLook::day); }
+       m_scene.bind(state, id);
+     };
+     // 1. lumiere et air chaud (remplace l'image : lit la copie de la scene)
+     bind(*m_light, std::min(n, 12));
+     glDrawArrays(GL_TRIANGLES, 0, 3);
+-    // 2. flammes (additives, cachees par le decor)
++    // 2. flammes (cachees par le decor) : elles masquent en partie le fond, surtout de jour (sinon blanches sur le sable)
+     bind(*m_flames, n);
+-    glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
++    glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_GEQUAL);
+     glDrawArraysInstanced(GL_TRIANGLES, 0, 6, n * 3);
+     // 3. etincelles
+     bind(*m_sparks, n);
++    glBlendFunc(GL_ONE, GL_ONE);
+     glEnable(GL_PROGRAM_POINT_SIZE);
+     glDrawArrays(GL_POINTS, 0, n * kSparks);
+ 
+@@ -287,6 +290,27 @@ class ModernFire {
+       for (const auto& c : CityFireSources::snapshot(regions, state->camera_pos.data()))
+         out.push_back({c.position[0], c.position[1] - .3f, c.position[2], c.position[3] * .6f, c.height * .8f, c.seed, 1.f});
+     }
++    // Desert, temple, Haven : vasques de la table, allumees tant que le jeu y dessine ses flammes.
++    for (size_t i = 0; i < std::size(FireField::kWorldFires); i++) {
++      auto& w = m_world[i]; const auto* f = FireField::kWorldFires[i];
++      const float gap = now - w.last; w.last = now;
++      if (FireField::world_seen[i]) { w.seen = now; FireField::world_seen[i] = false; }
++      w.strength = std::clamp(w.strength + (now - w.seen < .4f ? 1.f : -1.f) * std::min(gap, .1f) / .5f, 0.f, 1.f);
++      if (w.strength <= .01f) continue;
++      const float R = f[3], H = f[4], seed = 3.f + float(i % 97) * 1.37f;
++      const float dx = f[0] - state->camera_pos[0] / 4096.f, dz = f[2] - state->camera_pos[2] / 4096.f;
++      // grande vasque : langue centrale et couronne ; de loin, ou petite torche : une seule flamme
++      const float near_ring = std::clamp((110.f + R * 25.f - std::hypot(dx, dz)) / 30.f, 0.f, 1.f) * float(R > .8f);
++      out.push_back({f[0], f[1], f[2], R * (.95f - .40f * near_ring), H, seed, w.strength, f[5]});
++      if (near_ring <= .01f) continue;
++      const int ring = R > 1.5f ? 6 : 3;
++      for (int k = 0; k < ring; k++) {
++        const float a = seed + 6.2831853f * float(k) / float(ring);
++        const float h = H * (.50f + .22f * std::abs(std::sin(seed * 3.1f + float(k) * 1.7f)));
++        out.push_back({f[0] + std::cos(a) * R * .55f, f[1], f[2] + std::sin(a) * R * .55f, R * .36f, h * (.4f + .6f * near_ring),
++                       seed + float(k) * 1.31f, w.strength * near_ring, f[5]});
++      }
++    }
+     // Foyers fixes (palais, ville, arene) : toujours dessines, a toute distance, car leurs flammes natives sont
+     // masquees partout. Les foyers suivis n'existent que la ou le jeu dessine des flammes (deja limites).
+     for (const auto& t : m_tracked)
+@@ -300,5 +324,7 @@ class ModernFire {
+   GLuint m_vao = 0;
+   u64 m_render_frame = UINT64_MAX;
+   std::vector<Tracked> m_tracked;
++  struct WorldFire { float seen = -100.f, last = 0.f, strength = 0.f; };
++  std::array<WorldFire, std::size(FireField::kWorldFires)> m_world{};
+   int m_logged = 0;
+ };
+diff --git a/game/graphics/opengl_renderer/WorldFireSources.inc b/game/graphics/opengl_renderer/WorldFireSources.inc
+new file mode 100644
+index 00000000..5dd000a3
+--- /dev/null
++++ b/game/graphics/opengl_renderer/WorldFireSources.inc
+@@ -0,0 +1,366 @@
++// genere par fire-v1/world_fires.py : x, y (base), z, rayon, hauteur (m), 1 = lieu sombre (grotte, temple)
++inline constexpr float kWorldFires[][6] = {
++  {1203.88f, 41.55f, 3060.18f, 3.20f, 7.50f, 0.f},
++  {1231.13f, 54.98f, 3346.14f, 3.20f, 7.50f, 0.f},
++  {1263.08f, 49.42f, 2869.14f, 3.20f, 7.50f, 0.f},
++  {1333.89f, 36.95f, 3365.01f, 3.20f, 7.50f, 0.f},
++  {1344.00f, 100.36f, 2408.00f, 3.20f, 7.50f, 0.f},
++  {1394.84f, 45.64f, 3140.31f, 3.20f, 7.50f, 0.f},
++  {1411.82f, 43.85f, 3057.72f, 3.20f, 7.50f, 0.f},
++  {1448.17f, 40.51f, 3464.09f, 3.20f, 7.50f, 0.f},
++  {1451.49f, 43.85f, 3095.53f, 3.20f, 7.50f, 0.f},
++  {1467.87f, 39.44f, 3005.50f, 0.65f, 2.60f, 0.f},
++  {1473.44f, 39.26f, 3423.36f, 3.20f, 7.50f, 0.f},
++  {1480.94f, 41.85f, 2978.38f, 0.65f, 2.60f, 0.f},
++  {1486.88f, 39.39f, 2943.57f, 0.65f, 2.60f, 0.f},
++  {1487.46f, 39.44f, 3026.58f, 0.65f, 2.60f, 0.f},
++  {1503.39f, 39.43f, 2928.03f, 0.65f, 2.60f, 0.f},
++  {1515.05f, 39.36f, 3017.29f, 0.65f, 2.60f, 0.f},
++  {1527.31f, 41.82f, 2924.79f, 0.65f, 2.60f, 0.f},
++  {1548.00f, 47.43f, 2605.25f, 3.20f, 7.50f, 0.f},
++  {1550.97f, 39.61f, 3012.89f, 0.65f, 2.60f, 0.f},
++  {1567.77f, 39.67f, 2997.39f, 0.65f, 2.60f, 0.f},
++  {1568.65f, 38.21f, 2945.03f, 0.65f, 2.60f, 0.f},
++  {1569.42f, 43.46f, 3320.49f, 3.20f, 7.50f, 0.f},
++  {1571.88f, 43.46f, 3258.95f, 3.20f, 7.50f, 0.f},
++  {1575.53f, 34.77f, 2973.58f, 0.65f, 2.60f, 0.f},
++  {1607.21f, 42.67f, 3486.95f, 3.20f, 7.50f, 0.f},
++  {1647.03f, 71.82f, 2305.57f, 3.20f, 7.50f, 0.f},
++  {1710.51f, 44.70f, 1957.77f, 1.05f, 3.60f, 1.f},
++  {1733.01f, 51.49f, 2606.59f, 3.20f, 7.50f, 0.f},
++  {1733.01f, 51.49f, 2663.49f, 3.20f, 7.50f, 0.f},
++  {1757.18f, 34.11f, 3336.72f, 3.20f, 7.50f, 0.f},
++  {1757.42f, 38.38f, 3288.51f, 3.20f, 7.50f, 0.f},
++  {1775.12f, 44.70f, 2023.08f, 1.05f, 3.60f, 1.f},
++  {1841.37f, 44.70f, 1982.77f, 1.05f, 3.60f, 1.f},
++  {1845.40f, 111.15f, 3464.00f, 3.20f, 7.50f, 0.f},
++  {1926.25f, 42.72f, 1856.80f, 1.05f, 3.60f, 1.f},
++  {1928.00f, 45.01f, 3079.48f, 3.20f, 7.50f, 0.f},
++  {1953.77f, 44.70f, 2205.87f, 1.05f, 3.60f, 1.f},
++  {1958.31f, 44.70f, 1987.58f, 1.05f, 3.60f, 1.f},
++  {1987.29f, 520.97f, -477.94f, 9.00f, 27.00f, 0.f},
++  {2001.27f, 44.70f, 2082.62f, 1.05f, 3.60f, 1.f},
++  {2012.93f, 47.50f, 1780.64f, 1.05f, 3.60f, 1.f},
++  {2040.00f, 98.87f, 3328.00f, 3.20f, 7.50f, 0.f},
++  {2222.01f, 51.44f, 254.29f, 2.20f, 6.00f, 0.f},
++  {2307.70f, 49.00f, 255.14f, 2.20f, 6.00f, 0.f},
++  {2487.72f, 32.18f, 3485.40f, 5.00f, 13.00f, 0.f},
++  {2497.30f, 28.07f, 3635.23f, 5.00f, 13.00f, 0.f},
++  {2511.37f, 37.20f, 2380.37f, 1.05f, 3.60f, 0.f},
++  {2588.26f, 36.09f, 2734.88f, 1.05f, 3.60f, 0.f},
++  {2595.14f, 36.00f, 2531.91f, 1.05f, 3.60f, 0.f},
++  {2598.82f, 44.78f, 225.35f, 2.20f, 6.00f, 0.f},
++  {2598.97f, 41.38f, 402.55f, 2.20f, 6.00f, 0.f},
++  {2611.47f, 32.18f, 3791.30f, 5.00f, 13.00f, 0.f},
++  {2614.57f, 35.74f, 2505.83f, 1.05f, 3.60f, 0.f},
++  {2619.76f, 33.36f, 3595.43f, 5.00f, 13.00f, 0.f},
++  {2625.07f, 38.12f, 2420.78f, 1.05f, 3.60f, 0.f},
++  {2640.61f, 37.66f, 2465.13f, 1.05f, 3.60f, 0.f},
++  {2675.44f, 36.71f, 2865.02f, 1.05f, 3.60f, 0.f},
++  {2683.48f, 34.73f, 2728.32f, 1.05f, 3.60f, 0.f},
++  {2686.43f, 32.18f, 3523.03f, 5.00f, 13.00f, 0.f},
++  {2707.62f, 32.18f, 3627.56f, 5.00f, 13.00f, 0.f},
++  {2718.04f, 34.73f, 2722.00f, 1.05f, 3.60f, 0.f},
++  {2755.91f, 38.11f, 2449.51f, 1.05f, 3.60f, 0.f},
++  {2756.40f, 34.06f, 2739.44f, 1.05f, 3.60f, 0.f},
++  {2763.99f, 39.32f, 2623.66f, 1.05f, 3.60f, 0.f},
++  {2767.09f, 40.54f, 282.16f, 2.20f, 6.00f, 0.f},
++  {2772.17f, 38.14f, 503.63f, 2.20f, 6.00f, 0.f},
++  {2780.67f, 41.75f, 2503.28f, 1.05f, 3.60f, 0.f},
++  {2780.95f, 41.66f, 2997.25f, 1.05f, 3.60f, 0.f},
++  {2790.00f, 38.11f, 2465.74f, 1.05f, 3.60f, 0.f},
++  {2806.00f, 39.32f, 2601.05f, 1.05f, 3.60f, 0.f},
++  {2824.76f, 41.29f, 2519.55f, 1.05f, 3.60f, 0.f},
++  {2824.80f, 40.93f, 2994.67f, 1.05f, 3.60f, 0.f},
++  {2830.57f, 39.18f, 2797.28f, 1.05f, 3.60f, 0.f},
++  {2836.35f, 33.03f, 3451.90f, 5.00f, 13.00f, 0.f},
++  {2838.33f, 40.34f, 2567.35f, 1.05f, 3.60f, 0.f},
++  {2843.24f, 39.57f, 269.37f, 2.20f, 6.00f, 0.f},
++  {2844.09f, 35.67f, 2609.56f, 1.05f, 3.60f, 0.f},
++  {2849.16f, 38.42f, 216.94f, 2.20f, 6.00f, 0.f},
++  {2853.72f, 38.12f, 327.93f, 2.20f, 6.00f, 0.f},
++  {2863.59f, 37.26f, 2514.50f, 1.05f, 3.60f, 0.f},
++  {2865.15f, 33.03f, 3709.57f, 5.00f, 13.00f, 0.f},
++  {2874.51f, 38.30f, 2896.38f, 1.05f, 3.60f, 0.f},
++  {2916.39f, 31.67f, 3547.52f, 5.00f, 13.00f, 0.f},
++  {2938.89f, 40.93f, 2476.68f, 1.05f, 3.60f, 0.f},
++  {2948.43f, 42.04f, 240.51f, 2.20f, 6.00f, 0.f},
++  {2952.22f, 36.97f, 2813.40f, 1.05f, 3.60f, 0.f},
++  {2971.36f, 62.70f, 642.60f, 2.20f, 6.00f, 0.f},
++  {2990.60f, 37.47f, 2915.30f, 1.05f, 3.60f, 0.f},
++  {2993.99f, 35.74f, 2832.66f, 1.05f, 3.60f, 0.f},
++  {3003.31f, 38.57f, 2535.66f, 1.05f, 3.60f, 0.f},
++  {3003.46f, 39.20f, 2670.47f, 1.05f, 3.60f, 0.f},
++  {3025.16f, 39.74f, 2945.32f, 1.05f, 3.60f, 0.f},
++  {3030.93f, 66.50f, 324.25f, 2.20f, 6.00f, 0.f},
++  {3034.88f, 41.75f, 2498.49f, 1.05f, 3.60f, 0.f},
++  {3073.97f, 43.48f, 2951.12f, 1.05f, 3.60f, 0.f},
++  {3078.82f, 69.69f, 205.17f, 2.20f, 6.00f, 0.f},
++  {3079.35f, 36.68f, 2843.42f, 1.05f, 3.60f, 0.f},
++  {3084.68f, 41.96f, 2569.97f, 1.05f, 3.60f, 0.f},
++  {3086.69f, 42.55f, 2595.86f, 1.05f, 3.60f, 0.f},
++  {3092.11f, 33.03f, 3847.50f, 5.00f, 13.00f, 0.f},
++  {3093.49f, 39.20f, 2682.80f, 1.05f, 3.60f, 0.f},
++  {3104.73f, 45.20f, 2971.69f, 1.05f, 3.60f, 0.f},
++  {3106.12f, 36.68f, 2760.94f, 1.05f, 3.60f, 0.f},
++  {3107.70f, 69.86f, 228.22f, 2.20f, 6.00f, 0.f},
++  {3120.88f, 40.09f, 2630.99f, 1.05f, 3.60f, 0.f},
++  {3162.37f, 69.51f, 127.90f, 2.20f, 6.00f, 0.f},
++  {3173.50f, 36.68f, 2704.39f, 1.05f, 3.60f, 0.f},
++  {3187.24f, 69.91f, 156.24f, 2.20f, 6.00f, 0.f},
++  {3208.00f, 37.08f, 2631.06f, 1.05f, 3.60f, 0.f},
++  {3211.95f, 69.77f, 143.25f, 2.20f, 6.00f, 0.f},
++  {3212.23f, 38.67f, 2865.68f, 1.05f, 3.60f, 0.f},
++  {3229.03f, 69.59f, 110.44f, 2.20f, 6.00f, 0.f},
++  {3230.01f, 36.93f, 2664.79f, 1.05f, 3.60f, 0.f},
++  {3251.84f, 35.27f, 2758.94f, 1.05f, 3.60f, 0.f},
++  {3283.37f, 36.66f, 2854.16f, 1.05f, 3.60f, 0.f},
++  {3290.83f, 42.87f, 2899.71f, 1.05f, 3.60f, 0.f},
++  {3291.08f, 48.64f, 485.43f, 2.20f, 6.00f, 0.f},
++  {3307.19f, 69.60f, 190.89f, 2.20f, 6.00f, 0.f},
++  {3311.12f, 68.20f, 2535.65f, 1.05f, 3.60f, 0.f},
++  {3312.80f, 38.67f, 2986.09f, 1.05f, 3.60f, 0.f},
++  {3322.88f, 69.48f, 153.36f, 2.20f, 6.00f, 0.f},
++  {3353.19f, 34.10f, 2761.50f, 1.05f, 3.60f, 0.f},
++  {3356.52f, 69.63f, 143.69f, 2.20f, 6.00f, 0.f},
++  {3360.69f, 33.15f, 2712.37f, 1.05f, 3.60f, 0.f},
++  {3360.74f, 68.66f, 180.40f, 2.20f, 6.00f, 0.f},
++  {3374.06f, 39.67f, 2825.11f, 1.05f, 3.60f, 0.f},
++  {3386.47f, 42.87f, 2910.55f, 1.05f, 3.60f, 0.f},
++  {3386.54f, 34.56f, 2794.61f, 1.05f, 3.60f, 0.f},
++  {3403.41f, 42.83f, 525.27f, 2.20f, 6.00f, 0.f},
++  {3408.25f, 37.09f, 2860.23f, 1.05f, 3.60f, 0.f},
++  {3443.09f, 61.88f, 609.72f, 1.10f, 2.80f, 0.f},
++  {3452.91f, 69.45f, 124.48f, 2.20f, 6.00f, 0.f},
++  {3458.19f, 69.44f, 159.89f, 2.20f, 6.00f, 0.f},
++  {3481.13f, 55.98f, 666.05f, 1.10f, 2.80f, 0.f},
++  {3484.09f, 56.03f, 363.31f, 2.20f, 6.00f, 0.f},
++  {3570.74f, 62.10f, 277.87f, 2.20f, 6.00f, 0.f},
++  {3583.74f, 54.74f, 350.61f, 2.20f, 6.00f, 0.f},
++  {3591.55f, 49.61f, 640.90f, 1.10f, 2.80f, 0.f},
++  {3598.27f, 58.68f, 196.05f, 2.20f, 6.00f, 0.f},
++  {3630.64f, 49.40f, 360.11f, 2.20f, 6.00f, 0.f},
++  {3647.89f, 44.32f, 477.52f, 2.20f, 6.00f, 0.f},
++  {3687.77f, 53.51f, 613.74f, 1.10f, 2.80f, 0.f},
++  {3750.95f, 48.91f, 551.72f, 1.10f, 2.80f, 0.f},
++  {3786.00f, 43.84f, 467.15f, 2.20f, 6.00f, 0.f},
++  {3814.28f, 86.05f, 4477.74f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4505.84f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4534.98f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4563.86f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4592.66f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4621.67f, 0.60f, 2.40f, 1.f},
++  {3814.28f, 86.05f, 4650.55f, 0.60f, 2.40f, 1.f},
++  {3817.46f, 86.05f, 4675.57f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4477.75f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4505.85f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4535.00f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4563.88f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4592.68f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4621.68f, 0.60f, 2.40f, 1.f},
++  {3820.52f, 86.05f, 4650.56f, 0.60f, 2.40f, 1.f},
++  {3822.90f, 86.05f, 4672.53f, 0.60f, 2.40f, 1.f},
++  {3823.00f, 86.05f, 4436.04f, 0.60f, 2.40f, 1.f},
++  {3826.04f, 86.05f, 4441.47f, 0.60f, 2.40f, 1.f},
++  {3834.86f, 86.20f, 4559.73f, 0.60f, 2.40f, 1.f},
++  {3839.48f, 86.53f, 4526.39f, 0.60f, 2.40f, 1.f},
++  {3840.02f, 86.53f, 4596.28f, 0.60f, 2.40f, 1.f},
++  {3846.24f, 86.53f, 4528.58f, 0.60f, 2.40f, 1.f},
++  {3846.90f, 86.53f, 4594.51f, 0.60f, 2.40f, 1.f},
++  {3854.95f, 86.05f, 4683.58f, 0.60f, 2.40f, 1.f},
++  {3854.97f, 86.05f, 4677.34f, 0.60f, 2.40f, 1.f},
++  {3855.88f, 86.53f, 4496.22f, 0.60f, 2.40f, 1.f},
++  {3858.08f, 64.56f, 4611.53f, 0.60f, 2.40f, 1.f},
++  {3859.02f, 86.51f, 4624.90f, 0.60f, 2.40f, 1.f},
++  {3859.97f, 64.56f, 4579.47f, 0.60f, 2.40f, 1.f},
++  {3861.37f, 86.53f, 4500.72f, 0.60f, 2.40f, 1.f},
++  {3862.08f, 86.05f, 4439.53f, 0.60f, 2.40f, 1.f},
++  {3862.10f, 86.05f, 4433.30f, 0.60f, 2.40f, 1.f},
++  {3868.24f, 64.56f, 4609.64f, 0.60f, 2.40f, 1.f},
++  {3869.30f, 64.56f, 4583.91f, 0.60f, 2.40f, 1.f},
++  {3875.98f, 86.62f, 4628.57f, 0.60f, 2.40f, 1.f},
++  {3877.51f, 64.71f, 4637.66f, 0.60f, 2.40f, 1.f},
++  {3883.06f, 64.56f, 4556.92f, 0.60f, 2.40f, 1.f},
++  {3883.07f, 86.53f, 4478.03f, 0.60f, 2.40f, 1.f},
++  {3885.35f, 86.53f, 4484.75f, 0.60f, 2.40f, 1.f},
++  {3887.34f, 64.56f, 4566.33f, 0.60f, 2.40f, 1.f},
++  {3913.91f, 72.51f, 4701.76f, 1.30f, 4.80f, 1.f},
++  {3913.92f, 72.51f, 4578.61f, 1.30f, 4.80f, 1.f},
++  {3914.09f, 72.51f, 4538.01f, 1.30f, 4.80f, 1.f},
++  {3914.11f, 72.51f, 4456.84f, 1.30f, 4.80f, 1.f},
++  {3914.11f, 72.51f, 4497.28f, 1.30f, 4.80f, 1.f},
++  {3914.14f, 72.51f, 4619.41f, 1.30f, 4.80f, 1.f},
++  {3914.14f, 72.51f, 4660.27f, 1.30f, 4.80f, 1.f},
++  {3914.18f, 72.51f, 4416.45f, 1.30f, 4.80f, 1.f},
++  {3940.30f, 69.77f, 4786.57f, 1.30f, 4.80f, 1.f},
++  {3941.77f, 65.67f, 4354.17f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4416.75f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4457.20f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4497.55f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4538.00f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4579.14f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4619.59f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4660.45f, 1.30f, 4.80f, 1.f},
++  {3968.39f, 72.51f, 4701.29f, 1.30f, 4.80f, 1.f},
++  {3974.57f, 55.68f, 4318.48f, 0.60f, 2.40f, 1.f},
++  {3979.34f, 55.68f, 4322.50f, 0.60f, 2.40f, 1.f},
++  {3985.97f, 64.97f, 4441.82f, 0.60f, 2.40f, 1.f},
++  {3985.98f, 64.97f, 4431.50f, 0.60f, 2.40f, 1.f},
++  {3994.32f, 67.10f, 4557.67f, 0.60f, 2.40f, 1.f},
++  {3994.53f, 84.05f, 4632.47f, 0.60f, 2.40f, 1.f},
++  {3997.43f, 84.05f, 4640.00f, 0.60f, 2.40f, 1.f},
++  {4005.88f, 86.05f, 4440.19f, 0.60f, 2.40f, 1.f},
++  {4005.90f, 86.05f, 4433.96f, 0.60f, 2.40f, 1.f},
++  {4009.76f, 70.21f, 4576.98f, 0.60f, 2.40f, 1.f},
++  {4009.86f, 84.00f, 4490.90f, 0.60f, 2.40f, 1.f},
++  {4012.19f, 82.73f, 4629.82f, 0.60f, 2.40f, 1.f},
++  {4014.12f, 58.71f, 4623.02f, 0.60f, 2.40f, 1.f},
++  {4015.18f, 84.36f, 4483.99f, 0.60f, 2.40f, 1.f},
++  {4016.56f, 78.72f, 4606.25f, 0.60f, 2.40f, 1.f},
++  {4016.84f, 70.21f, 4571.88f, 0.60f, 2.40f, 1.f},
++  {4018.54f, 60.03f, 4630.43f, 0.60f, 2.40f, 1.f},
++  {4022.35f, 53.82f, 4303.88f, 0.60f, 2.40f, 1.f},
++  {4022.49f, 53.82f, 4310.11f, 0.60f, 2.40f, 1.f},
++  {4024.23f, 75.48f, 4588.24f, 0.60f, 2.40f, 1.f},
++  {4024.38f, 78.85f, 4608.23f, 0.60f, 2.40f, 1.f},
++  {4031.31f, 78.75f, 4517.67f, 0.60f, 2.40f, 1.f},
++  {4038.07f, 60.52f, 4586.87f, 0.60f, 2.40f, 1.f},
++  {4039.57f, 79.45f, 4514.95f, 0.60f, 2.40f, 1.f},
++  {4040.19f, 69.57f, 4553.82f, 0.60f, 2.40f, 1.f},
++  {4040.46f, 81.97f, 4660.14f, 1.30f, 4.80f, 1.f},
++  {4046.35f, 60.33f, 4589.61f, 0.60f, 2.40f, 1.f},
++  {4048.89f, 69.81f, 4553.20f, 0.60f, 2.40f, 1.f},
++  {4049.83f, 85.67f, 4440.19f, 0.60f, 2.40f, 1.f},
++  {4049.85f, 85.67f, 4433.96f, 0.60f, 2.40f, 1.f},
++  {4053.99f, 58.97f, 4796.70f, 1.30f, 4.80f, 1.f},
++  {4064.64f, 53.82f, 4302.83f, 0.60f, 2.40f, 1.f},
++  {4064.78f, 53.82f, 4309.07f, 0.60f, 2.40f, 1.f},
++  {4088.55f, 52.55f, 4325.37f, 0.60f, 2.40f, 1.f},
++  {4093.77f, 52.96f, 4755.20f, 0.80f, 3.00f, 1.f},
++  {4096.33f, 52.55f, 4312.09f, 0.60f, 2.40f, 1.f},
++  {4098.44f, 125.71f, 4304.07f, 1.30f, 4.80f, 1.f},
++  {4100.58f, 45.40f, 4333.05f, 0.80f, 2.40f, 1.f},
++  {4101.48f, 144.83f, 4285.27f, 1.30f, 4.80f, 1.f},
++  {4108.55f, 290.05f, 4086.86f, 1.30f, 4.80f, 1.f},
++  {4109.08f, 45.40f, 4318.74f, 0.80f, 2.40f, 1.f},
++  {4109.48f, 52.96f, 4780.41f, 0.80f, 3.00f, 1.f},
++  {4111.02f, 126.79f, 4269.35f, 1.30f, 4.80f, 1.f},
++  {4111.89f, 142.70f, 4177.48f, 0.80f, 3.30f, 1.f},
++  {4115.89f, 45.40f, 4360.33f, 0.80f, 2.40f, 1.f},
++  {4117.62f, 142.63f, 4171.16f, 0.80f, 3.30f, 1.f},
++  {4118.93f, 52.55f, 4374.56f, 0.60f, 2.40f, 1.f},
++  {4121.37f, 142.70f, 4168.01f, 0.80f, 3.30f, 1.f},
++  {4122.65f, 272.22f, 4130.50f, 0.80f, 3.30f, 1.f},
++  {4122.93f, 272.22f, 4120.37f, 0.80f, 3.30f, 1.f},
++  {4123.20f, 272.22f, 4147.56f, 0.80f, 3.30f, 1.f},
++  {4123.22f, 272.22f, 4137.43f, 0.80f, 3.30f, 1.f},
++  {4124.79f, 45.40f, 4313.24f, 0.80f, 2.40f, 1.f},
++  {4124.91f, 272.15f, 4114.44f, 0.80f, 3.30f, 1.f},
++  {4127.09f, 142.63f, 4161.69f, 0.80f, 3.30f, 1.f},
++  {4129.70f, 142.63f, 4195.19f, 0.80f, 3.30f, 1.f},
++  {4130.00f, 52.55f, 4374.45f, 0.60f, 2.40f, 1.f},
++  {4130.32f, 290.05f, 4067.86f, 1.30f, 4.80f, 1.f},
++  {4132.49f, 272.18f, 4107.72f, 0.80f, 3.30f, 1.f},
++  {4132.53f, 45.40f, 4360.53f, 0.80f, 2.40f, 1.f},
++  {4135.43f, 142.70f, 4188.87f, 0.80f, 3.30f, 1.f},
++  {4135.65f, 139.48f, 4116.02f, 1.70f, 7.20f, 1.f},
++  {4135.66f, 73.97f, 4720.29f, 1.30f, 4.80f, 1.f},
++  {4136.12f, 272.22f, 4104.00f, 0.80f, 3.30f, 1.f},
++  {4139.17f, 142.63f, 4185.71f, 0.80f, 3.30f, 1.f},
++  {4140.36f, 45.40f, 4319.12f, 0.80f, 2.40f, 1.f},
++  {4140.53f, 139.48f, 4145.44f, 1.70f, 7.20f, 1.f},
++  {4142.66f, 52.96f, 4668.10f, 0.80f, 3.00f, 1.f},
++  {4143.38f, 272.22f, 4096.94f, 0.80f, 3.30f, 1.f},
++  {4144.90f, 142.70f, 4179.39f, 0.80f, 3.30f, 1.f},
++  {4145.41f, 45.40f, 4349.99f, 0.80f, 2.40f, 1.f},
++  {4147.34f, 272.22f, 4174.73f, 0.80f, 3.30f, 1.f},
++  {4147.55f, 272.22f, 4092.58f, 0.80f, 3.30f, 1.f},
++  {4148.50f, 45.40f, 4333.64f, 0.80f, 2.40f, 1.f},
++  {4151.87f, 125.58f, 4097.10f, 1.30f, 4.80f, 1.f},
++  {4154.29f, 272.22f, 4182.10f, 0.80f, 3.30f, 1.f},
++  {4154.81f, 272.22f, 4085.51f, 0.80f, 3.30f, 1.f},
++  {4157.80f, 58.90f, 4613.20f, 1.30f, 4.80f, 1.f},
++  {4157.97f, 73.97f, 4759.98f, 1.30f, 4.80f, 1.f},
++  {4159.70f, 272.22f, 4083.91f, 0.80f, 3.30f, 1.f},
++  {4159.71f, 66.76f, 4815.98f, 1.30f, 4.80f, 1.f},
++  {4160.11f, 272.22f, 4184.07f, 0.80f, 3.30f, 1.f},
++  {4161.01f, 139.32f, 4172.55f, 1.70f, 7.20f, 1.f},
++  {4169.83f, 272.22f, 4084.12f, 0.80f, 3.30f, 1.f},
++  {4170.22f, 272.22f, 4184.77f, 0.80f, 3.30f, 1.f},
++  {4172.32f, 52.96f, 4667.86f, 0.80f, 3.00f, 1.f},
++  {4174.53f, 125.75f, 4090.61f, 1.30f, 4.80f, 1.f},
++  {4176.81f, 272.22f, 4084.02f, 0.80f, 3.30f, 1.f},
++  {4177.12f, 272.22f, 4184.02f, 0.80f, 3.30f, 1.f},
++  {4181.19f, 73.97f, 4720.82f, 1.30f, 4.80f, 1.f},
++  {4186.94f, 272.22f, 4084.23f, 0.80f, 3.30f, 1.f},
++  {4187.26f, 272.22f, 4184.22f, 0.80f, 3.30f, 1.f},
++  {4187.42f, 189.86f, 4090.39f, 0.80f, 3.30f, 1.f},
++  {4187.75f, 251.29f, 4178.95f, 0.80f, 3.30f, 1.f},
++  {4192.14f, 169.72f, 4182.62f, 0.80f, 3.30f, 1.f},
++  {4195.23f, 221.04f, 4178.94f, 0.80f, 3.30f, 1.f},
++  {4196.35f, 125.56f, 4097.78f, 1.30f, 4.80f, 1.f},
++  {4199.40f, 169.72f, 4175.56f, 0.80f, 3.30f, 1.f},
++  {4203.29f, 272.22f, 4096.96f, 0.80f, 3.30f, 1.f},
++  {4203.57f, 169.72f, 4171.20f, 0.80f, 3.30f, 1.f},
++  {4203.57f, 272.22f, 4171.20f, 0.80f, 3.30f, 1.f},
++  {4203.68f, 234.56f, 4164.28f, 0.80f, 3.30f, 1.f},
++  {4204.00f, 63.54f, 4696.74f, 0.60f, 2.40f, 1.f},
++  {4205.01f, 189.94f, 4167.50f, 0.80f, 3.30f, 1.f},
++  {4205.06f, 257.62f, 4104.20f, 0.80f, 3.30f, 1.f},
++  {4208.00f, 125.58f, 4159.68f, 1.30f, 4.80f, 1.f},
++  {4208.96f, 52.96f, 4780.24f, 0.80f, 3.00f, 1.f},
++  {4209.27f, 253.03f, 4159.63f, 0.80f, 3.30f, 1.f},
++  {4210.26f, 218.03f, 4086.67f, 0.80f, 3.30f, 1.f},
++  {4210.36f, 272.22f, 4104.22f, 0.80f, 3.30f, 1.f},
++  {4210.83f, 169.72f, 4164.13f, 0.80f, 3.30f, 1.f},
++  {4210.83f, 272.22f, 4164.13f, 0.80f, 3.30f, 1.f},
++  {4211.71f, 189.86f, 4109.23f, 0.80f, 3.30f, 1.f},
++  {4213.39f, 125.56f, 4114.81f, 1.30f, 4.80f, 1.f},
++  {4213.89f, 63.54f, 4713.87f, 0.60f, 2.40f, 1.f},
++  {4214.33f, 169.72f, 4160.44f, 0.80f, 3.30f, 1.f},
++  {4214.43f, 272.22f, 4160.46f, 0.80f, 3.30f, 1.f},
++  {4214.72f, 272.22f, 4108.39f, 0.80f, 3.30f, 1.f},
++  {4216.13f, 189.94f, 4155.86f, 0.80f, 3.30f, 1.f},
++  {4216.16f, 216.95f, 4154.72f, 0.80f, 3.30f, 1.f},
++  {4219.25f, 141.70f, 4089.61f, 1.30f, 4.80f, 1.f},
++  {4219.72f, 189.86f, 4127.18f, 0.80f, 3.30f, 1.f},
++  {4219.72f, 189.94f, 4142.70f, 0.80f, 3.30f, 1.f},
++  {4219.91f, 59.92f, 4247.83f, 0.60f, 2.40f, 1.f},
++  {4220.26f, 169.97f, 4121.32f, 0.80f, 3.30f, 1.f},
++  {4220.27f, 253.21f, 4134.01f, 0.80f, 3.30f, 1.f},
++  {4220.67f, 216.95f, 4133.65f, 0.80f, 3.30f, 1.f},
++  {4220.98f, 154.33f, 4127.28f, 0.80f, 3.30f, 1.f},
++  {4221.59f, 169.72f, 4153.37f, 0.80f, 3.30f, 1.f},
++  {4221.79f, 272.22f, 4115.65f, 0.80f, 3.30f, 1.f},
++  {4221.89f, 272.22f, 4153.60f, 0.80f, 3.30f, 1.f},
++  {4222.23f, 218.03f, 4099.75f, 0.80f, 3.30f, 1.f},
++  {4222.52f, 58.69f, 4281.45f, 1.30f, 4.80f, 1.f},
++  {4223.85f, 272.22f, 4130.63f, 0.80f, 3.30f, 1.f},
++  {4223.94f, 272.22f, 4147.82f, 0.80f, 3.30f, 1.f},
++  {4223.96f, 272.22f, 4137.68f, 0.80f, 3.30f, 1.f},
++  {4224.24f, 272.22f, 4120.50f, 0.80f, 3.30f, 1.f},
++  {4224.47f, 52.96f, 4753.77f, 0.80f, 3.00f, 1.f},
++  {4225.14f, 64.82f, 4222.17f, 0.60f, 2.40f, 1.f},
++  {4225.49f, 59.92f, 4247.85f, 0.60f, 2.40f, 1.f},
++  {4229.07f, 64.82f, 4226.13f, 0.60f, 2.40f, 1.f},
++  {4230.99f, 68.77f, 4684.37f, 0.60f, 2.40f, 1.f},
++  {4234.52f, 68.76f, 4689.51f, 0.60f, 2.40f, 1.f},
++  {4239.73f, 130.74f, 4082.44f, 0.60f, 2.40f, 1.f},
++  {4243.69f, 130.74f, 4078.51f, 0.60f, 2.40f, 1.f},
++  {4252.38f, 78.06f, 4669.46f, 0.60f, 2.40f, 1.f},
++  {4255.03f, 85.85f, 4192.28f, 0.60f, 2.40f, 1.f},
++  {4255.86f, 125.78f, 4099.22f, 0.60f, 2.40f, 1.f},
++  {4255.91f, 78.05f, 4674.60f, 0.60f, 2.40f, 1.f},
++  {4258.96f, 85.85f, 4196.23f, 0.60f, 2.40f, 1.f},
++  {4259.81f, 125.78f, 4095.29f, 0.60f, 2.40f, 1.f},
++  {4268.61f, 92.91f, 4173.43f, 0.60f, 2.40f, 1.f},
++  {4268.61f, 107.34f, 4145.50f, 0.60f, 2.40f, 1.f},
++  {4268.61f, 120.87f, 4117.50f, 0.60f, 2.40f, 1.f},
++  {4274.19f, 92.91f, 4173.45f, 0.60f, 2.40f, 1.f},
++  {4274.19f, 107.34f, 4145.51f, 0.60f, 2.40f, 1.f},
++  {4274.19f, 120.87f, 4117.52f, 0.60f, 2.40f, 1.f},
++  {4284.39f, 57.86f, 4651.59f, 0.60f, 2.40f, 1.f},
++  {4289.59f, 58.59f, 4777.06f, 1.30f, 4.80f, 1.f},
++  {4289.77f, 57.73f, 4672.92f, 1.30f, 4.80f, 1.f},
++  {4295.04f, 57.86f, 4651.59f, 0.60f, 2.40f, 1.f},
++};
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index b5008334..d12012c7 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -89,7 +89,7 @@ class PalaceMaterials {
+       // Regional response only for explicit, high-resolution replacement
+       // materials. Alpha decals, windows, liquids and unchanged atlases keep
+       // the native path. The palace classification is unchanged.
+-      const int kind=desert ? (world_tile(texture.debug_name) ? 7 : 0) :
++      const int kind=desert ? (world_tile(texture.debug_name) ? 7 : desert_leaf(texture.debug_name) ? 5 : 0) :
+           arena ? classify_arena(texture.debug_name) :
+           market ? (std::max(texture.w,texture.h)>=512 ?
+           classify_market(texture.debug_name) : 0) : classify(texture.debug_name);
+@@ -173,21 +173,29 @@ class PalaceMaterials {
+       if (sand >= 9 && (look_flags & 16384)) sand = 0;   // bit 14 : anciens murs (comparaisons)
+       glUniform1i(glGetUniformLocation(program, "sand_ground"), sand & 15);
+       if ((sand & 15) == 5) {   // gres du desert : dore, rouge, roux (montagne de Spargus)
+-        static const float rock[3][3] = {{1.f, 1.f, 1.f}, {1.05f, .72f, .58f}, {1.02f, .86f, .74f}};
++        static const float rock[3][3] = {{1.f, 1.f, 1.f}, {.99f, .89f, .83f}, {1.02f, .86f, .74f}};
+         glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, rock[(sand >> 4) % 3]);
+       } else if (sand >= 10) {
+         // couleur de l'enduit : 0 blanchi, 1 creme, 2 ocre
+-        static const float tint[3][3] = {{.83f, .76f, .63f}, {.80f, .68f, .49f}, {.78f, .58f, .37f}};
+-        static const float peel[3] = {.45f, .25f, .60f};
+-        glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, tint[(sand >> 4) % 3]);
+-        glUniform1f(glGetUniformLocation(program, "stone_peel"), peel[(sand >> 4) % 3]);
++        // 3 : bleu passe des ruines, 4 : chaux doree des ruines
++        static const float tint[5][3] = {{.83f, .76f, .63f}, {.80f, .68f, .49f}, {.78f, .58f, .37f}, {.62f, .655f, .63f}, {.80f, .69f, .50f}};
++        static const float peel[5] = {.45f, .25f, .60f, .48f, .62f};
++        const int look = std::min(sand >> 4, 4);
++        glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, tint[look]);
++        glUniform1f(glGetUniformLocation(program, "stone_peel"), peel[look]);
++        // maconnerie nue (12) : 0 moellons de la ville, 1 et 2 pierres de taille du desert (temple, totems)
++        static const float size[3] = {1.f, 1.7f, 2.9f}, hue[3][3] = {{1.f, 1.f, 1.f}, {1.02f, .93f, .80f}, {1.04f, .93f, .77f}};
++        const int block = (sand & 15) == 12 ? std::min(sand >> 4, 2) : 0;
++        glUniform1f(glGetUniformLocation(program, "stone_size"), size[block]);
++        if ((sand & 15) == 12) glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, hue[block]);
+       }
+       if ((sand & 15) == 15 || (sand & 15) == 9) {
+         // metal : 0 peint uni, 1 panneau dessine (rivets, cadres gardes), 2 tole cannelee ou tube ; bois : 0 fil en v, 1 fil en u
+         const int k = (sand >> 4) % 3; const bool wood = (sand & 15) == 9;
+         static const float keep[3] = {.12f, .72f, .50f}, rust[3] = {.38f, .30f, .45f};
+-        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && k == 1 ? 1.f : 0.f, k == 1 ? 1.f : 0.f, 0.f);
+-        glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? .25f : keep[k]);
++        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && ((sand >> 4) & 1) ? 1.f : 0.f, k == 1 ? 1.f : 0.f,
++                    wood && sand >= 9 + 32 ? .72f : 0.f);   // bois +32 : bardage ou plancher en planches (largeur en m)
++        glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? (sand >= 9 + 32 ? 0.f : .25f) : keep[k]);
+         glUniform1f(glGetUniformLocation(program, "metal_rust"), rust[k]);
+       }
+       SandTrail::bind(program);
+@@ -198,7 +206,7 @@ class PalaceMaterials {
+     const bool palm=kind && (m_names[texture]=="waspala-palmplant-leaf-02" || m_names[texture]=="waspala-shrub-plant" || m_names[texture]=="for-shrub-moss");
+     const bool market_shrub=texture>=0 && size_t(texture)<m_names.size() &&
+         (m_names[texture]=="market-shrub-orange-v1" || m_names[texture]=="city-grass-blade-v3" ||
+-         m_names[texture].rfind("des-grass-blade",0)==0);   // meme vent dans la ville et le desert
++         m_names[texture].rfind("des-grass-blade",0)==0 || m_names[texture].rfind("des-reed-leaf",0)==0);   // meme vent dans la ville et le desert
+     const bool market_wind=kind && m_names[texture]=="market-palm-leaf-v1";
+     glUniform1i(glGetUniformLocation(program,"market_wind_material"),market_wind);
+     glUniform1i(glGetUniformLocation(program,"palace_foliage"),market_shrub?2:(palm?1:0));
+@@ -234,6 +242,10 @@ class PalaceMaterials {
+  private:
+   // metres par repetition (u, v), axe vertical (0 : u, 1 : v), sens (+1 : la coordonnee monte avec le monde),
+   // mesures sur le plaquage natif (moyenne ponderee par l'aire des flancs).
++  static bool desert_leaf(const std::string& n) {
++    for (const char* p : {"des-fan-leaf", "des-fan-dead", "des-reed-leaf", "des-grass-blade"}) if (n.rfind(p, 0) == 0) return true;
++    return false;
++  }
+   static const float* world_tile(const std::string& name) {
+     static const float rockwall[4] = {12.2f, 10.8f, 0.f, 1.f};
+     static const float small_rockwall[4] = {6.6f, 5.3f, 1.f, -1.f};
+@@ -294,6 +306,18 @@ class PalaceMaterials {
+         {"des-rock-01", 5}, {"des-mount-01", 5}, {"des-mount-02", 5}, {"des-mount-bottom-01", 5}, {"des-cliff-trans-01", 5},   // roche du desert
+         {"des-cliff-01", 5}, {"des-cliff-top-01", 5}, {"des-cliff-top-02", 5}, {"des-cliff-top-03", 5}, {"des-cliff-top-04", 5},
+         {"des-cliff-top-05", 5}, {"des-red-rock-01", 5 + 16}, {"des-wascity-outerwall-rock", 5 + 32},
++        // grottes, ruines, temple, totems, corral, ponts et toles du desert
++        {"des-cave-rock", 5}, {"des-cave-wall-01", 5}, {"des-cave-floor-01", 5}, {"des-mount-sand-trans", 5}, {"des-mud", 6},
++        {"des-ruins-bottom-01", 12}, {"des-ruins-bottom-02", 11 + 48}, {"des-ruins-top-01", 10 + 48}, {"des-ruins-top-02", 10 + 48},
++        {"des-ruins-top-03", 10 + 64}, {"des-ruins-roof-01", 10 + 64}, {"des-ruins-wall-01", 10 + 64},
++        {"des-temple-brick-01", 12 + 16}, {"des-temple-stone-01", 12 + 32}, {"des-totem-stone-01", 12 + 32}, {"des-totem-stone-trim", 12 + 16},
++        {"des-wasmetal01", 15 + 16}, {"des-wasmetal02", 15 + 16}, {"des-wasmetal04", 15 + 16}, {"des-wasmetal06", 15 + 16}, {"des-wasmetal07", 15 + 16},
++        {"des-wasmetal12", 15 + 16}, {"des-wasmetal19", 15 + 16}, {"des-wasmetal20", 15 + 32}, {"des-wasmetal22", 15 + 16}, {"des-wasmetal25", 15 + 16},
++        {"des-wasmetal26", 15 + 16}, {"des-corral-metal-02", 15 + 16}, {"des-corral-metal-03", 15 + 16}, {"des-corral-metal-04", 15 + 32},
++        {"des-corral-metal-05", 15 + 16}, {"des-corral-plate-01", 15 + 16}, {"des-corral-plate-03", 15 + 16}, {"des-corral-bar-01", 15 + 32},
++        {"des-corral-bar-02", 15 + 32}, {"des-corral-bar-03", 15 + 32}, {"des-plate-05", 15}, {"des-pole-brace", 15 + 16}, {"des-low-metal-bridge", 15 + 16},
++        {"wascity-metal-fan", 15 + 16}, {"des-bridge-plank", 9 + 16}, {"des-bridge-brace-01", 9 + 16}, {"des-pole-01", 9},
++        {"des-marauder-house-01", 9 + 32}, {"des-marauder-bridge-floor", 9 + 48}, {"des-marauder-bridge-wood-cap", 9 + 16},
+         {"des-shrub-pebbles", 8}, {"des-rock-shrub-01", 8},      // cailloux du desert (shrub.frag)
+         {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
+         {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 16}, {"wascitya-airlock-metal", 15 + 16},
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index b0cabfbc..a45d020c 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -256,7 +256,7 @@ vec3 genshinSand(vec3 c0) {
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy;   // les rides disparaissent sous le pied
+   vec3 n = normalize(nW + vec3(-slope.x, 0., -slope.y));
+   vec3 sunTint = vec3(1.16, 1.04, .86);   // soleil de desert franc
+-  vec3 shadeTint = vec3(.78, .62, .66);          // ombre chaude et claire, orangee-rose (ciel et sable) : pas de taches sombres
++  vec3 shadeTint = vec3(.76, .685, .64);         // ombre chaude et claire (l'ancienne, rose, faisait des bandes mauves) (ciel et sable) : pas de taches sombres
+   vec3 lit = toonLight(n, L, sunTint, shadeTint);
+   lit *= 1. + .55 * clamp(dot(nT, L) - dot(nW, L), -.35, .35);
+   vec3 flat_ = toonLight(vec3(0., 1., 0.), L, sunTint, shadeTint);
+@@ -435,7 +435,7 @@ void main() {
+     if (shadow_on != 0) {
+       float baked = dot(fragment_color.rgb * 2., vec3(.2126, .7152, .0722));   // eclairage precalcule (1 = plein)
+       float shade = (1. - sunVisibility(world_pos, vec3(0., 1., 0.))) * shadow_strength * smoothstep(.35, .85, baked);
+-      color.rgb *= mix(vec3(1.), vec3(.62, .52, .60), shade);   // ombre chaude et violette, comme les flancs de dunes
++      color.rgb *= mix(vec3(1.), vec3(.60, .565, .615), shade);   // ombre eclairee par le ciel (l'ancienne, plus rouge, faisait des bandes marron)
+     }
+   } else {
+     color = fragment_color;
+diff --git a/game/graphics/opengl_renderer/shaders/modern_clouds.frag b/game/graphics/opengl_renderer/shaders/modern_clouds.frag
+index fa1b95cf..5cd23a60 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_clouds.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_clouds.frag
+@@ -74,6 +74,7 @@ vec2 weather(vec2 xz,float foot){
+   float mid=textureLod(cloud_weather,w/5200.+vec2(.37,.71),lodFor(foot,5200./256.)).r;
+   float field=big*.55+mid*.45;
+   float cov=clamp(remap(field,1.-sky_coverage*1.15,1.,0.,1.),0.,1.);
++  cov*=smoothstep(.10,.36,cov);        // pas de petits flocons flous isoles : un nuage a un corps, ou n'existe pas
+   float tall=clamp(textureLod(cloud_weather,w/9000.+vec2(.61,.13),lodFor(foot,9000./256.)).r*1.4-.2,0.,1.);
+   return vec2(cov,tall);
+ }
+@@ -99,7 +100,10 @@ float cloudDensity(vec3 p,float h,bool cheap,float foot){
+     vec3 hi=textureLod(cloud_noise,q/650.+vec3(sky_time*.004,0.,0.),lodFor(foot,650./64.)).gba;
+     float hiFbm=hi.r*.625+hi.g*.25+hi.b*.125;
+     float hiMod=mix(hiFbm,1.-hiFbm,clamp(hf*6.,0.,1.));   // effiloche a la base, bourgeonne au sommet
+-    base=remap(base,hiMod*.32,1.,0.,1.);
++    vec3 fi=textureLod(cloud_noise,q/210.+vec3(0.,sky_time*.006,0.),lodFor(foot,210./64.)).gba;
++    float fine=fi.r*.6+fi.g*.4;
++    base=remap(base,hiMod*.34+mix(fine,1.-fine,clamp(hf*6.,0.,1.))*.10,1.,0.,1.);
++    base=smoothstep(0.,.42,base)*max(base,.42);          // bord franc et bourgeonnant, pas un voile
+   }
+   return clamp(base,0.,1.)*cloud_density;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire.frag b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+index 40f2cb70..ebac643f 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+@@ -16,6 +16,7 @@ uniform mat4 pc_camera;
+ uniform vec4 fire_pos[128];
+ uniform vec4 fire_info[128];
+ uniform float fire_time;
++uniform float fire_day;       // 0 nuit .. 1 plein jour
+ uniform vec4 fluid_viewport;
+ uniform sampler2D tex_T26;
+ uniform mat4 fire_inv_camera;   // inverse(-pc_camera), calculee sur le processeur
+@@ -46,7 +47,7 @@ void main() {
+   // rien sous le niveau des braises : la flamme ne deborde jamais sous le brasero
+   if (world.y < fire_pos[src].y - .02) discard;
+   float seed = fire_info[src].y + float(layer) * 3.71;
+-  float strength = fire_info[src].z;
++  float strength = fire_info[src].z, day = fire_day * (1. - fire_info[src].w);
+   float x = local.x, y = local.y;
+   float t = fire_time * (1.05 + .1 * sin(seed)) + seed * 7.;
+   // turbulence qui monte (domaine tordu), plus forte en hauteur
+@@ -68,12 +69,12 @@ void main() {
+   float heat = clamp(inner * (1.05 - yy * .9) + (1. - yy) * .10, 0., 1.) * smoothstep(-.05, .12, yy);
+   vec3 c = mix(vec3(.78, .10, .02), vec3(1.45, .46, .06), smoothstep(0., .40, heat));
+   c = mix(c, vec3(1.65, 1.12, .40), smoothstep(.50, .95, heat));
+-  float glow = exp(-x * x * 1.2) * exp(-max(yy, 0.) * 1.6) * smoothstep(0., .08, yy) * .18;
++  float glow = exp(-x * x * 1.2) * exp(-max(yy, 0.) * 1.6) * smoothstep(0., .08, yy) * .18 * (1. - .75 * day);   // halo : a peine visible au soleil
+   float pulse = .93 + .07 * sin(t * 7.7 + seed);
+   vec3 rgb = (c * mask * (layer == 1 ? 1. : .72) + vec3(1.2, .38, .06) * glow) * .95 * pulse * strength;
+   // fondu au contact du decor
+   float soft = clamp((sceneDistance() - length(world - cam_trans.xyz / 4096.)) / .35, 0., 1.);
+   rgb *= soft;
+   if (max(rgb.r, max(rgb.g, rgb.b)) < .003) discard;
+-  color = vec4(rgb, 0.);
++  color = vec4(rgb, mask * soft * strength * mix(.20, .90, day) * smoothstep(0., .25, max(heat, inner)));
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+index 7bab7d10..957250e7 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+@@ -5,6 +5,7 @@ out vec4 color;
+ uniform mat4 pc_camera;
+ uniform vec4 cam_trans;
+ uniform float fire_time;
++uniform float fire_day;
+ uniform int fire_count;
+ uniform vec4 fire_pos[128];
+ uniform vec4 fire_info[128];
+@@ -43,7 +44,7 @@ void main() {
+   for (int i = 0; i < fire_count; i++) {
+     float r = fire_pos[i].w, H = fire_info[i].x, seed = fire_info[i].y, strength = fire_info[i].z;
+     vec3 source = fire_pos[i].xyz + vec3(0, H * .35, 0);
+-    float reach = 3.5 + H * 1.6;
++    float reach = (3.5 + H * 1.6) * (1. + 1.2 * fire_info[i].w);
+     vec3 delta = source - P; float d = length(delta);
+     if (d < reach) {
+       float visible = 1.;
+@@ -54,10 +55,10 @@ void main() {
+         float z = texture(tex_T26, s.xy).r;
+         if (z > s.z && length(unproject(s.xy, z) - probe) > .3) { visible = .08; break; }
+       }
+-      float att = (1. - smoothstep(reach * .45, reach, d)) / (1. + d * d * .45);
++      float att = (1. - smoothstep(reach * .45, reach, d)) / (1. + d * d * mix(.45, .08, fire_info[i].w));
+       // la vasque (ou le sol) arrete la lumiere : rien n'est eclaire sous le niveau des braises
+       att *= smoothstep(fire_pos[i].y - .6, fire_pos[i].y + .3, P.y);
+-      light += vec3(1.0, .42, .10) * max(dot(N, delta / max(d, .01)), 0.) * att * flicker(seed) * visible * strength * (.35 + .1 * H);
++      light += vec3(1.0, .42, .10) * max(dot(N, delta / max(d, .01)), 0.) * att * flicker(seed) * visible * strength * (.35 + .1 * H) * (1. - .65 * fire_day * (1. - fire_info[i].w)) * (1. + .8 * fire_info[i].w);   // au soleil, une flamme eclaire peu
+     }
+     // air chaud au-dessus de la pointe
+     vec3 hot = fire_pos[i].xyz + vec3(0, H * 1.05, 0);
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index f8ea43ee..eb56a1b2 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -513,6 +513,9 @@ vec3 shadeModernOcean() {
+     if(texture(tex_T26,uv).r>gl_FragCoord.z)uv=screen;
+     bedScene=texture(tex_T25,uv).rgb;hasBed=true;
+   }
++  else if(!oceanSkyDepth(depth)) {   // rive : le decor affleure la surface. Lame d'eau nulle, pas une eau profonde (lisere noir)
++    bed=p;thickness=0.;bedScene=texture(tex_T25,screen).rgb;hasBed=true;
++  }
+   // ---- Corps de l'eau : fond vu a travers une eau claire, caustiques, diffusion selon la profondeur
+   vec3 transmission=exp(-ocean_absorb*thickness);
+   // Corps d'un nageur : ce n'est pas un fond ni un rocher (ni ecume de rivage, ni filets de lumiere dessus).
+diff --git a/game/graphics/opengl_renderer/shaders/rock_desert.glsl b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+index e1d2825a..dd80c72c 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_desert.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+@@ -3,11 +3,11 @@
+ // montagne garde son dessin de loin et gagne du detail en approchant. stone_tint : teinte ; stone_peel : part de rouge.
+ float drBand(float y, float seed, float px, float size, out float id) {   // profil d'un banc : face bombee, lit en creux
+   float row = floor(y), f = fract(y); id = gHash(vec2(row, seed));
+-  float w = clamp(.10 + px / size, .10, .5);
++  float w = clamp(.21 + px / size, .21, .5);       // transition large : une corniche usee, pas un trait d'encre
+   float up = gHash(vec2(row + 1., seed)), down = gHash(vec2(row - 1., seed)), h = id;
+   h = mix(h, (id + up) * .5, smoothstep(1. - w, 1., f)); h = mix(h, (id + down) * .5, 1. - smoothstep(0., w, f));
+   float bed = 1. - smoothstep(0., w * .8, min(f, 1. - f));
+-  return h - bed * .35 * step(.35, gHash(vec2(row + step(.5, f), seed + 3.)));
++  return h - bed * .22 * step(.35, gHash(vec2(row + step(.5, f), seed + 3.)));
+ }
+ float dr_bend;                 // ondulation des bancs, commune aux faces d'un meme rocher
+ vec4 drHeight(vec2 p, float px) {      // x : relief (m) ; yzw : numero au hasard du banc, par taille
+@@ -15,25 +15,26 @@ vec4 drHeight(vec2 p, float px) {      // x : relief (m) ; yzw : numero au hasar
+   float y = p.y + dr_bend + chip, i1, i2, i3, h = 0.;
+   float k1 = 1. - smoothstep(1.2, 3.5, px), k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
+   h += drBand(y / 6.1 + .30 * sin(y * .21), 5., px, 6.1, i1) * 1.10 * k1;
+-  h += drBand(y / 1.5 + .35 * sin(y * .9), 23., px, 1.5, i2) * .34 * k2;
+-  h += drBand(y / .40 + .30 * sin(y * 2.7), 61., px, .40, i3) * .075 * k3;
++  float worn = mix(.25, 1., smoothstep(-.35, .40, gNoise(p * vec2(.21, .55) + 91.))), worn3 = smoothstep(-.10, .45, gNoise(p * vec2(.55, 1.3) + 57.));   // bancs effaces par endroits
++  h += drBand(y / 1.5 + .35 * sin(y * .9), 23., px, 1.5, i2) * .30 * worn * k2;
++  h += drBand(y / .40 + .30 * sin(y * 2.7), 61., px, .40, i3) * .050 * worn3 * k3;
+   // cassures verticales : blocs de 2 a 6 m, propres a chaque banc, une sur deux ouverte
+   float row = floor(y / 1.5 + .35 * sin(y * .9)), len = mix(2.2, 6., gHash(vec2(row, 9.))), x = (p.x + chip * 1.4) / len + gHash(vec2(row, 13.)) * 9.;
+   float cell = floor(x + .5), j = abs(x - cell) * len;
+   h -= (1. - smoothstep(.01, .10 + px, j)) * step(.5, gHash(vec2(row, cell + 40.))) * .11 * k2;
+   // surface mangee par le vent : creux larges, puis grain
+-  h += gNoise(p * .33) * .30 * k1 + snz(p, 1.7, px) * .060 + snz(p, 4.6, px) * .024 + snz(p, 13., px) * .0085 + snz(p, 31., px) * .0034 + snz(p, 70., px) * .0014;
++  h += gNoise(p * .33) * .30 * k1 + snz(p, 1.7, px) * .050 + snz(p, 4.6, px) * .024 + snz(p, 13., px) * .0105 + snz(p, 31., px) * .0052 + snz(p, 70., px) * .0026 + snz(p, 165., px) * .0011;
+   return vec4(h, i1, i2, i3);
+ }
+ vec3 drPlane(vec2 p, float px, out vec2 slope) {
+   float e = max(.012, px * .9); vec4 h = drHeight(p, px);
+-  slope = clamp(vec2(drHeight(p + vec2(e, 0.), px).x - h.x, drHeight(p + vec2(0., e), px).x - h.x) / e, -1.1, 1.1) * (1. - .55 * smoothstep(.15, 1.5, px));
++  slope = clamp(vec2(drHeight(p + vec2(e, 0.), px).x - h.x, drHeight(p + vec2(0., e), px).x - h.x) / e, -.85, .85) * (1. - .55 * smoothstep(.15, 1.5, px));
+   float k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
+   float t = h.y * .55 + mix(.5, h.z, k2) * .30 + mix(.5, h.w, k3) * .15;
+   vec3 c = mix(vec3(.585, .430, .285), vec3(.735, .580, .400), smoothstep(.20, .80, t));
+   c = mix(c, vec3(.80, .675, .50), smoothstep(.80, .96, h.y) * .42 * smoothstep(-.35, .45, gNoise(p * vec2(.045, .12) + 71.)));                                    // bancs creme
+   c = mix(c, vec3(.60, .385, .25), smoothstep(.82, .98, mix(.5, h.z, k2)) * .45);                       // lits plus roux
+-  c *= 1. + .10 * gNoise(p * .11 + 7.) + .08 * snz(p, 1.3, px) + .09 * snz(p, 5., px) + .10 * snz(p, 17., px) + .10 * snz(p, 48., px);
++  c *= 1. + .10 * gNoise(p * .11 + 7.) + .08 * snz(p, 1.3, px) + .09 * snz(p, 5., px) + .10 * snz(p, 17., px) + .10 * snz(p, 48., px) + .10 * snz(p, 120., px) + .09 * snz(p, 290., px);
+   // vernis du desert : longues coulures sombres sur les faces raides
+   float run = gNoise(vec2(p.x * .33, p.y * .035) + 41.) * .6 + gNoise(vec2(p.x * 1.1, p.y * .09) + 3.) * .4;
+   return c * mix(vec3(1.), vec3(.70, .64, .61), smoothstep(.08, .55, run) * .55);
+@@ -72,8 +73,45 @@ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+   vec3 F = normalize(n0 * .5 + vec3(0., .85, 0.));
+   float d0 = .24 + .75 * max(dot(n0, L), 0.) * weather_day + .55 * max(dot(n0, F), 0.);
+   float d1 = .24 + .75 * max(dot(n, L), 0.) * weather_day + .55 * max(dot(n, F), 0.);
+-  vec3 gl = groundLight(light), lit = c * clamp(d1 / d0, .42, 1.6) * gl;
++  vec3 gl = groundLight(light), lit = c * clamp(d1 / d0, .52, 1.5) * gl;
+   float cov = max(sandCover(P, n0, px), desertDrift(P, n0, px));
+   if (cov > 0.) { float calm; vec2 ss; sand_steep = 1. - flat_; vec3 sc = sandAlbedo(P.xz, px, .2, ss, calm) * mix(vec3(1.), vec3(.86, .82, .72), smoothstep(14., 80., distance(P.xz, vec2(2266., 258.)))); lit = mix(lit, sandLit(sc, ss, normalize(n0 + vec3(0., 1.2, 0.)), gl), cov); }
+   return lit;
+ }
++
++// Argile seche (matiere 6) : plaques polygonales craquelees de 30 a 70 cm, bords retrousses, sable souffle dans les fentes.
++vec2 mudCell(vec2 p) {         // x : distance a la fente (m), y : plaque au hasard
++  vec2 ic = floor(p), f = fract(p), b = vec2(0.), o1 = vec2(0.); float d1 = 9., e = 9.;
++  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
++    vec2 o = vec2(x, y), r = o + .15 + .7 * vec2(gHash(ic + o + 3.), gHash(ic + o + 41.)) - f; float d = dot(r, r);
++    if (d < d1) { d1 = d; b = r; o1 = o; }
++  }
++  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
++    vec2 o = o1 + vec2(x, y), r = o + .15 + .7 * vec2(gHash(ic + o + 3.), gHash(ic + o + 41.)) - f;
++    if (dot(r - b, r - b) > 1e-5) e = min(e, dot(.5 * (b + r), normalize(r - b)));
++  }
++  return vec2(e, gHash(ic + o1 + 17.));
++}
++vec3 mudSurface(vec2 p, float px) {        // x : relief (m), y : 0 fente .. 1 plaque, z : plaque au hasard
++  vec2 q = p + vec2(gNoise(p * 1.1), gNoise(p * 1.1 + 9.)) * .16 + vec2(snz(p, 4., px), snz(p + 5., 4., px)) * .022;
++  vec2 big = mudCell(q / .95), fine = mudCell(q / .31 + 7.);
++  float w = .012 + .035 * smoothstep(-.3, .4, gNoise(p * .35 + 5.)), a = smoothstep(w * .35, w + px, big.x * .95);
++  float b = mix(1., smoothstep(.002, .010 + px, fine.x * .31), step(.35, gHash(vec2(big.y * 91., 3.))));
++  float curl = (1. - smoothstep(0., .16, big.x * .95)) * .014;
++  float h = a * (.030 + curl + .012 * (big.y - .5)) + b * .008 + snz(p, 9., px) * .0022 + snz(p, 27., px) * .0014 + snz(p, 70., px) * .0008;
++  return vec3(h, a * mix(.72, 1., b), big.y);
++}
++vec3 desertMud(vec3 light, vec3 P, vec3 N) {
++  float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel))), e = max(.007, px * .8);
++  vec3 n0 = N.y < 0. ? -N : N, m = mudSurface(P.xz, px); vec2 s = vec2(0.);
++  if (px < .12) s = clamp(vec2(mudSurface(P.xz + vec2(e, 0.), px).x - m.x, mudSurface(P.xz + vec2(0., e), px).x - m.x) / e, -.9, .9) * (1. - smoothstep(.03, .12, px));
++  float damp = smoothstep(-.25, .45, gNoise(P.xz * .085 + 21.));          // coeur encore un peu humide, plus sombre
++  vec3 c = mix(vec3(.74, .60, .43), vec3(.62, .485, .345), damp) * (.93 + .14 * m.z) * (1. + .07 * snz(P.xz, 3., px) + .06 * snz(P.xz, 22., px) + .05 * snz(P.xz, 80., px));
++  c *= mix(vec3(.62, .57, .53), vec3(1.), mix(m.y, .82, smoothstep(.015, .09, px)));
++  vec3 n = normalize(n0 - vec3(s.x, 0., s.y)), L = normalize(weather_sun_dir);
++  float d0 = .30 + .70 * max(dot(n0, L), 0.) * weather_day + .5 * n0.y * (1. - weather_day), d1 = .30 + .70 * max(dot(n, L), 0.) * weather_day + .5 * n.y * (1. - weather_day);
++  light = groundLight(light); vec3 lit = c * clamp(d1 / d0, .45, 1.5) * light;
++  float dust = max(desertDrift(P, n0, px), smoothstep(.05, .55, gNoise(P.xz * .31 + 2.) * .7 + snz(P.xz, 1.7, px) * .3) * .55 * smoothstep(1., .55, m.y + .25));
++  if (dust > 0.) { float calm; vec2 ss; sand_steep = 0.; vec3 sc = sandAlbedo(P.xz, px, .2, ss, calm) * mix(vec3(1.), vec3(1.0, .96, .86), smoothstep(14., 80., distance(P.xz, vec2(2266., 258.)))); lit = mix(lit, sandLit(sc, ss, n0, light), dust); }
++  return lit;
++}
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 50905e44..72ee0367 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -4,9 +4,12 @@
+ //               13 dalle ; 14 gres rouge en strates.   stone_tint : couleur de l'enduit.
+ uniform vec3 stone_tint;
+ uniform float stone_peel;    // 0..1 : part d'enduit tombe
++uniform float stone_size;    // taille des pierres (1 : moellons de la ville ; 2,9 : blocs des totems du desert)
++float desertDrift(vec3 P, vec3 N, float px);   // rock_desert.glsl : sable amoncele
+ int gk = 0;                     // matiere en cours (gk, ou 14 quand la roche affleure dans le sable)
+ // pierres irregulieres. x : hauteur (m), y : numero au hasard de la pierre, z : 1 = pierre, 0 = joint
+ vec3 masonry(vec2 p, float px) {
++  float size = max(stone_size, 1.); p /= size; px /= size;
+   p += vec2(snz(p, 1.7, px), snz(p + 9., 1.4, px)) * .05 + vec2(0., gNoise(p * vec2(.35, .5)) * .07);
+   float y = p.y / .36 + sin(p.y * 2.1) * .34 + sin(p.y * .77 + 1.) * .5; float row = floor(y), fy = fract(y);
+   float x = p.x / (.50 + .52 * gHash(vec2(row, 8.))) + gHash(vec2(row, 3.)) * 17.; float i = floor(x), fx = fract(x);
+@@ -19,7 +22,8 @@ vec3 masonry(vec2 p, float px) {
+   // joint rempli de mortier, presque a fleur ; par endroits le mortier est tombe
+   float s = smoothstep(.004, .034 + px * .6, e), lost = smoothstep(.10, .55, gNoise(p * .9 + 61.));
+   float h = s * (.008 + .010 * id + .014 * lost) + snz(p, 5., px) * .0045 + snz(p, 12., px) * .0030 + snz(p, 29., px) * .0016;
+-  return vec3(h, id, smoothstep(.006, .020 + px, e));
++  if (size > 1.) h += (snz(p, 60., px) * .0010 + snz(p, 120., px) * .0006) * size;
++  return vec3(h * size, id, smoothstep(.006, .020 + px, e));
+ }
+ // part d'enduit encore en place (1) ou tombe (0)
+ float plasterMask(vec2 p, float px, float low) {
+@@ -113,7 +117,8 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   vec3 rock = mix(vec3(.58, .47, .34), vec3(.77, .67, .52), w.y) * (1. + .12 * snz(p, 4., px) + grain);
+   rock *= 1. - .14 * smoothstep(.35, .70, snz(p, 11., px));
+   rock = mix(vec3(.63, .53, .40) * (1. + .10 * snz(p, 21., px) + grain), rock, w.z);                 // mortier de terre
+-  rock *= 1. - .34 * (1. - w.z) * smoothstep(.10, .55, gNoise(p * .9 + 61.));
++  rock *= 1. - .34 * (1. - w.z) * smoothstep(.10, .55, gNoise(p * .9 / max(stone_size, 1.) + 61.));
++  if (gk == 12) rock *= stone_tint * mix(vec3(1.), vec3(.74, .67, .62), .5 * step(1.1, stone_size) * smoothstep(.10, .60, gNoise(vec2(p.x * .7, p.y * .09) + 19.)));   // coulures du vernis du desert
+   vec3 lime = stone_tint * (1. + .09 * broad + .05 * snz(p, 1.4, px) + .6 * grain);
+   // coulures verticales, plus marquees sous les bords ; bas des murs poudre de sable
+   float run = gNoise(vec2(p.x * 1.6, p.y * .13) + 19.) * .6 + snz(vec2(p.x, p.y * .06), 4.5, px) * .4;
+@@ -153,7 +158,7 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   vec3 gl = groundLight(light);
+   vec3 lit = c * clamp(d1 / d0, .40, 1.7) * mix(light, gl, .88);
+   if (gk == 0) return lit;
+-  float cov = sandCover(P, n0, px);
++  float cov = max(sandCover(P, n0, px), desertDrift(P, n0, px));
+   if (cov > 0.) {
+     // dessus et flanc fondus l'un dans l'autre : un seuil net ferait des pointilles la ou la pente hesite
+     vec2 ss; float calm, top = smoothstep(.62, .86, n0.y); vec3 up = normalize(n0 + vec3(0., 1.2, 0.)), sand = vec3(0.);
+@@ -211,17 +216,36 @@ vec3 metalPlane(vec2 p, float px, vec3 paint, out vec2 slope, out float rust) {
+ float woodHeight(vec2 p, float px, out float crack) {      // p.x : en travers, p.y : dans le fil
+   float w = p.x + gNoise(p * vec2(1.6, .55)) * .045;
+   float fib = snz(vec2(w, p.y * .05), 34., px) * .55 + snz(vec2(w, p.y * .07) + 5., 78., px) * .45;
+-  float c1 = snz(vec2(w, p.y * .09) + 13., 11., px) + .5 * snz(vec2(w, p.y * .12) + 2., 25., px);
+-  crack = smoothstep(.42, .72, c1);
+-  return fib * .0035 + gNoise(vec2(w * 5., p.y * .8)) * .006 - crack * .016;
++  // gerces : traits longs et fins dans le fil (5 mm de large, 20 a 80 cm de long), pas des taches
++  float v1 = snz(vec2(w, p.y * .055) + 13., 7., px), v2 = snz(vec2(w, p.y * .07) + 2., 17., px);
++  float open1 = smoothstep(.05, .40, gNoise(vec2(w * 3., p.y * .8) + 31.)), open2 = smoothstep(.10, .45, gNoise(vec2(w * 6., p.y * 1.4) + 77.));
++  crack = max((1. - smoothstep(.02, .10 + px * 5., abs(v1))) * open1, (1. - smoothstep(.03, .14 + px * 9., abs(v2))) * open2 * .7) * (1. - smoothstep(.02, .10, px));
++  return fib * .0035 + gNoise(vec2(w * 5., p.y * .8)) * .006 - crack * .009;
++}
++// plancher et bardage : planches de largeur inegale, bouts decales, jours entre elles, deux clous a chaque bout
++vec4 plank(vec2 p, float px) {           // x : planche au hasard, y : jour (0) / bois (1), z : clou, w : relief
++  float W = stone_tint.z, u = p.x / W + .16 * sin(p.x / W * 2.1), i = floor(u), f = fract(u), id = gHash(vec2(i, 11.));
++  float len = 3.2 + 2.2 * gHash(vec2(i, 5.)), v = p.y / len + id * 7., j = floor(v), g = fract(v), n = gHash(vec2(i * 3.1, j + 2.));
++  float side = min(f, 1. - f) * W, end = min(g, 1. - g) * len, gap = .006 + .010 * gHash(vec2(i + step(.5, f), 23.));
++  float wood = smoothstep(gap * .5, gap + px, side + snz(vec2(p.x * .2, p.y), 5., px) * .004) * smoothstep(.003, .009 + px, end);
++  wood = 1. - (1. - wood) * min(1., gap * 1.6 / max(px, 1e-4));      // plus fin qu'un pixel : le jour garde sa vraie part de noir
++  vec2 q = vec2(abs(f - .5) * W - W * .27, end - .07);
++  return vec4(n, wood, (1. - smoothstep(.007, .010 + px, length(q))) * step(px, .03), (n - .5) * .012 + smoothstep(0., .02, side) * .004);
+ }
+ vec3 cityWood(vec3 paint, vec2 p, float px, out vec2 slope) {
++  vec4 b = vec4(.5, 1., 0., 0.);
++  if (stone_tint.z > 0.) { b = plank(p, px); p += vec2(b.x * 9., b.x * 31.); }
+   float c1, crack, e = max(.004, px * .8), h = woodHeight(p, px, crack), relief = 1. - smoothstep(.03, .14, px);
+   slope = vec2(0.);
+   if (relief > 0.) slope = clamp(vec2(woodHeight(p + vec2(e, 0.), px, c1) - h, woodHeight(p + vec2(0., e), px, c1) - h) / e, -1.1, 1.1) * relief;
+   float tone = gNoise(vec2(p.x * 7., p.y * .5) + 3.) * .5 + snz(vec2(p.x, p.y * .05), 40., px) * .5;
+   vec3 c = mix(paint, vec3(dot(paint, vec3(.33))) * vec3(1.12, 1., .86), .35) * (1.12 + .30 * tone);      // bois sec, grise par le soleil
+-  return c * mix(1., .38, crack);
++  if (stone_tint.z > 0.) {
++    c *= mix(vec3(.90, .90, .91), vec3(1.10, 1.05, 1.), b.x) * mix(.30, 1., b.y);
++    c = mix(c, vec3(.20, .16, .14), b.z);
++    slope *= b.y; crack *= .55;
++  }
++  return c * mix(1., .48, crack);
+ }
+ vec3 cityMetal(vec3 light, vec3 P, vec3 N, vec2 uv, vec3 T0) {
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index e34cbc33..d3c88df2 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1095,6 +1095,7 @@ void main() {
+       color = vec4(base_light, fragment_color.a) * T0;
+     if (sand_ground == 15 || sand_ground == 9) color.rgb = cityMetal(base_light, arena_world, world_uv_normal, tex_coord.xy, T0.rgb);
+     else if (sand_ground == 5) color.rgb = desertRock(base_light, arena_world, world_uv_normal);
++    else if (sand_ground == 6) color.rgb = desertMud(base_light, arena_world, world_uv_normal);
+     else if (sand_ground >= 10) color.rgb = cityStone(base_light, arena_world, world_uv_normal, tex_coord.y);
+     else if (sand_ground != 0) color.rgb = citySand(base_light, arena_world, world_uv_normal);
+     else color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3.cpp b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+index c314eef2..3a6d0cb5 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+@@ -664,6 +664,27 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+       if(m_coastal_native_runs.empty())continue;
+     }
+ 
++    // Feux fixes du desert, du temple et de Haven (autre image) : meme principe, positions connues (WorldFireSources.inc)
++    if (render_state->version == GameVersion::Jak3 && render_state->has_pc_data && FireField::enabled) {
++      const int kind = FireField::world_kind(render_state->texture_pool->get_debug_texture_name_from_tbp(tbp));
++      if (kind) {
++        std::vector<CoastalNativeRun> kept; bool hidden = false;
++        for (u32 i = 0; i < bucket->ids.size(); i += 5) {
++          const u32 count = std::min<u32>(5, u32(bucket->ids.size()) - i), id = bucket->ids[i];
++          if (count == 5 && id < m_vertices_3d.size()) {
++            const auto& v = m_vertices_3d[id];
++            if (FireField::world_claim({v.xyz_sx.x() / 4096.f, v.xyz_sx.y() / 4096.f, v.xyz_sx.z() / 4096.f,
++                                        v.xyz_sx.w() / 4096.f, v.rgba.w()}, kind)) { hidden = true; continue; }
++          }
++          if (!kept.empty() && kept.back().start + kept.back().count == i) kept.back().count += count;
++          else kept.push_back({i, count});
++        }
++        if (hidden) {
++          m_coastal_native_runs = std::move(kept);
++          if (m_coastal_native_runs.empty()) continue;
++        }
++      }
++    }
+     // Feu du remaster : les flammes natives (flame01) ne sont plus dessinees ; leurs positions sont confiees a
+     // ModernFire, qui dessine le nouveau feu a leur place (dans tous les lieux).
+     if (render_state->version == GameVersion::Jak3 && render_state->has_pc_data && FireField::enabled &&
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3_Glow.cpp b/game/graphics/opengl_renderer/sprite/Sprite3_Glow.cpp
+index 3149af97..b6bad39b 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3_Glow.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3_Glow.cpp
+@@ -1,3 +1,4 @@
++#include "game/graphics/opengl_renderer/FireField.h"
+ #include "game/graphics/opengl_renderer/sprite/Sprite3.h"
+ 
+ struct SpriteGlowData {
+@@ -218,7 +219,12 @@ void Sprite3::glow_dma_and_draw(DmaFollower& dma,
+     ASSERT(vecdata_xfer.size_bytes == 4 * 16);
+     ASSERT(shader_xfer.size_bytes == 5 * 16);
+ 
+-    if (m_enable_glow) {
++    // Halo des feux fixes : l'original nait et meurt au hasard toutes les 0,2 s (il clignote et eblouit) ;
++    // ModernFire dessine un halo stable a la place.
++    float glow_at[4]; memcpy(glow_at, vecdata_xfer.data, 16);
++    const bool fire_glow = render_state->version == GameVersion::Jak3 && render_state->has_pc_data && FireField::enabled &&
++        FireField::world_claim({glow_at[0] / 4096.f, glow_at[1] / 4096.f, glow_at[2] / 4096.f, glow_at[3] / 4096.f, 0.f}, 2);
++    if (m_enable_glow && !fire_glow) {
+       if (m_glow_renderer.at_max_capacity()) {
+         m_glow_renderer.flush(render_state, prof);
+       }
+-- 
+2.54.0.windows.1
+
