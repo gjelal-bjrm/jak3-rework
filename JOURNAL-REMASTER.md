@@ -604,7 +604,7 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - [ ] Désert : montagnes et rochers (toutes les zones), rochers bas et cailloux
 - [ ] Désert : végétation (herbes, cactus, palmiers, pins, buissons, roseaux)
 - [ ] Désert : constructions (corral, ponts, ruines, temple, totems, métaux, maison des maraudeurs)
-- [ ] Spargus : végétation et feuillages (palmiers, cactus, arbustes, plantes en pot, fleurs)
+- [x] Spargus : végétation et feuillages (palmiers, cactus, arbustes, fleurs) ; reste le palais
 - [ ] TOUTE la végétation, partout : herbe, fleurs, cactus, arbres, et les petites plantes ou fleurs accrochées aux maisons
 - [x] Garage du désert : murs, sol, porte, rail, objets
 - [x] Garage du désert : véhicules (tous)
@@ -634,3 +634,20 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - Outil : `python qa_fenetres.py <nom> [filtre] --lieu city|market [--hour 22]` photographie toutes les fenêtres.
 - Vérifié : 12 fenêtres de jour, 5 de nuit, 0 erreur de shader. Carte graphique : 40 % au garage.
   Pas encore vu : marché de nuit, scènes cinématiques avec les nouvelles ombres.
+
+### 41. Végétation et cailloux de Spargus, mémoire vive défectueuse (25/12)
+
+- **Végétation** (`city-remaster/environment/plants-v3/`) : 1 551 touffes d'herbe brin par brin avec épis, cactus ronds à côtes,
+  épines et fleurs, grand cactus mobile (écailles, épines, pétales, `cactusSurface` dans `vehicle.glsl`). Vus de jour et de nuit.
+- **Cailloux** (`stones-v3/author.py`, 2 832 pierres ; `ShrubSmooth.h` pour les petits) : coins de pyramide retaillés en grès érodé.
+  La nuit, ils avaient une lumière presque nulle (noirs sur sable clair) : plancher dans `cityPebble`.
+- **Sable vu de très près** : les grains devenaient des taches de camouflage ; détail plus fin ajouté (`sand_city.glsl`).
+- **Mer** : carte graphique de 80 à 54 % au marché. L'eau cachée derrière les maisons était calculée pour rien (le shader écrit
+  sa profondeur) ; rejet manuel ajouté. Mesure par étape : variable `REMASTER_GPU=1`, lignes « GPU » de `remaster-runtime.log`.
+- **Plantages au lancement** : mon erreur (tableau lu hors limites dans `PalaceMaterials.h`), corrigée. Boîte noire ajoutée :
+  `remaster-crash.log`, à lire avec `python qa_plantage.py`.
+- **Mémoire vive défectueuse sur le PC de Gjelal** : un bit reste collé à 1 (`test_memoire.py`, 5 passes sur 5). C'est la cause très
+  probable des échecs au hasard de `palace_mesh_bridge`. `garde_memoire.py` trouve la page abîmée et la garde occupée tant qu'il
+  tourne : **à relancer après chaque démarrage du PC, avant toute construction**, et vérifier `PROTEGE` dans `qa/garde-memoire.txt`.
+  Avec lui : trois constructions identiques sur trois. Vraie réparation : trouver et remplacer la barrette.
+- Construction (`remaster-build/build.py`) : géométrie gardée en cache, textures à part, deux niveaux à la fois.

@@ -1,0 +1,16 @@
+{
+ "textures": [
+  {
+   "name": "wascity-cactus-tall",
+   "width": 512,
+   "height": 1024,
+   "rgba_file": "C:\\Users\\Gjelal\\Documents\\OpenGoal\\prototypes\\spargus-arena-v0.1\\city-remaster\\environment\\plants-v3\\cactus-tall.rgba"
+  },
+  {
+   "name": "wascity-cactus-tall-base",
+   "width": 512,
+   "height": 1024,
+   "rgba_file": "C:\\Users\\Gjelal\\Documents\\OpenGoal\\prototypes\\spargus-arena-v0.1\\city-remaster\\environment\\plants-v3\\cactus-tall-base.rgba"
+  }
+ ]
+}

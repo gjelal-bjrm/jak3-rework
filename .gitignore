@@ -166,3 +166,6 @@ materials-v2/*/*-surfaces.json
 # tribunes : geometrie extraite du jeu et fichiers generes (seuls les scripts sont publies)
 /arena-remaster/stands/*
 !/arena-remaster/stands/*.py
+
+/remaster-build/geo/
+/city-remaster/environment/stones-v3/*patch*.json

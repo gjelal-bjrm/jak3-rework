@@ -24,7 +24,8 @@ ORIGINAL = ROOT.parents[1] / 'active/jak3/data/out/jak3/fr3'
 BRIDGE = ROOT / 'engine-build/bin/Release/palace_mesh_bridge.exe'
 DATA = ROOT / 'data/out/jak3/fr3'
 
-TEXTURE_SETS = [ROOT / 'arena-remaster/textures/textures-genshin.json',   # arene (76, style Genshin choisi)
+TEXTURE_SETS = [ROOT / 'city-remaster/environment/plants-v3/textures.json',   # plantes refaites
+                ROOT / 'arena-remaster/textures/textures-genshin.json',   # arene (76, style Genshin choisi)
                 ROOT / 'textures-remaster/textures.json']                   # tout le decor (kit Codex)
 AO = ROOT / 'arena-remaster/objects'
 GEOMETRY = {
@@ -37,6 +38,8 @@ GEOMETRY = {
     'wasstadb': {'base': AO / 'wasstadb-before-textures.fr3', 'patches': [ROOT / 'arena-remaster/scaffolds/uv-rest.json', ROOT / 'arena-remaster/scaffolds/scaffolds-patch.json']},
     'wasstadc': {'base': AO / 'wasstadc-before-textures.fr3', 'patches': []},
 }
+# niveaux ou les textures neuves de la geometrie comptent dans l'empreinte (redessinees souvent)
+OWN_TEXTURES = {'wascitya', 'wascityb'}
 # patchs de geometrie ajoutes par les chantiers suivants (ville, desert...) : fichier registre
 REGISTRY = HERE / 'geometry.json'
 
@@ -111,7 +114,79 @@ def ensure_variants(level):
     if changed: (ROOT / 'variant-hashes.json').write_text(json.dumps(hashes, indent=2) + '\n', encoding='utf-8')
 
 
+def run_bridge(base, patch_file, out):
+    """Un echec au hasard (2 sur 19 le 25/12, avec la meme entree) est retente une fois."""
+    for attempt in range(2):
+        run = subprocess.run([str(BRIDGE), str(base), str(patch_file), str(out)], capture_output=True, text=True, errors='replace')
+        if run.returncode == 0: break
+        print(f'essai {attempt + 1} echoue ({Path(patch_file).name}, code {run.returncode & 0xffffffff:#x}) {run.stderr[-200:]}', flush=True)
+    return run
+
+
+def geometry_stage(level, spec, base):
+    """Niveau avec sa geometrie refaite, garde dans geo/ : changer une texture ne refait pas la geometrie (3 min -> 20 s)."""
+    if not spec['patches']: return base
+    out = HERE / 'geo' / f'{level}.fr3'; mark = out.with_suffix('.stamp'); out.parent.mkdir(exist_ok=True)
+    stamp = '|'.join(map(stamp_of, [base, BRIDGE, *spec['patches']]))
+    drop_bridge = lambda t: [x for x in t.split('|') if not x.startswith(BRIDGE.name)]   # un moteur recompile ne refait pas tout
+    if out.exists() and mark.exists() and drop_bridge(mark.read_text()) == drop_bridge(stamp): return out
+    patch = {'description': f'Geometrie : {level}', 'remove': [], 'add': []}
+    if spec.get('first'): patch.update(match_position=True, preserve_bvh=True)
+    seen = set()
+    for p in spec['patches']:
+        part = json.loads(Path(p).read_text())
+        for face in part['remove']:
+            k = tuple(face.get(x) for x in ('tree_type', 'geom', 'tree', 'draw', 'stream_index'))
+            assert k not in seen, ('remplacements qui se chevauchent', level, p)
+            seen.add(k)
+        patch['remove'] += part['remove']; patch['add'] += part['add']
+        patch.setdefault('add_bin', []).extend(part.get('add_bin', []))
+        if part.get('drop'): patch.setdefault('drop', []).extend(part['drop'])
+        for t in part.get('new_textures', []):             # textures neuves (ex. folioles des palmiers)
+            if all(x['name'] != t['name'] for x in patch.setdefault('new_textures', [])): patch['new_textures'].append(t)
+        del part
+    file = HERE / 'patches' / f'{level}-geo.json'; file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps(patch, separators=(',', ':'))); del patch
+    run = run_bridge(base, file, out)
+    if run.returncode: raise RuntimeError(f'geometrie {level} code {run.returncode & 0xffffffff:#x} {run.stdout[-1500:]} {run.stderr[-1500:]}')
+    mark.write_text(stamp); file.unlink(); return out
+
+
+def build_level(job):
+    """Un niveau, dans son propre processus : geometrie puis textures. Rend (niveau, cle, nombre de textures, message)."""
+    level, spec, base, key, tex, extra = job
+    try:
+        base = geometry_stage(level, spec, base)
+        patch = {'description': f'Remaster : {level}', 'remove': [], 'add': [], 'textures': tex, 'textures_optional': True}
+        # une texture de geometrie (brin d'herbe...) redessinee est remplacee aussi
+        own = []
+        for p in spec['patches']: own += tail_textures(p)
+        patch['textures'] = tex + [t for t in own if all(t['name'] != x['name'] for x in tex)]
+        if extra: patch['new_textures'] = [{k: t[k] for k in ('name', 'page', 'width', 'height', 'rgba_file')} for t in extra]
+        file = HERE / 'patches' / f'{level}.json'; file.parent.mkdir(exist_ok=True); file.write_text(json.dumps(patch, separators=(',', ':')))
+        out = HERE / 'out' / f'{level}.fr3'; out.parent.mkdir(exist_ok=True)
+        run = run_bridge(base, file, out); replaced = None
+        for line in run.stdout.splitlines():
+            if line.startswith('Textures replaced in this level:'): replaced = int(line.split(':')[1])
+        wanted = len(patch['textures'])
+        if run.returncode or (replaced != wanted and wanted): return level, key, None, f'textures {replaced}/{wanted} code {run.returncode & 0xffffffff:#x} {run.stdout[-1500:]} {run.stderr[-1500:]}'
+        return level, key, wanted, ''
+    except Exception as e:
+        return level, key, None, repr(e)[:3000]
+
+
+def tail_textures(path):
+    """« new_textures » d'un patch de geometrie, sans relire tout le fichier (note a cote, refaite si le patch change)."""
+    note = HERE / 'geo' / (Path(path).parent.name + '-' + Path(path).stem + '.textures.json'); note.parent.mkdir(exist_ok=True); stamp = stamp_of(path)
+    if note.exists():
+        d = json.loads(note.read_text())
+        if d['stamp'] == stamp: return d['textures']
+    tex = json.loads(Path(path).read_text()).get('new_textures', [])
+    note.write_text(json.dumps({'stamp': stamp, 'textures': tex})); return tex
+
+
 def main(args):
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     geo = geometry()
     inventory = json.loads((HERE / 'textures-by-level.json').read_text())
     textures = {}
@@ -126,7 +201,7 @@ def main(args):
     force = '--all' in args
     wanted = [a for a in args if not a.startswith('--')]
     levels = sorted(set(inventory) | set(geo))
-    report = []
+    report, jobs = [], []
     for level in levels:
         if wanted and level not in wanted: continue
         names = {n for n, w, h in inventory.get(level, [])}
@@ -142,46 +217,26 @@ def main(args):
             if maps or fam.get('always'): extra += maps + fam['world']
         if not tex and not spec['patches'] and level not in geo and not extra: continue
         base = base_of(level, geo)
+        own = [t for p in spec['patches'] for t in tail_textures(p)]
         stamp = [stamp_of(base)] + [stamp_of(p) for p in spec['patches']] + \
-                [f"{t['name']}:{Path(t['rgba_file']).stat().st_mtime:.0f}" for t in tex + extra]
+                [f"{t['name']}:{Path(t['rgba_file']).stat().st_mtime:.0f}" for t in tex + extra + (own if '--own' in args or level in OWN_TEXTURES else [])]
         key = hashlib.sha256('|'.join(stamp).encode()).hexdigest()
         if not force and stamps.get(level) == key and (DATA / f'{level}.fr3').exists():
             continue
-        patch = {'description': f'Remaster : {level}', 'remove': [], 'add': [], 'textures': tex, 'textures_optional': True}
-        if spec.get('first'): patch.update(match_position=True, preserve_bvh=True)
-        if extra: patch['new_textures'] = [{k: t[k] for k in ('name', 'page', 'width', 'height', 'rgba_file')} for t in extra]
-        seen = set()
-        for p in spec['patches']:
-            part = json.loads(Path(p).read_text())
-            for face in part['remove']:
-                k = tuple(face.get(x) for x in ('tree_type', 'geom', 'tree', 'draw', 'stream_index'))
-                assert k not in seen, ('remplacements qui se chevauchent', level, p)
-                seen.add(k)
-            patch['remove'] += part['remove']; patch['add'] += part['add']
-            patch.setdefault('add_bin', []).extend(part.get('add_bin', []))
-            for t in part.get('new_textures', []):             # textures neuves (ex. folioles des palmiers)
-                if all(x['name'] != t['name'] for x in patch.setdefault('new_textures', [])): patch['new_textures'].append(t)
-            del part
-        (HERE / 'patches').mkdir(exist_ok=True)
-        patch_file = HERE / 'patches' / f'{level}.json'
-        patch_file.write_text(json.dumps(patch, separators=(',', ':')))
-        del patch
-        out = HERE / 'out' / f'{level}.fr3'; out.parent.mkdir(exist_ok=True)
-        run = subprocess.run([str(BRIDGE), str(base), str(patch_file), str(out)], capture_output=True, text=True, errors='replace')
-        replaced = None
-        for line in run.stdout.splitlines():
-            if line.startswith('Textures replaced in this level:'): replaced = int(line.split(':')[1])
-        ok = run.returncode == 0 and (replaced == len(tex) or not tex)
-        print(f'{level:12s} textures {replaced}/{len(tex)}  patchs {len(spec["patches"])}  {"OK" if ok else "ECHEC"}', flush=True)
-        if not ok:
-            print('code', run.returncode, hex(run.returncode & 0xffffffff), run.stdout[-1500:], run.stderr[-1500:]); report.append((level, 'echec')); continue
-        rel = rel_of(level)
-        shutil.copy2(out, ROOT / 'data' / rel)
-        subprocess.run([sys.executable, str(ROOT / 'sync_variant.py'), rel], check=True, capture_output=True)
-        ensure_variants(level)
-        stamps[level] = key
-        stamps_path.write_text(json.dumps(stamps, indent=1))
-        report.append((level, len(tex)))
+        jobs.append((level, spec, base, key, tex, extra))
+    # deux niveaux a la fois : un patch de 2 Go demande une vingtaine de Go de memoire
+    with ProcessPoolExecutor(2) as pool:
+        for done in as_completed([pool.submit(build_level, j) for j in jobs]):
+            level, key, count, message = done.result()
+            print(f'{level:12s} {"OK, " + str(count) + " textures" if count is not None else "ECHEC " + message}', flush=True)
+            if count is None: report.append((level, 'echec')); continue
+            rel = rel_of(level)
+            shutil.copy2(HERE / 'out' / f'{level}.fr3', ROOT / 'data' / rel)
+            subprocess.run([sys.executable, str(ROOT / 'sync_variant.py'), rel], check=True, capture_output=True)
+            ensure_variants(level)
+            stamps[level] = key
+            stamps_path.write_text(json.dumps(stamps, indent=1))
+            report.append((level, count))
     print(f'{len(report)} niveau(x) reconstruit(s)')
     return report
 

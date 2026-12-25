@@ -9,13 +9,17 @@
   "base": "city-remaster/cliffs/wascityb-before-cliffs.fr3",
   "patches": [
    "city-remaster/cliffs/wascityb-shore-patch.json",
-   "city-remaster/uv/uv-patch-wascityb.json"
+   "city-remaster/uv/uv-patch-wascityb.json",
+   "city-remaster/environment/plants-v3/wascityb-plants-patch.json",
+   "city-remaster/environment/stones-v3/wascityb-stones-patch.json"
   ]
  },
  "wascitya": {
   "base": "city-remaster/cliffs/wascitya-before-cliffs.fr3",
   "patches": [
-   "city-remaster/uv/uv-patch-wascitya.json"
+   "city-remaster/uv/uv-patch-wascitya.json",
+   "city-remaster/environment/plants-v3/wascitya-plants-patch.json",
+   "city-remaster/environment/stones-v3/wascitya-stones-patch.json"
   ]
  },
  "desertb": {

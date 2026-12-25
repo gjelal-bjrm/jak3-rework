@@ -215,7 +215,7 @@ def probe_position(sock, game, game_log, tag, timeout):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if game.poll() is not None:
-            sys.exit("Le jeu s'est ferme avant la fin de la mise en place.")
+            sys.exit(f"Le jeu s'est ferme avant la fin de la mise en place (code {game.returncode & 0xffffffff:#x}).")
         nrepl_send(sock, form)
         time.sleep(2)
         for match in POS_PATTERN.finditer(log_text(game_log)):

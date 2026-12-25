@@ -9,6 +9,7 @@ CMAKE = Path('C:/Program Files (x86)/Microsoft Visual Studio/2019/BuildTools/Com
 # The desktop shell can expose both Path and PATH. MSBuild rejects duplicate keys.
 env = {key.upper(): value for key, value in os.environ.items()}
 env['CL'] = '/MP6'
+env['LINK'] = '/MAP'        # gk.map : traduit les adresses de remaster-crash.log (qa_plantage.py)
 with (ROOT / 'liquids-v3/build-engine.log').open('w', encoding='utf-8') as log:
     result = subprocess.run([str(CMAKE), '--build', str(ROOT / 'engine-build'),
                              '--config', 'Release', '--target', 'gk', 'palace_mesh_bridge', '--parallel', '6'],

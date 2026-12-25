@@ -1,0 +1,816 @@
+From a11d0f02484e83c7d626d1aa9121bc7443018771 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 04:17:37 +0100
+Subject: [PATCH] Spargus plants, stones at night, hidden sea culling, crash
+ black box (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GpuClock.h      | 53 +++++++++++++++++
+ game/graphics/opengl_renderer/GrassAnchors.h  |  3 +-
+ .../opengl_renderer/OpenGLRenderer.cpp        | 18 +++++-
+ game/graphics/opengl_renderer/ShrubNormals.h  | 54 +++++++++++++++++
+ .../background/PalaceMaterials.h              |  6 +-
+ .../opengl_renderer/background/Shrub.cpp      | 14 +++++
+ .../opengl_renderer/background/Shrub.h        |  1 +
+ .../opengl_renderer/foreground/Merc2.cpp      |  4 ++
+ .../opengl_renderer/loader/MercSmooth.h       | 59 ++++++++++++++++++-
+ .../opengl_renderer/loader/ShrubSmooth.h      |  2 +-
+ .../opengl_renderer/ocean/ModernOcean.h       | 48 ++++++++++++++-
+ .../shaders/modern_ocean_surface.frag         |  9 ++-
+ .../shaders/modern_ocean_surface.vert         |  7 +--
+ .../opengl_renderer/shaders/sand_city.glsl    |  8 ++-
+ .../opengl_renderer/shaders/shrub.frag        |  8 ++-
+ .../opengl_renderer/shaders/vehicle.glsl      | 29 +++++++++
+ game/main.cpp                                 | 35 +++++++++++
+ tools/palace_mesh_bridge.cpp                  | 42 ++++++++++++-
+ 18 files changed, 380 insertions(+), 20 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/GpuClock.h
+ create mode 100644 game/graphics/opengl_renderer/ShrubNormals.h
+
+diff --git a/game/graphics/opengl_renderer/GpuClock.h b/game/graphics/opengl_renderer/GpuClock.h
+new file mode 100644
+index 00000000..0d9ecf25
+--- /dev/null
++++ b/game/graphics/opengl_renderer/GpuClock.h
+@@ -0,0 +1,53 @@
++#pragma once
++// Chronometre de la carte graphique par etape de dessin, pour les mesures (REMASTER_GPU=1) : toutes les 4 s, le journal
++// donne le temps moyen de chaque etape en ms. Rien n'est fait sans la variable.
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <map>
++#include <string>
++#include <vector>
++#include "common/log/log.h"
++#include "third-party/glad/include/glad/glad.h"
++
++class GpuClock {
++ public:
++  static GpuClock& get() { static GpuClock c; return c; }
++  bool on() const { return m_on; }
++  // fin d'une etape : le temps depuis la marque precedente lui revient
++  void mark(const std::string& name) {
++    if (!m_on) return;
++    auto& f = m_frames[m_frame];
++    if (f.used == f.queries.size()) { f.queries.push_back(0); glGenQueries(1, &f.queries.back()); f.names.emplace_back(); }
++    f.names[f.used] = name;
++    glQueryCounter(f.queries[f.used++], GL_TIMESTAMP);
++  }
++  void begin_frame() {
++    if (!m_on) return;
++    m_frame = (m_frame + 1) % 6;
++    auto& f = m_frames[m_frame];                                // image vieille de 6 : ses mesures sont pretes
++    GLuint64 last = 0;
++    for (size_t i = 0; i < f.used; i++) {
++      GLuint64 t = 0; glGetQueryObjectui64v(f.queries[i], GL_QUERY_RESULT, &t);
++      if (i) m_total[f.names[i]] += (t - last) / 1e6;
++      last = t;
++    }
++    if (f.used) m_count++;
++    f.used = 0;
++    mark("debut");
++    const auto now = std::chrono::steady_clock::now();
++    if (std::chrono::duration<double>(now - m_since).count() > 4. && m_count) {
++      std::vector<std::pair<double, std::string>> v; double all = 0;
++      for (auto& [n, t] : m_total) { v.push_back({t / m_count, n}); all += t / m_count; }
++      std::sort(v.rbegin(), v.rend());
++      std::string s = fmt::format("GPU {:.2f} ms ({} images)", all, m_count);
++      for (size_t i = 0; i < v.size() && i < 16 && v[i].first > .05; i++) s += fmt::format(" | {} {:.2f}", v[i].second, v[i].first);
++      lg::info("{}", s); m_total.clear(); m_count = 0; m_since = now;
++    }
++  }
++
++ private:
++  struct Frame { std::vector<GLuint> queries; std::vector<std::string> names; size_t used = 0; };
++  Frame m_frames[6]; int m_frame = 0, m_count = 0; const bool m_on = std::getenv("REMASTER_GPU") != nullptr;
++  std::map<std::string, double> m_total; std::chrono::steady_clock::time_point m_since = std::chrono::steady_clock::now();
++};
+diff --git a/game/graphics/opengl_renderer/GrassAnchors.h b/game/graphics/opengl_renderer/GrassAnchors.h
+index d8e921b2..eedc012a 100644
+--- a/game/graphics/opengl_renderer/GrassAnchors.h
++++ b/game/graphics/opengl_renderer/GrassAnchors.h
+@@ -66,7 +66,8 @@ Result build(const Tree& tree, const Textures& textures, const std::string& leve
+   std::vector<const typename std::decay_t<decltype(tree.static_draws)>::value_type*> draws;
+   for (const auto& draw : tree.static_draws) {
+     if (draw.tree_tex_id >= 0 && size_t(draw.tree_tex_id) < textures.size() &&
+-        textures[draw.tree_tex_id].debug_name == "market-shrub-orange-v1") draws.push_back(&draw);
++        (textures[draw.tree_tex_id].debug_name == "market-shrub-orange-v1" ||
++         textures[draw.tree_tex_id].debug_name == "city-grass-blade-v3")) draws.push_back(&draw);
+   }
+   if (draws.empty()) return result;
+   const auto& vertices = tree.unpacked.vertices;
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.cpp b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+index 93867409..5365afc6 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.cpp
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+@@ -5,6 +5,7 @@
+ #include "common/log/log.h"
+ #include "common/util/FileUtil.h"
+ 
++#include "game/graphics/opengl_renderer/GpuClock.h"
+ #include "game/graphics/opengl_renderer/BlitDisplays.h"
+ #include "game/graphics/opengl_renderer/DepthCue.h"
+ #include "game/graphics/opengl_renderer/DirectRenderer.h"
+@@ -1427,6 +1428,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+   // The first thing the DMA chain should be a call to a common default-registers chain.
+   // this chain resets the state of the GS. After this is buckets
+   m_category_times.fill(0);
++  GpuClock::get().begin_frame();
+ 
+   m_render_state.buckets_base = dma.current_tag_offset();  // starts at 0 in jak 2
+   m_render_state.next_bucket = m_render_state.buckets_base + 16;
+@@ -1444,6 +1446,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       glFinish();
+     }
+ 
++    if (GpuClock::get().on()) GpuClock::get().mark(renderer->name_and_id());
+     // lg::info("Render: {} end", g_current_renderer);
+     //  should have ended at the start of the next chain
+     ASSERT(dma.current_tag_offset() == m_render_state.next_bucket);
+@@ -1456,14 +1459,17 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+     if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::HFRAG) {
+       auto p = prof.make_scoped_child("modern-shadows");
+       m_modern_shadows.render(&m_render_state);
++      GpuClock::get().mark("ombres du soleil");
+       DynShadows::get().begin(&m_render_state);   // ombres des personnages et vehicules
+       m_ground_map.render(&m_render_state);   // hauteur du sable de la ville
+       m_sand_trail.update(&m_render_state);   // empreintes, avant le sol
++      GpuClock::get().mark("ombres mobiles, sable");
+     }
+     // eclairage moderne : occlusion ambiante sur le decor opaque (avant transparents et personnages)
+     if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::TEX_L0_ALPHA) {
+       auto p = prof.make_scoped_child("modern-ao");
+       m_modern_ao.render(&m_render_state);
++      GpuClock::get().mark("occlusion");
+     }
+     // hack to draw the collision mesh in the middle the drawing
+     if (bucket_id + 1 == (int)jak3::BucketId::TEX_L0_ALPHA &&
+@@ -1472,31 +1478,41 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       m_collide_renderer.render(&m_render_state, p);
+     }
+ 
+-    if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::OCEAN_NEAR)
++    if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::OCEAN_NEAR) {
+       DynShadows::get().apply(&m_render_state, m_modern_ao.depth());
++      GpuClock::get().mark("ombres mobiles posees");
++    }
+     if (bucket_id == (int)jak3::BucketId::OCEAN_NEAR) {
+       auto fire_prof = prof.make_scoped_child("palace-fire-before-water");
+       m_city_interiors.render(&m_render_state);
++      GpuClock::get().mark("appartements");
+       if (!m_modern_fire.enabled()) m_palace_fire.render(&m_render_state);  // ancien prototype (comparaison)
+     }
+     if (bucket_id == (int)jak3::BucketId::BUCKET567) {
+       m_modern_weather.update(&m_render_state);   // meteo : nuages, couleurs du moment
++      GpuClock::get().mark("meteo maj");
+       m_modern_sky.render(&m_render_state);   // avant la mer : elle reflete le nouveau ciel
++      GpuClock::get().mark("ciel");
+       m_modern_ocean.render(&m_render_state);
++      GpuClock::get().mark("mer");
+       m_sand_trail.grains(&m_render_state);   // sable souleve par les pas
+       m_water_fountains.render(&m_render_state);
+       m_water_spray.render(&m_render_state);
++      GpuClock::get().mark("fontaines");
+     }
+     if (bucket_id == (int)jak3::BucketId::GENERIC_WARP) {
+       auto p = prof.make_scoped_child("modern-weather");
+       m_modern_beam.render(&m_render_state);      // rayon des departs de mission (avant la meteo)
+       WeatherReflect::capture(&m_render_state);   // image pour les reflets des flaques (avant brouillard et pluie)
+       m_modern_weather.render(&m_render_state);   // brouillard, pluie, neige, sable (avant l'interface)
++      GpuClock::get().mark("brume meteo");
+       // feu du remaster : apres le ciel, la mer, les sprites (spectateurs) et la brume. La brume se calcule
+       // sur la profondeur du decor : devant le ciel elle serait opaque et effacerait la flamme.
+       if (m_modern_fire.enabled()) m_modern_fire.render(&m_render_state);
+       m_modern_glow.render(&m_render_state);   // rayonnement des lampes (lieux fermes), avant l'interface
++      GpuClock::get().mark("lueurs");
+       m_modern_tone.render(&m_render_state);   // HDR -> ecran : halo, exposition, courbe
++      GpuClock::get().mark("image finale");
+     }
+     if (bucket_id == (int)jak3::BucketId::TEX_HUD_HUD_ALPHA) {
+       auto p = prof.make_scoped_child("color-filter");
+diff --git a/game/graphics/opengl_renderer/ShrubNormals.h b/game/graphics/opengl_renderer/ShrubNormals.h
+new file mode 100644
+index 00000000..8e52dbee
+--- /dev/null
++++ b/game/graphics/opengl_renderer/ShrubNormals.h
+@@ -0,0 +1,54 @@
++#pragma once
++// Normales lisses calculees au chargement pour certaines plantes refaites (cactus) : somme des normales des triangles
++// qui se touchent, sommets soudes par position (0,5 mm).
++#include <array>
++#include <cmath>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include "common/common_types.h"
++
++namespace ShrubNormals {
++using N = std::array<float, 3>;
++template <typename Tree, typename Textures>
++std::vector<N> build(const Tree& tree, const Textures& textures) {
++  std::vector<N> out;
++  const auto& V = tree.unpacked.vertices;
++  const auto key = [&](u32 i) {
++    const auto q = [](float v) { return (u64)((s64)std::lround(v * .5f) & 0x1fffff); };
++    return q(V[i].x) | (q(V[i].y) << 21) | (q(V[i].z) << 42);
++  };
++  for (size_t t = 0; t < textures.size(); t++) {
++    if (textures[t].debug_name != "city-cactus-skin-v3" && textures[t].debug_name != "city-cactus-bloom-v3" &&
++        textures[t].debug_name.rfind("plant-smooth-", 0) != 0) continue;
++    std::unordered_map<u64, N> sum;
++    for (int pass = 0; pass < 2; pass++) {
++      for (const auto& draw : tree.static_draws) {
++        if ((size_t)draw.tree_tex_id != t) continue;
++        u32 a = 0, b = 0;
++        int run = 0;
++        for (size_t i = draw.first_index_index; i < size_t(draw.first_index_index) + draw.num_indices; i++) {
++          const u32 c = tree.indices[i];
++          if (c == UINT32_MAX) { run = 0; continue; }
++          if (pass == 1) {
++            if (out.empty()) out.resize(V.size(), N{0.f, 0.f, 0.f});
++            N n = sum[key(c)];
++            const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
++            if (l > 0.f) out[c] = {n[0] / l, n[1] / l, n[2] / l};
++            continue;
++          }
++          if (run >= 2) {
++            const auto &A = V[run % 2 ? b : a], &B = V[run % 2 ? a : b], &C = V[c];
++            const float u[3] = {(B.x - A.x) / 4096.f, (B.y - A.y) / 4096.f, (B.z - A.z) / 4096.f}, w[3] = {(C.x - A.x) / 4096.f, (C.y - A.y) / 4096.f, (C.z - A.z) / 4096.f};
++            const N n = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
++            for (u32 id : {a, b, c}) { auto& s = sum[key(id)]; for (int k = 0; k < 3; k++) s[k] += n[k]; }
++          }
++          a = b; b = c; ++run;
++        }
++      }
++    }
++  }
++  return out;
++}
++}  // namespace ShrubNormals
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 0f54df94..b5008334 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -196,7 +196,9 @@ class PalaceMaterials {
+     ground_bind(program);          // carte de hauteur du sable de la ville
+     shadow_bind(program);          // ombres portees du soleil
+     const bool palm=kind && (m_names[texture]=="waspala-palmplant-leaf-02" || m_names[texture]=="waspala-shrub-plant" || m_names[texture]=="for-shrub-moss");
+-    const bool market_shrub=kind && m_names[texture]=="market-shrub-orange-v1";
++    const bool market_shrub=texture>=0 && size_t(texture)<m_names.size() &&
++        (m_names[texture]=="market-shrub-orange-v1" || m_names[texture]=="city-grass-blade-v3" ||
++         m_names[texture].rfind("des-grass-blade",0)==0);   // meme vent dans la ville et le desert
+     const bool market_wind=kind && m_names[texture]=="market-palm-leaf-v1";
+     glUniform1i(glGetUniformLocation(program,"market_wind_material"),market_wind);
+     glUniform1i(glGetUniformLocation(program,"palace_foliage"),market_shrub?2:(palm?1:0));
+@@ -311,7 +313,7 @@ class PalaceMaterials {
+     if (name=="market-support-wood-v1" || name=="market-palm-trunk-v1") return 2;
+     if (name=="market-support-metal-v1") return 3;
+     if (name=="market-palm-leaf-v1" || name=="market-shrub-orange-v1" ||
+-        name=="city-cactus-green-v2") return 5;
++        name=="city-cactus-green-v2" || name.rfind("city-cactus-",0)==0 || name=="city-grass-blade-v3") return 5;
+     if (name=="wascity-ocean-shore-rocks" ||
+         name=="wascity-ground2ocean-shore-rocks" ||
+         name=="wascity-rock-small" || name=="wascity-outerwall-rock") return 7;
+diff --git a/game/graphics/opengl_renderer/background/Shrub.cpp b/game/graphics/opengl_renderer/background/Shrub.cpp
+index 017a05d6..f79bc28a 100644
+--- a/game/graphics/opengl_renderer/background/Shrub.cpp
++++ b/game/graphics/opengl_renderer/background/Shrub.cpp
+@@ -1,5 +1,6 @@
+ #include "Shrub.h"
+ #include "game/graphics/opengl_renderer/GrassAnchors.h"
++#include "game/graphics/opengl_renderer/ShrubNormals.h"
+ 
+ #include "common/log/log.h"
+ 
+@@ -162,6 +163,18 @@ void Shrub::update_load(const LevelData* loader_data) {
+       glVertexAttrib4f(4, 0.f, 0.f, 0.f, 0.f);
+     }
+     // GRASS_ROOTS_END
++    // normales lisses des cactus et des petales (les plantes natives n'ont pas de normales)
++    const auto plant_normals = ShrubNormals::build(tree, lev_data->textures);
++    if (!plant_normals.empty()) {
++      glGenBuffers(1, &m_trees[l_tree].normal_buffer);
++      glBindBuffer(GL_ARRAY_BUFFER, m_trees[l_tree].normal_buffer);
++      glBufferData(GL_ARRAY_BUFFER, plant_normals.size() * sizeof(plant_normals[0]), plant_normals.data(), GL_STATIC_DRAW);
++      glEnableVertexAttribArray(5);
++      glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(plant_normals[0]), nullptr);
++    } else {
++      glDisableVertexAttribArray(5);
++      glVertexAttrib3f(5, 0.f, 0.f, 0.f);
++    }
+ 
+     glGenBuffers(1, &m_trees[l_tree].single_draw_index_buffer);
+     glGenBuffers(1, &m_trees[l_tree].index_buffer);
+@@ -236,6 +249,7 @@ void Shrub::discard_tree_cache() {
+     glDeleteBuffers(1, &tree.index_buffer);
+     glDeleteBuffers(1, &tree.single_draw_index_buffer);
+     if (tree.grass_root_buffer) glDeleteBuffers(1, &tree.grass_root_buffer);
++    if (tree.normal_buffer) glDeleteBuffers(1, &tree.normal_buffer);
+     glDeleteVertexArrays(1, &tree.vao);
+   }
+ 
+diff --git a/game/graphics/opengl_renderer/background/Shrub.h b/game/graphics/opengl_renderer/background/Shrub.h
+index 0ac15be8..5954b940 100644
+--- a/game/graphics/opengl_renderer/background/Shrub.h
++++ b/game/graphics/opengl_renderer/background/Shrub.h
+@@ -34,6 +34,7 @@ class Shrub : public BucketRenderer {
+   struct Tree {
+     GLuint vertex_buffer;
+     GLuint grass_root_buffer = 0;
++    GLuint normal_buffer = 0;
+     GLuint index_buffer;
+     GLuint single_draw_index_buffer;
+     GLuint time_of_day_texture;
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.cpp b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+index 3b7c43f4..f93a8831 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.cpp
++++ b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+@@ -58,6 +58,10 @@ std::mutex g_merc_data_mutex;
+ static int vehicle_material(const std::string& n) {
+   const auto starts = [&](const char* p) { return n.rfind(p, 0) == 0; };
+   const auto has = [&](const char* p) { return n.find(p) != std::string::npos; };
++  // grands cactus : 6 chair, 7 petales ; balise du « buisson ardent » : 1 tole peinte
++  if (starts("wascity-cactus-tall") || (starts("des-cactus-") && n != "des-cactus-leaf")) return 6;
++  if (n == "wascity-cactus-flower" || n == "des-cactus-leaf") return 7;
++  if (starts("was-burningbush-0")) return 1;
+   if (!starts("vehicle-") && !starts("rhino-") && !starts("intcept-")) return 0;
+   if (has("-lite-") || has("wire")) return 0;
+   if (has("wheel")) return 5;
+diff --git a/game/graphics/opengl_renderer/loader/MercSmooth.h b/game/graphics/opengl_renderer/loader/MercSmooth.h
+index be7a69cf..9f6c41d3 100644
+--- a/game/graphics/opengl_renderer/loader/MercSmooth.h
++++ b/game/graphics/opengl_renderer/loader/MercSmooth.h
+@@ -17,6 +17,13 @@ namespace merc_smooth {
+ using V3 = math::Vector3f;
+ 
+ // Vehicules et leurs pieces : reconnus a leurs textures. Jamais les personnages.
++// Grands cactus : chair (arrondie, couverte d'epines) et petales (arrondis seulement).
++inline bool plant_flesh(const std::string& n) { return n.rfind("wascity-cactus-tall", 0) == 0 || (n.rfind("des-cactus-", 0) == 0 && n != "des-cactus-leaf"); }
++inline bool plant_model(const tfrag3::Level& level, const tfrag3::MercModel& model) {
++  for (const auto& e : model.effects) for (const auto& d : e.all_draws)
++    if (d.tree_tex_id >= 0 && d.tree_tex_id < (int)level.textures.size() && plant_flesh(level.textures[d.tree_tex_id].debug_name)) return true;
++  return false;
++}
+ inline int levels_for(const tfrag3::Level& level, const tfrag3::MercModel& model) {
+   size_t car = 0, all = 0;
+   for (const auto& e : model.effects) for (const auto& d : e.all_draws) {
+@@ -86,14 +93,50 @@ inline tfrag3::MercVertex middle(const tfrag3::MercVertex& a, const tfrag3::Merc
+   return m;
+ }
+ 
++// Epines : bouquets poses sur la chair, attaches aux memes os. st.x = 60 + bord : reconnu par vehicle.glsl (matiere 6).
++inline void spines(std::vector<tfrag3::MercVertex>& V, std::vector<u32>& t) {
++  u32 seed = 12345;
++  const auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.f; };
++  const size_t count = t.size(); float carry = .5f;
++  for (size_t i = 0; i < count; i += 3) {
++    const auto a = V[t[i]], b = V[t[i + 1]], c = V[t[i + 2]];
++    const V3 u = b.pos_vec - a.pos_vec, w = c.pos_vec - a.pos_vec; const V3 k = u.cross(w);
++    carry += std::sqrt(dot(k, k)) * .5f / (4096.f * 4096.f) / .075f;                   // un bouquet tous les 0,075 m2
++    while (carry >= 1.f) {
++      carry -= 1.f;
++      float x = rnd(), y = rnd(); if (x + y > 1.f) { x = 1.f - x; y = 1.f - y; }
++      const V3 p = a.pos_vec + u * x + w * y, n = unit(a.normal_vec * (1.f - x - y) + b.normal_vec * x + c.normal_vec * y);
++      const V3 s1 = unit(std::fabs(n.y()) < .9f ? n.cross(V3(0, 1, 0)) : n.cross(V3(1, 0, 0))), s2 = n.cross(s1);
++      const float size = 4096.f * (.13f + .09f * rnd()), turn = rnd() * 6.28f;
++      for (int q = 0; q < 6; q++) {
++        const float g = turn + q * 1.257f + .4f * rnd();
++        const V3 d = q == 0 ? unit(n + s1 * (rnd() * .5f - .25f) + s2 * (rnd() * .5f - .25f)) : unit(n * (.45f + .4f * rnd()) + s1 * std::cos(g) + s2 * std::sin(g));
++        const V3 side = unit(d.cross(n) + s1 * .01f) * (4096.f * .0065f); const float l = size * (q == 0 ? 1.35f : .75f + .3f * rnd());
++        const V3 at[3] = {p - side, p + side, p + d * l};
++        for (int v = 0; v < 3; v++) {
++          tfrag3::MercVertex m = a; m.pos_vec = at[v]; m.normal_vec = unit(n + d * .4f); m.st[0] = 60.f + v * .5f; m.st[1] = v == 2 ? 1.f : 0.f;
++          t.push_back((u32)V.size()); V.push_back(m);
++        }
++      }
++    }
++  }
++}
++
+ inline void smooth(tfrag3::Level& level) {
+   static const bool off = std::getenv("REMASTER_NO_SMOOTH") != nullptr, list = std::getenv("REMASTER_LIST_MERC") != nullptr;
+   auto& g = level.merc_data;
+   for (auto& model : g.models) {
+     size_t before = 0, after = 0;
+     if (list) for (auto& e : model.effects) for (auto& d : e.all_draws) before += d.num_triangles;
+-    if (list) lg::info("MERC {} {} : {} triangles", level.level_name, model.name, before);
+-    const int steps = off ? 0 : levels_for(level, model);
++    if (list) {
++      std::string names; int last = -2;
++      for (auto& e : model.effects) for (auto& d : e.all_draws) if (d.tree_tex_id != last) {
++        last = d.tree_tex_id; if (last >= 0 && last < (int)level.textures.size()) names += " " + level.textures[last].debug_name + ":" + std::to_string(d.num_triangles) + (e.has_mod_draw ? "m" : "");
++      }
++      lg::info("MERC {} {} : {} triangles{}", level.level_name, model.name, before, names);
++    }
++    const bool plant = !off && plant_model(level, model);
++    const int steps = off ? 0 : plant ? 2 : levels_for(level, model);
+     if (!steps) continue;
+     // triangles de tout le modele, avec leur dessin d'origine
+     struct Draw { tfrag3::MercDraw* d; std::vector<u32> t; };
+@@ -111,6 +154,16 @@ inline void smooth(tfrag3::Level& level) {
+         before += o.t.size() / 3; draws.push_back(std::move(o));
+       }
+     }
++    if (plant) {                                                // chair : une seule normale par point, les bouts plats deviennent des domes
++      std::unordered_map<u64, V3> sum;
++      const auto flesh = [&](const Draw& o) { return o.d->tree_tex_id >= 0 && o.d->tree_tex_id < (int)level.textures.size() && plant_flesh(level.textures[o.d->tree_tex_id].debug_name); };
++      for (auto& o : draws) if (flesh(o)) for (size_t i = 0; i < o.t.size(); i += 3) {
++        const auto &a = g.vertices[o.t[i]], &b = g.vertices[o.t[i + 1]], &c = g.vertices[o.t[i + 2]];
++        V3 n = unit((b.pos_vec - a.pos_vec).cross(c.pos_vec - a.pos_vec)); if (dot(n, a.normal_vec + b.normal_vec + c.normal_vec) < 0.f) n = n * -1.f;
++        for (int k = 0; k < 3; k++) { auto [it, fresh] = sum.try_emplace(pos_key(g.vertices[o.t[i + k]].pos_vec), n); if (!fresh) it->second = it->second + n; }
++      }
++      for (auto& o : draws) if (flesh(o)) for (u32 i : o.t) { const V3 n = sum[pos_key(g.vertices[i].pos_vec)]; if (dot(n, n) > 1e-3f) g.vertices[i].normal_vec = unit(n); }
++    }
+     for (int step = 0; step < steps; step++) {
+       std::unordered_map<std::pair<u64, u64>, Edge, PairHash> edges;
+       for (auto& o : draws) for (size_t i = 0; i < o.t.size(); i++) {
+@@ -145,6 +198,8 @@ inline void smooth(tfrag3::Level& level) {
+         o.t = std::move(next);
+       }
+     }
++    if (plant && model.name.find("lod1") == std::string::npos && model.name.find("lod2") == std::string::npos)
++      for (auto& o : draws) if (o.d->tree_tex_id >= 0 && o.d->tree_tex_id < (int)level.textures.size() && plant_flesh(level.textures[o.d->tree_tex_id].debug_name)) spines(g.vertices, o.t);
+     for (auto& o : draws) {
+       const u32 first = (u32)g.indices.size();
+       if (o.d->no_strip) g.indices.insert(g.indices.end(), o.t.begin(), o.t.end());
+diff --git a/game/graphics/opengl_renderer/loader/ShrubSmooth.h b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+index 5924fe2c..4fee0d4c 100644
+--- a/game/graphics/opengl_renderer/loader/ShrubSmooth.h
++++ b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+@@ -14,7 +14,7 @@ inline u64 key_of(const V3& p) {
+ }
+ inline V3 cross(const V3& a, const V3& b) { return V3(a.y() * b.z() - a.z() * b.y(), a.z() * b.x() - a.x() * b.z(), a.x() * b.y() - a.y() * b.x()); }
+ 
+-inline bool stone(const std::string& n) { return n == "des-shrub-pebbles" || n == "des-rock-shrub-01"; }
++inline bool stone(const std::string& n) { return n == "des-shrub-pebbles" || n == "des-rock-shrub-01" || n == "wascity-ditch-wall-top-to-ground"; }
+ 
+ inline void smooth(tfrag3::Level& level) {
+   size_t before = 0, after = 0;
+diff --git a/game/graphics/opengl_renderer/ocean/ModernOcean.h b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+index 28898a3e..f0f3fcd9 100644
+--- a/game/graphics/opengl_renderer/ocean/ModernOcean.h
++++ b/game/graphics/opengl_renderer/ocean/ModernOcean.h
+@@ -5,6 +5,7 @@
+ #include <string>
+ #include <vector>
+ #include "game/graphics/opengl_renderer/background/LiquidSnapshot.h"
++#include "game/graphics/opengl_renderer/GpuClock.h"
+ #include "game/graphics/opengl_renderer/WaterContacts.h"
+ #include "game/graphics/opengl_renderer/ocean/OceanCoastMask.h"
+ #include "game/graphics/opengl_renderer/ocean/OceanCoastMaskCity.h"
+@@ -135,7 +136,7 @@ class ModernOcean {
+ 
+ class ModernOceanSurface {
+  public:
+-  ~ModernOceanSurface(){if(vao)glDeleteVertexArrays(1,&vao);for(auto& m:coast_masks)glDeleteTextures(1,&m.second);}
++  ~ModernOceanSurface(){if(index_buffer)glDeleteBuffers(1,&index_buffer);if(vao)glDeleteVertexArrays(1,&vao);for(auto& m:coast_masks)glDeleteTextures(1,&m.second);}
+   void render(SharedRenderState* state) {
+     const OceanRegion* region=ModernOcean::region(state);
+     if(!region)return;
+@@ -153,7 +154,9 @@ class ModernOceanSurface {
+     GLint geometry_depth;
+     glActiveTexture(GL_TEXTURE26);glGetIntegerv(GL_TEXTURE_BINDING_2D,&geometry_depth);glActiveTexture(GL_TEXTURE0);
+     glBindVertexArray(vao);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_GEQUAL);glDepthMask(GL_TRUE);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+-    glDrawArrays(GL_TRIANGLES,0,192*384*6);
++    GpuClock::get().mark("mer : preparation");
++    draw_sheet(state,*region);
++    GpuClock::get().mark("mer : nappe");
+     if(state->camera_pos.y()/4096.f > region->level+.2f) {
+       // Resolution de couverture des quelques pixels a cheval sur l'horizon optique : nouvel instantane
+       // couleur (avec la mer), profondeur d'origine (le decor reste hors de la passe).
+@@ -168,8 +171,10 @@ class ModernOceanSurface {
+       glBindTexture(GL_TEXTURE_2D,old_texture27);glActiveTexture(GL_TEXTURE0);
+       glUniform1i(glGetUniformLocation(shader->id(),"ocean_horizon_pass"),0);
+     }
++    GpuClock::get().mark("mer : horizon");
+     // Lames sur les rochers : sites de Spargus uniquement.
+     if(region==&OCEAN_SPARGUS)breakers.render_sites(state);
++    GpuClock::get().mark("mer : lames");
+     const auto eye=state->camera_pos/4096.f;
+     if(eye.y() < region->level-.1f && region->contains(eye.x(),eye.z())) {
+       if(!underwater)underwater=std::make_unique<Shader>("ocean_underwater",state->version);
+@@ -183,6 +188,45 @@ class ModernOceanSurface {
+     glActiveTexture(GL_TEXTURE28);glBindTexture(GL_TEXTURE_2D,old_texture28);glActiveTexture(old_active_texture);
+   }
+  private:
++  // Nappe : 192 anneaux x 384 secteurs, sommets partages entre triangles (avant : chaque sommet calcule 6 fois), rangee
++  // en 24 quartiers ; un quartier entierement hors de l'image n'est pas dessine.
++  void draw_sheet(const SharedRenderState* state,const OceanRegion& region) {
++    constexpr int kRows=192,kSectors=384,kWedges=24,kWide=kSectors/kWedges;
++    if(!index_buffer) {
++      std::vector<u32> index;index.reserve(size_t(kRows)*kSectors*6);
++      // carres de 2 x 2 mailles en eventail autour de leur centre : tous les triangles finissent sur ce centre, seul a
++      // calculer les couleurs de brume « flat » (132 lectures d'image) dans le shader
++      static const int ring[9][2]={{0,0},{1,0},{2,0},{2,1},{2,2},{1,2},{0,2},{0,1},{0,0}};
++      for(int w=0;w<kWedges;w++)for(int r=0;r<kRows;r+=2)for(int k=0;k<kWide;k+=2) {
++        const auto id=[&](int dr,int ds){return u32((r+dr)*kSectors+(w*kWide+k+ds)%kSectors);};
++        for(int e=0;e<8;e++)index.insert(index.end(),{id(ring[e][0],ring[e][1]),id(ring[e+1][0],ring[e+1][1]),id(1,1)});
++      }
++      glGenBuffers(1,&index_buffer);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,index_buffer);
++      glBufferData(GL_ELEMENT_ARRAY_BUFFER,index.size()*sizeof(u32),index.data(),GL_STATIC_DRAW);
++    }
++    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,index_buffer);
++    const auto eye=state->camera_pos/4096.f;const float* m=state->prototype_camera;
++    const float cx=std::floor(eye.x()/8.f)*8.f-eye.x(),cz=std::floor(eye.z()/8.f)*8.f-eye.z();
++    const float low=region.level-8.f-eye.y(),high=region.level+8.f-eye.y();
++    const int bytes=kRows*kWide*6*int(sizeof(u32));
++    int run=0;                                                    // quartiers voisins dessines ensemble
++    const auto flush=[&](int end){if(run)glDrawElements(GL_TRIANGLES,run*kRows*kWide*6,GL_UNSIGNED_INT,(void*)(size_t(end-run)*bytes));run=0;};
++    for(int w=0;w<kWedges;w++) {
++      unsigned outside=15;                                        // hors du meme bord de l'image pour tous les coins
++      for(int k=0;k<3;k++)for(float y:{low,high}) {
++        const float far_=60000.f;
++        const float x=k==1?cx-30.f*std::cos((w+.5f)*6.2831853f/kWedges):cx+far_*std::cos(k==0?w*6.2831853f/kWedges-.01f:(w+1)*6.2831853f/kWedges+.01f);
++        const float z=k==1?cz-30.f*std::sin((w+.5f)*6.2831853f/kWedges):cz+far_*std::sin(k==0?w*6.2831853f/kWedges-.01f:(w+1)*6.2831853f/kWedges+.01f);
++        float c[4];for(int i=0;i<4;i++)c[i]=-((m[i]*x+m[4+i]*y+m[8+i]*z)*4096.f+m[12+i]);
++        c[1]*=(512.f/416.f)*.5f;
++        unsigned o=0;if(c[0]>c[3])o|=1;if(c[0]<-c[3])o|=2;if(c[1]>c[3])o|=4;if(c[1]<-c[3])o|=8;
++        outside&=o;
++      }
++      if(outside)flush(w);else run++;
++    }
++    flush(kWedges);
++  }
++  GLuint index_buffer=0;
+   void bind_coast_mask(GLuint program,const OceanRegion& region) {
+     glActiveTexture(GL_TEXTURE28);
+     auto found=coast_masks.find(&region);
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index d04e5d5e..f8ea43ee 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -672,7 +672,14 @@ void main() {
+     if(!oceanContainsPoint(ocean_world.xz) &&
+        (length(ocean_world.xz-ocean_eye.xz)<900. ||
+         !oceanSkyDepth(texture(tex_T26,gl_FragCoord.xy/vec2(textureSize(tex_T26,0))).r)))discard;
+-    gl_FragDepth=oceanVisibleDepth(gl_FragCoord.z);
++    float depth=oceanVisibleDepth(gl_FragCoord.z);
++    // Mer cachee derriere un mur : ecrire gl_FragDepth empeche la carte de l'eliminer d'avance (5 ms au marche).
++    // Rejet seulement si les 16 points voisins du decor sont tous devant, pour garder les bords lisses.
++    vec2 texel=1./vec2(textureSize(tex_T26,0)),at=gl_FragCoord.xy*texel;
++    vec4 near4=min(min(textureGather(tex_T26,at+texel*vec2(-1.,-1.)),textureGather(tex_T26,at+texel*vec2(1.,-1.))),
++                   min(textureGather(tex_T26,at+texel*vec2(-1.,1.)),textureGather(tex_T26,at+texel*vec2(1.,1.))));
++    if(min(min(near4.x,near4.y),min(near4.z,near4.w))>depth+2.e-7)discard;
++    gl_FragDepth=depth;
+     color=vec4(shadeModernOcean(),1.);
+   }
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
+index e9a008f3..fd2ea5ec 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert
+@@ -219,7 +219,7 @@ void oceanHazeColors() {
+ }
+ void main() {
+   ocean_haze[0]=ocean_haze[1]=ocean_haze[2]=vec4(0);ocean_forward=vec2(0,1);
+-  if(gl_VertexID%3==2)oceanHazeColors();   // seul le dernier sommet du triangle fournit les valeurs "flat"
++  if(ocean_horizon_pass==0 ? ((gl_VertexID/384)&1)==1 && (gl_VertexID&1)==1 : gl_VertexID%3==2)oceanHazeColors();   // centres des eventails
+   if(ocean_horizon_pass!=0) {
+     vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+     vec2 clip=p*2.-1.;
+@@ -230,9 +230,8 @@ void main() {
+     ocean_world=relative.xyz/relative.w;
+     gl_Position=vec4(clip,0.,1.);return;
+   }
+-  const ivec2 corner[6]=ivec2[6](ivec2(0,0),ivec2(1,0),ivec2(1,1),ivec2(0,0),ivec2(1,1),ivec2(0,1));
+-  int cell=gl_VertexID/6;ivec2 c=corner[gl_VertexID%6];
+-  int row=cell/384+c.x;int sector=cell%384+c.y;
++  // sommets partages (ModernOcean.h, mesh()) : numero = anneau * 384 + secteur
++  int row=gl_VertexID/384,sector=gl_VertexID%384;
+   float angle=float(sector)*6.28318530718/384.;
+   vec2 centre=floor(ocean_eye.xz/8.)*8.;
+   vec2 xz=centre+radius(row)*vec2(cos(angle),sin(angle));
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index 8d80a25a..de2797cd 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -28,7 +28,7 @@ vec4 pebbles(vec2 q, float amount, float px, inout vec2 slope) {
+     float w = atan(d.y, d.x), rr = (.08 + .15 * gHash(ic + 91.3)) * (1. + .15 * sin(w * 3. + a * 4.) + .10 * sin(w * 5. + a)), r = length(d) / rr;
+     float s = (1. - smoothstep(.86, 1.02, r)) * (1. - smoothstep(.2, .45, px * size));
+     float sh = (1. - smoothstep(1., 1.7, r)) * .30 * (1. - smoothstep(.2, .45, px * size));       // contact assombri
+-    vec3 col = mix(vec3(.52, .37, .27), vec3(.76, .62, .46), gHash(ic + 5.5));
++    vec3 col = mix(vec3(.52, .37, .27), vec3(.76, .62, .46), gHash(ic + 5.5)) * (1. + .16 * snz(q, 38., px) + .16 * snz(q, 130., px) + .14 * snz(q, 430., px));
+     o.rgb = mix(o.rgb, col, s); o.a = max(o.a, s); o.rgb = o.a > 0. ? o.rgb : vec3(.45, .33, .22); o.a = max(o.a, sh);
+     slope += (fract(g) - c0) / max(length(fract(g) - c0), 1e-3) * -s * smoothstep(.15, 1., r) * .9;
+   }
+@@ -41,9 +41,11 @@ vec3 sandAlbedo(vec2 q, float px, float near, out vec2 slope, out float calm) {
+   calm = smoothstep(-.05, .55, gNoise(q * .07 + 23.) + .35 * gNoise(q * .21 + 2.)) * (1. - sand_steep);
+   vec3 c = mix(vec3(.79, .665, .490), vec3(.86, .745, .565), smoothstep(-.5, .5, broad));
+   // grain : quartz clairs et grains bruns, a toutes les distances utiles
+-  float grain = snz(q, 9., px) * .035 + snz(q, 26., px) * .045 + snz(q, 70., px) * .060 + snz(q, 160., px) * .075;
++  float grain = snz(q, 9., px) * .035 + snz(q, 26., px) * .045 + snz(q, 70., px) * .060 + snz(q, 160., px) * .075 + snz(q, 390., px) * .085 + snz(q, 870., px) * .080;
++  float seen = smoothstep(.0007, .0026, px);                      // vus de tres pres, ces grains devenaient des taches de camouflage
+   c *= 1. + grain;
+-  c *= 1. - .16 * smoothstep(.30, .62, snz(q, 95., px)) + .10 * smoothstep(.38, .62, snz(q + 5., 120., px));
++  c *= 1. - .16 * seen * smoothstep(.30, .62, snz(q, 95., px)) + .10 * seen * smoothstep(.38, .62, snz(q + 5., 120., px));
++  if (seen < 1.) c *= 1. - (1. - seen) * (.13 * smoothstep(.34, .60, snz(q, 420., px)) - .10 * smoothstep(.40, .62, snz(q + 5., 610., px)));
+   float e = max(.006, px * .8), h = scHeight(q, calm, px);
+   slope = vec2(scHeight(q + vec2(e, 0.), calm, px) - h, scHeight(q + vec2(0., e), calm, px) - h) / e;
+   c *= 1. + clamp(h * 2.2, -.07, .07);                              // creux un peu plus sombres
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 337ae37a..87d059d3 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -164,9 +164,9 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   c = mix(c, sand_ground == 8 ? vec3(.70, .55, .35) : vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.35, .65, b.x * .5 + a.x * .5));       // sable pose dessus
+   vec3 L = normalize(weather_sun_dir); L = normalize(vec3(L.x, clamp(L.y, .3, .6), L.z));
+   float y = max(dot(light, vec3(.2126, .7152, .0722)), 1e-3);
+-  y = min(mix(mix(.34, .92, weather_day), y, .62), y * 1.6);
++  y = max(min(mix(mix(.34, .92, weather_day), y, .62), y * 1.6), .56 * (1. - weather_day));      // la nuit, lumiere d'origine presque nulle : pierres noires sur sable clair
+   float d1 = .50 + .62 * max(dot(n, L), 0.) * weather_day + .22 * max(n.y, 0.);
+-  return c * y * d1 * mix(light / max(dot(light, vec3(.2126, .7152, .0722)), 1e-3), vec3(1.065, .993, .90), .80 * weather_day + .35 * (1. - weather_day));
++  return c * y * d1 * mix(clamp(light / max(dot(light, vec3(.2126, .7152, .0722)), 1e-3), vec3(.6), vec3(1.5)), vec3(1.065, .993, .90), .80 * weather_day + .35 * (1. - weather_day));
+ }
+ 
+ #include "room_clip.glsl"
+@@ -179,6 +179,10 @@ void main() {
+       float y = dot(max(light.rgb, vec3(0.)), vec3(.2126, .7152, .0722));
+       light.rgb = mix(light.rgb, vec3(y) * vec3(1.03, 1.0, .96), .65 * genshin_look);
+     }
++    if (palace_material == 5) {      // plantes : certaines ont une lumiere d'origine tres forte, qui brulait les couleurs
++      float y = max(dot(light.rgb, vec3(.2126, .7152, .0722)), 1e-4);
++      light.rgb *= y > .62 ? (.62 + (y - .62) / (1. + (y - .62) * 3.2)) / y : 1.;
++    }
+     color = light * T0;
+     color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+     if (genshin_look > 0.) color.rgb = genshinGrade(color.rgb);
+diff --git a/game/graphics/opengl_renderer/shaders/vehicle.glsl b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+index 8d0c5404..020f6a82 100644
+--- a/game/graphics/opengl_renderer/shaders/vehicle.glsl
++++ b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+@@ -20,7 +20,36 @@ float vhHeight(vec2 p, float px, int m, out float chip) {
+   float t = m == 2 ? .30 : .27; chip = smoothstep(t - .02 - px, t + .02 + px, n);
+   return vhNoise(p * 3.1 + 9.) * .006 + vhn(p, 9., px) * .0016 - chip * .0016 + vhn(p, 90., px) * .0003;
+ }
++// Grands cactus : 6 chair a ecailles (relief tire de la texture), epines (st.x >= 60) ; 7 petales translucides
++vec3 cactusSurface(vec3 T, vec3 lit) {
++  vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun); float day = vh_sun.x;
++  if (dot(N, V) < 0.) N = -N;
++  lit = mix(mix(vec3(dot(lit, vec3(.333))), lit, .75) * .66, lit, smoothstep(0., .6, day));       // nuit : pas plus clair que les murs voisins
++  float li = min(dot(lit, vec3(.333)), 1.05);
++  if (merc_material == 6 && vtx_st.x > 59.) {
++    vec3 c = mix(vec3(.80, .70, .50), vec3(.42, .22, .13), smoothstep(.45, 1., vtx_st.y));
++    return c * lit * (.72 + .45 * max(dot(N, L), 0.) * day);
++  }
++  float px = max(length(dFdx(p)), length(dFdy(p)));
++  if (merc_material == 7) {
++    vec2 q = vec2(atan(p.z, p.x) * 6., p.y); float vein = vhn(vec2(vtx_st.x * 34., vtx_st.y * 2.), 1., length(fwidth(vtx_st)) * 34.);
++    vec3 c = T * (1. + .13 * vein + .08 * vhNoise(p.xz * 9. + p.y * 5.)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, .92);
++    float rim = pow(1. - max(dot(N, V), 0.), 2.5), through = pow(max(dot(V, -L), 0.), 2.) * day;
++    return c * lit * (.70 + .40 * max(dot(N, L), 0.) * day) + c * li * (.30 * rim + .55 * through);
++  }
++  vec3 w = vec3(.2126, .7152, .0722), dpx = dFdx(p), dpy = dFdy(p); vec2 ux = dFdx(vtx_st), uy = dFdy(vtx_st);
++  float h0 = dot(T, w), hx = dot(textureGrad(tex_T0, vtx_st + ux, ux, uy).rgb, w) - h0, hy = dot(textureGrad(tex_T0, vtx_st + uy, ux, uy).rgb, w) - h0;
++  vec3 r1 = cross(dpy, N), r2 = cross(N, dpx); float det = dot(dpx, r1);
++  vec3 g = sign(det) * (hx * r1 + hy * r2) * .055 * (1. - smoothstep(.01, .05, px));
++  vec3 n = normalize(abs(det) * N - g);
++  vec3 c = T * (1. + .10 * vhNoise(p.xz * 3. + p.y * 1.7)); c = mix(c, vec3(.60, .50, .36), .30 * smoothstep(.2, .9, n.y));       // sable retenu dessus
++  float d0 = .45 + .75 * max(dot(N, L), 0.) * day + .25 * max(N.y, 0.), d1 = .45 + .75 * max(dot(n, L), 0.) * day + .25 * max(n.y, 0.);
++  vec3 o = c * lit * clamp(d1 / d0, .5, 1.5);
++  float fr = pow(1. - max(dot(n, V), 0.), 4.), hl = pow(max(dot(reflect(-V, n), L), 0.), 22.) * day;
++  return o + li * (vec3(.55, .66, .70) * fr * .10 + vec3(1., .93, .8) * hl * .10);                                             // cire : reflet doux
++}
+ vec3 vehicleSurface(vec3 T, vec3 lit) {
++  if (merc_material >= 6) return cactusSurface(T, lit);
+   vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun);
+   if (dot(N, V) < 0.) N = -N;
+   float px = max(length(dFdx(p)), length(dFdy(p))); vec3 a = abs(N); int m = merc_material;
+diff --git a/game/main.cpp b/game/main.cpp
+index 035ea2c1..5e63b458 100644
+--- a/game/main.cpp
++++ b/game/main.cpp
+@@ -5,6 +5,12 @@
+ 
+ #define STBI_WINDOWS_UTF8
+ 
++#ifdef _WIN32
++#define NOMINMAX
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <cstdio>
++#endif
+ #include <string>
+ 
+ #include "runtime.h"
+@@ -83,10 +89,39 @@ std::string game_arg_documentation() {
+   return output;
+ }
+ 
++#ifdef _WIN32
++// remaster : « boite noire ». En cas de plantage, l'adresse fautive et la pile (relatives a gk.exe, a lire avec gk.map)
++// sont ecrites dans remaster-crash.log et dans le journal, puis Windows ferme le jeu comme avant.
++static LONG WINAPI remaster_crash_filter(EXCEPTION_POINTERS* info) {
++  const auto base = (uintptr_t)GetModuleHandleW(nullptr);
++  const auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
++  const uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
++  FILE* files[2] = {stdout, fopen("remaster-crash.log", "a")};
++  for (FILE* f : files) {
++    if (!f) continue;
++    const auto* r = info->ExceptionRecord;
++    const auto* c = info->ContextRecord;
++    fprintf(f, "\nPLANTAGE code %08lx adresse %s%llx acces %llx thread %lu\n", r->ExceptionCode,
++            c->Rip >= base && c->Rip < end ? "gk+" : "hors gk ", (unsigned long long)(c->Rip >= base && c->Rip < end ? c->Rip - base : c->Rip),
++            (unsigned long long)(r->NumberParameters > 1 ? r->ExceptionInformation[1] : 0), GetCurrentThreadId());
++    const auto* tib = (NT_TIB*)NtCurrentTeb();
++    int shown = 0;
++    for (auto* p = (uintptr_t*)(c->Rsp & ~7ull); p < (uintptr_t*)tib->StackBase && shown < 48; p++)
++      if (*p >= base && *p < end) { fprintf(f, " gk+%llx", (unsigned long long)(*p - base)); shown++; }
++    fprintf(f, "\n");
++    fflush(f);
++  }
++  return EXCEPTION_CONTINUE_SEARCH;
++}
++#endif
++
+ /*!
+  * Entry point for the game.
+  */
+ int main(int argc, char** argv) {
++#ifdef _WIN32
++  SetUnhandledExceptionFilter(remaster_crash_filter);
++#endif
+   ArgumentGuard u8_guard(argc, argv);
+ 
+   // CLI flags
+diff --git a/tools/palace_mesh_bridge.cpp b/tools/palace_mesh_bridge.cpp
+index d336233c..a74d7e24 100644
+--- a/tools/palace_mesh_bridge.cpp
++++ b/tools/palace_mesh_bridge.cpp
+@@ -725,8 +725,16 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+       removals[f.at("draw").get<size_t>()].insert(f.at("stream_index").get<size_t>());
+     for(const auto& f:patch.at("add"))if(f.value("tree_type",std::string("tie"))=="shrub" && f.at("tree")==ti)
+       additions[f.at("draw")].push_back(f);
++    // « drop » : [{"tree_type":"shrub","materials":[...]}] retire d'un coup tous les dessins de ces matieres
++    std::set<size_t> dropped;
++    if(patch.contains("drop"))for(const auto& d:patch.at("drop"))if(d.at("tree_type")=="shrub")
++      for(size_t di=0;di<tree.static_draws.size();di++)for(const auto& m:d.at("materials")) {
++        const int id=tree.static_draws[di].tree_tex_id;
++        if(id>=0&&level.textures.at(id).debug_name==m.get<std::string>()){dropped.insert(di);removals[di];}
++      }
+     if(removals.empty())continue;
+     tree.unpack();
++    std::map<std::array<float,8>,u32> shared;     // sommets identiques partages entre triangles ajoutes
+     const int identity=tree.packed_vertices.matrices.size();
+     tree.packed_vertices.matrices.push_back({math::Vector4f{1,0,0,0},math::Vector4f{0,1,0,0},math::Vector4f{0,0,1,0},math::Vector4f{0,0,0,1}});
+     std::vector<tfrag3::ShrubDraw> material_draws;
+@@ -739,7 +747,7 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+           u32 a=prev[0],b=prev[1];if(run%2)std::swap(a,b);
+           if(a!=b && b!=c && a!=c) {
+             if(remove.erase(i))++removed_triangles;
+-            else output.insert(output.end(),{a,b,c,UINT32_MAX});
++            else if(!dropped.count(di))output.insert(output.end(),{a,b,c,UINT32_MAX});
+           }
+         }
+         prev[0]=prev[1];prev[1]=c;++run;
+@@ -757,6 +765,9 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+           int best=0;for(int k=1;k<3;k++)if(vertex.at("color_weights")[k]>vertex.at("color_weights")[best])best=k;
+           u16 color=vertex.at("color_indices")[best];
+           auto& packed=tree.packed_vertices;u32 start=packed.vertices.size();
++          const std::array<float,8> same{v.x,v.y,v.z,v.s,v.t,float(v.rgba[0]*65536+v.rgba[1]*256+v.rgba[2]),float(color),0.f};
++          auto [known,fresh]=shared.try_emplace(same,packed.total_vertex_count);
++          if(!fresh){target.push_back(known->second);continue;}
+           packed.vertices.push_back(v);packed.instance_groups.push_back({identity,start,start+1,color});
+           target.push_back(packed.total_vertex_count++);
+         }
+@@ -771,6 +782,35 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+       }
+     }
+     tree.static_draws.insert(tree.static_draws.end(),material_draws.begin(),material_draws.end());
++    if(dropped.empty())continue;
++    // compactage : sans lui, les sommets et indices des matieres retirees resteraient charges en memoire video
++    auto& packed=tree.packed_vertices;std::vector<u32> indices;
++    std::vector<tfrag3::ShrubDraw> kept;
++    for(auto& draw:tree.static_draws) {
++      if(!draw.num_indices)continue;
++      const u32 first=u32(indices.size());
++      indices.insert(indices.end(),tree.indices.begin()+draw.first_index_index,tree.indices.begin()+draw.first_index_index+draw.num_indices);
++      draw.first_index_index=first;kept.push_back(draw);
++    }
++    tree.static_draws=std::move(kept);
++    std::vector<u32> moved(packed.total_vertex_count,UINT32_MAX);
++    for(u32 i:indices)if(i!=UINT32_MAX)moved.at(i)=0;
++    auto groups=packed.instance_groups;groups.clear();u32 at=0,total=0;
++    for(const auto& g:packed.instance_groups)for(u32 v=g.start_vert;v<g.end_vert;v++,at++) {
++      if(moved.at(at)==UINT32_MAX)continue;
++      moved[at]=total++;
++      if(!groups.empty()&&groups.back().matrix_idx==g.matrix_idx&&groups.back().color_index==g.color_index&&groups.back().end_vert==v)groups.back().end_vert++;
++      else groups.push_back({g.matrix_idx,v,v+1,g.color_index});
++    }
++    ASSERT(at==packed.total_vertex_count);
++    for(u32& i:indices)if(i!=UINT32_MAX)i=moved[i];
++    std::vector<u32> place(packed.vertices.size(),0);
++    for(const auto& g:groups)for(u32 v=g.start_vert;v<g.end_vert;v++)place[v]=1;
++    std::vector<tfrag3::PackedShrubVertices::Vertex> vertices;
++    for(size_t v=0;v<place.size();v++)if(place[v]){place[v]=u32(vertices.size());vertices.push_back(packed.vertices[v]);}
++    for(auto& g:groups){const u32 n=g.end_vert-g.start_vert;g.start_vert=place[g.start_vert];g.end_vert=g.start_vert+n;}
++    fmt::print("shrub tree {} compacted: {} -> {} vertices, {} -> {} indices\n",ti,packed.total_vertex_count,total,tree.indices.size(),indices.size());
++    packed.vertices=std::move(vertices);packed.instance_groups=std::move(groups);packed.total_vertex_count=total;tree.indices=std::move(indices);
+   }
+   ASSERT(removed_triangles==patch.at("remove").size());
+   Serializer out;level.serialize(out);auto data=out.get_save_result();
+-- 
+2.54.0.windows.1
+
