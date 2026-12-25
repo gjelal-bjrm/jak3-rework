@@ -68,11 +68,42 @@ def keep_hue(pix, orig_rgb, force=False):
     return np.clip(srgb(np.clip(y, 0, 1)) * 255, 0, 255), gap
 
 
+def world_names():
+    """Textures des lieux hors Spargus et desert (classees par materials-v3/classer.py)."""
+    import re
+    f = ROOT / 'engine-src/game/graphics/opengl_renderer/background/WorldMaterials.inc'
+    return set(re.findall(r'\{"([^"]+)"', f.read_text(encoding='utf-8'))) if f.exists() else set()
+
+
+def faithful(pix, orig_rgb):
+    """Couleurs et formes de l'image d'origine, details fins de l'image Codex.
+
+    Codex a transforme des murs discrets en camouflage (city-slumwall-01) et change les teintes de Haven. On lit donc l'original a
+    sa finesse, et on n'ajoute de Codex que ce que l'original ne contient pas (plus fin que ses pixels), en luminosite, attenue
+    la ou Codex est plus contraste que lui."""
+    h, w = pix.shape[:2]; oh, ow = orig_rgb.shape[:2]; Y = np.array([.3, .59, .11])
+    def size(a, W, H, how):
+        if a.ndim == 2: return np.asarray(Image.fromarray(a.astype(np.float32), 'F').resize((W, H), how), float)
+        return np.dstack([size(a[..., i], W, H, how) for i in range(a.shape[2])])
+    def wrap(a, W, H):                                 # agrandissement qui respecte la repetition
+        n = 4; q = np.pad(a, ((n, n), (n, n), (0, 0)), 'wrap'); kx, ky = W / a.shape[1], H / a.shape[0]
+        big = size(q, int(round(q.shape[1] * kx)), int(round(q.shape[0] * ky)), Image.BICUBIC); x, y = int(round(n * kx)), int(round(n * ky)); return big[y:y + H, x:x + W]
+    if ow >= w or oh >= h: return size(orig_rgb.astype(float), w, h, Image.LANCZOS)
+    up = np.clip(wrap(orig_rgb.astype(float), w, h), 0, 255); L = pix @ Y
+    small = size(L, ow, oh, Image.BOX); low = wrap(small[..., None], w, h)[..., 0]
+    def local(a):                                      # contraste local, sur ~9 pixels d'origine
+        m = size(size(a, max(ow // 8, 1), max(oh // 8, 1), Image.BOX), ow, oh, Image.BICUBIC); v = np.abs(a - m)
+        return size(size(v, max(ow // 8, 1), max(oh // 8, 1), Image.BOX), w, h, Image.BICUBIC)
+    gain = np.clip((local(orig_rgb.astype(float) @ Y) + 1.5) / (local(small) + 1.5), .25, 1.)
+    return np.clip(up * np.clip(1 + gain * (L - low) / (low + 24.), .55, 1.6)[..., None], 0, 255)
+
+
 def main():
     manifest = {e['name']: e for e in json.loads((KIT / 'manifest.json').read_text(encoding='utf-8'))}
     rejects = json.loads((HERE / 'rejets.json').read_text(encoding='utf-8')) if (HERE / 'rejets.json').exists() else {}
     OUT.mkdir(exist_ok=True)
     listing, made = [], 0
+    world = world_names()
     for png in sorted((KIT / 'resultats').glob('*.png')):
         e = manifest.get(png.stem)
         if not e or png.stem in rejects: continue
@@ -80,7 +111,7 @@ def main():
         rgba = OUT / f'{png.stem}.rgba'
         entry = None
         meta = json.loads((OUT / f'{png.stem}.json').read_text()) if (OUT / f'{png.stem}.json').exists() else {}
-        if rgba.exists() and rgba.stat().st_mtime >= png.stat().st_mtime and meta.get('version') == VERSION:
+        if rgba.exists() and rgba.stat().st_mtime >= png.stat().st_mtime and meta.get('version') == (VERSION if png.stem not in world else 'monde-1'):
             entry = meta
         else:
             ow, oh = e['source_size']; nx, ny = e['tiles']
@@ -94,7 +125,9 @@ def main():
             if h > MAX_SIDE: h = MAX_SIDE; w = max(4, int(round(h * ow / oh / 4)) * 4)
             pix = np.asarray(tile.resize((w, h), Image.LANCZOS), float)
             orig = np.asarray(Image.open(ROOT / e['source']).convert('RGBA'))
-            if png.stem.startswith(KEEP_CODEX_HUE) and png.stem not in FORCE_HUE:
+            if png.stem in world:
+                pix, gap = faithful(pix, orig[..., :3]), 0.0
+            elif png.stem.startswith(KEEP_CODEX_HUE) and png.stem not in FORCE_HUE:
                 gap = 0.0                                   # couleurs de Codex gardees telles quelles
             else:
                 pix, gap = keep_hue(pix, orig[..., :3], png.stem in FORCE_HUE or png.stem.startswith(FORCE_HUE_PREFIX))
@@ -107,7 +140,7 @@ def main():
                 rgba.write_bytes(data)
                 Image.fromarray(out[..., :3]).save(OUT / f'{png.stem}.png')
                 made += 1
-            entry = {'name': png.stem, 'rgba_file': str(rgba), 'width': w, 'height': h, 'version': VERSION,
+            entry = {'name': png.stem, 'rgba_file': str(rgba), 'width': w, 'height': h, 'version': VERSION if png.stem not in world else 'monde-1',
                      'hue_gap': round(gap, 1), 'hue_back': (gap > HUE_LIMIT or png.stem in FORCE_HUE or png.stem.startswith(FORCE_HUE_PREFIX)) and not png.stem.startswith(KEEP_CODEX_HUE)}
             (OUT / f'{png.stem}.json').write_text(json.dumps(entry))
         listing.append(entry)

@@ -1,0 +1,312 @@
+From 9123cf997df74e7d9ac8b8e84746680109f3f8d3 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:56:49 +0100
+Subject: [PATCH] Haven fires, reflective props on the shared scene shader, no
+ rain indoors (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/FireField.h     | 13 ++-
+ game/graphics/opengl_renderer/ModernWeather.h | 14 ++-
+ game/graphics/opengl_renderer/Shader.cpp      |  8 +-
+ .../opengl_renderer/WorldFireSources.inc      | 98 ++++++++++++++++++-
+ .../opengl_renderer/shaders/etie_base.vert    |  3 +
+ .../opengl_renderer/shaders/modern_fire.frag  |  5 +-
+ .../shaders/modern_fire_light.frag            |  4 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |  6 ++
+ .../opengl_renderer/sprite/Sprite3.cpp        |  4 +-
+ 9 files changed, 140 insertions(+), 15 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/FireField.h b/game/graphics/opengl_renderer/FireField.h
+index 4031ce25..39b945ff 100644
+--- a/game/graphics/opengl_renderer/FireField.h
++++ b/game/graphics/opengl_renderer/FireField.h
+@@ -58,14 +58,17 @@ inline bool matches(const std::string& name) {
+ inline std::array<bool, std::size(kWorldFires)> world_seen{};
+ inline int world_kind(const std::string& name) {      // 0 : rien, 1 : flamme, 2 : halo ou braises
+   auto ends = [&](const char* s, size_t n) { return name.size() >= n && name.compare(name.size() - n, n, s) == 0; };
+-  if (ends("/explosion-nebula", 17)) return 1;
+-  return ends("/glow", 5) || ends("/glow-hotdot", 12) ? 2 : 0;
++  if (ends("/explosion-nebula", 17) || ends("/flame01", 8)) return 1;
++  if (ends("/bigpuff", 8)) return 3;      // fumee : seulement la rouge des barils (voir Sprite3)
++  return ends("/glow", 5) || ends("/glow-soft", 10) || ends("/glow-hotdot", 12) ? 2 : 0;
+ }
++// les decombres en feu jettent leurs flammes d'origine jusqu'a 5 m du centre du tas
++inline float world_reach(const float* f) { return f[3] * 1.8f + (f[5] < 0.f ? 7.f : 1.5f); }
+ inline bool world_claim(const Particle& p, int kind) {
+   static const auto grid = [] {
+     std::unordered_map<long long, std::vector<int>> g;
+     for (int i = 0; i < int(std::size(kWorldFires)); i++) {
+-      const float reach = kWorldFires[i][3] * 1.8f + 1.5f;
++      const float reach = world_reach(kWorldFires[i]);
+       for (int cx = int(std::floor((kWorldFires[i][0] - reach) / 32.f)); cx <= int(std::floor((kWorldFires[i][0] + reach) / 32.f)); cx++)
+         for (int cz = int(std::floor((kWorldFires[i][2] - reach) / 32.f)); cz <= int(std::floor((kWorldFires[i][2] + reach) / 32.f)); cz++)
+           g[cx * 1000003LL + cz].push_back(i);
+@@ -77,8 +80,8 @@ inline bool world_claim(const Particle& p, int kind) {
+   bool claimed = false;
+   for (int i : it->second) {
+     const auto* f = kWorldFires[i];
+-    const float dx = p.x - f[0], dz = p.z - f[2], reach = f[3] * 1.8f + 1.5f;
+-    if (dx * dx + dz * dz > reach * reach || p.y < f[1] - 1.5f || p.y > f[1] + f[4] * 2.2f + 3.f) continue;
++    const float dx = p.x - f[0], dz = p.z - f[2], reach = world_reach(f);
++    if (dx * dx + dz * dz > reach * reach || p.y < f[1] - (f[5] < 0.f ? 4.f : 1.5f) || p.y > f[1] + f[4] * 2.2f + 3.f) continue;
+     if (kind == 1) world_seen[i] = true;
+     claimed = true;
+   }
+diff --git a/game/graphics/opengl_renderer/ModernWeather.h b/game/graphics/opengl_renderer/ModernWeather.h
+index 524a7bdc..2b46c78e 100644
+--- a/game/graphics/opengl_renderer/ModernWeather.h
++++ b/game/graphics/opengl_renderer/ModernWeather.h
+@@ -45,8 +45,18 @@ class ModernWeather {
+     // par les fenetres mais il n'y pleut ni n'y neige.
+     const auto eye = state->camera_pos / 4096.f;
+     const float px = eye[0] - 1998.f, py = eye[1] - 253.f, pz = eye[2] + 446.f;
+-    const bool covered = ModernOcean::level_loaded(state, "waspala") && std::abs(py) < 35.f &&
+-                         px * px + pz * pz < 75.f * 75.f;
++    // Salle finale de l'usine : fermee, mais la ville chargee en dessous la fait croire exterieure (il y pleuvait).
++    const float fx = eye[0] - 199.f, fy = eye[1] - 524.f, fz = eye[2] + 40.f;
++    // Interieur de la tour des Metal Heads : meme cas.
++    const float tx = eye[0] + 150.f, tz = eye[2] - 478.f;
++    const bool tower = (ModernOcean::level_loaded(state, "towera") || ModernOcean::level_loaded(state, "towerb")) &&
++                       tx * tx + tz * tz < 170.f * 170.f;
++    // Interieur de l'usine (factoryc n'est charge que la ; dehors c'est factoryb).
++    const bool plant = ModernOcean::level_loaded(state, "factoryc") && eye[0] > -40.f && eye[0] < 380.f && eye[2] > -270.f &&
++                       eye[2] < 190.f;
++    const bool covered = tower || plant || (ModernOcean::level_loaded(state, "waspala") && std::abs(py) < 35.f &&
++                          px * px + pz * pz < 75.f * 75.f) ||
++                         (ModernOcean::level_loaded(state, "factoryd") && fx * fx + fy * fy + fz * fz < 160.f * 160.f);
+     WeatherState::update(dt, region, hour, covered);
+     WeatherState::Params p; float flash;
+     {
+diff --git a/game/graphics/opengl_renderer/Shader.cpp b/game/graphics/opengl_renderer/Shader.cpp
+index efc010dc..1cec1e0e 100644
+--- a/game/graphics/opengl_renderer/Shader.cpp
++++ b/game/graphics/opengl_renderer/Shader.cpp
+@@ -17,8 +17,12 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
+   // read the shader source
+   auto vert_src =
+       file_util::read_text_file(file_util::get_file_path({shader_folder, shader_name + ".vert"}));
+-  auto frag_src =
+-      file_util::read_text_file(file_util::get_file_path({shader_folder, shader_name + ".frag"}));
++  // remaster : les objets a reflets du decor (etie_base) ont le meme rendu que le reste du decor (matieres du monde, soleil,
++  // pluie). Seul le calcul de position differe, pour que la seconde passe tombe exactement sur la premiere.
++  const bool etie_base = shader_name == "etie_base";
++  auto frag_src = file_util::read_text_file(
++      file_util::get_file_path({shader_folder, (etie_base ? "tfrag3" : shader_name) + ".frag"}));
++  if (etie_base) frag_src.insert(frag_src.find('\n') + 1, "#define ETIE_BASE\n");
+ 
+   // remaster : code GLSL partage entre plusieurs shaders. Une ligne « #include "nom.glsl" » est remplacee par le
+   // contenu du fichier (dossier des shaders) ; pas d'inclusions imbriquees.
+diff --git a/game/graphics/opengl_renderer/WorldFireSources.inc b/game/graphics/opengl_renderer/WorldFireSources.inc
+index 5dd000a3..b15dfa62 100644
+--- a/game/graphics/opengl_renderer/WorldFireSources.inc
++++ b/game/graphics/opengl_renderer/WorldFireSources.inc
+@@ -1,5 +1,101 @@
+-// genere par fire-v1/world_fires.py : x, y (base), z, rayon, hauteur (m), 1 = lieu sombre (grotte, temple)
++// genere par fire-v1/world_fires.py : x, y (base), z, rayon, hauteur (m), 1 = lieu sombre (grotte, temple), -1 = decombres
+ inline constexpr float kWorldFires[][6] = {
++  {-242.30f, -10.74f, -573.63f, 0.55f, 2.00f, 0.f},
++  {-226.76f, -7.74f, -516.35f, 0.55f, 2.00f, 0.f},
++  {-130.64f, -8.74f, -566.14f, 0.55f, 2.00f, 0.f},
++  {-106.64f, -8.74f, -606.14f, 0.55f, 2.00f, 0.f},
++  {-106.64f, -8.74f, -574.14f, 0.55f, 2.00f, 0.f},
++  {-80.00f, -6.74f, -628.00f, 0.55f, 2.00f, 0.f},
++  {-80.00f, -6.74f, -604.00f, 0.55f, 2.00f, 0.f},
++  {-48.39f, -8.45f, -636.21f, 0.55f, 2.00f, 0.f},
++  {-34.04f, -10.74f, -496.35f, 0.55f, 2.00f, 0.f},
++  {3.18f, -10.74f, -498.85f, 0.55f, 2.00f, 0.f},
++  {28.00f, 13.26f, -428.38f, 0.55f, 2.00f, 0.f},
++  {33.99f, 13.26f, -417.52f, 0.55f, 2.00f, 0.f},
++  {35.92f, 13.82f, -733.35f, 0.55f, 2.00f, 0.f},
++  {73.78f, 13.26f, -438.49f, 0.55f, 2.00f, 0.f},
++  {74.90f, 13.26f, -440.00f, 0.55f, 2.00f, 0.f},
++  {81.75f, 13.26f, -709.51f, 0.55f, 2.00f, 0.f},
++  {92.80f, 10.17f, -174.32f, 0.46f, 1.90f, 0.f},
++  {99.00f, 13.26f, -440.00f, 0.55f, 2.00f, 0.f},
++  {105.14f, 13.26f, -709.51f, 0.55f, 2.00f, 0.f},
++  {105.23f, 10.09f, -43.20f, 0.46f, 1.90f, 0.f},
++  {108.28f, 13.26f, -461.14f, 0.55f, 2.00f, 0.f},
++  {148.95f, 8.31f, 1213.62f, 0.92f, 3.04f, -1.f},
++  {150.75f, 8.01f, 1212.82f, 1.32f, 4.37f, -1.f},
++  {152.25f, 8.41f, 1213.52f, 0.80f, 2.66f, -1.f},
++  {161.22f, 13.48f, -595.45f, 0.55f, 2.00f, 0.f},
++  {170.71f, 3.59f, 1206.21f, 0.92f, 3.04f, -1.f},
++  {172.51f, 3.29f, 1205.41f, 1.32f, 4.37f, -1.f},
++  {174.01f, 3.69f, 1206.11f, 0.80f, 2.66f, -1.f},
++  {174.96f, 13.26f, -468.57f, 0.55f, 2.00f, 0.f},
++  {180.43f, 3.77f, 1203.63f, 0.92f, 3.04f, -1.f},
++  {182.23f, 3.47f, 1202.83f, 1.32f, 4.37f, -1.f},
++  {183.73f, 3.87f, 1203.53f, 0.80f, 2.66f, -1.f},
++  {183.96f, 25.10f, 1202.90f, 0.92f, 3.04f, -1.f},
++  {185.76f, 24.80f, 1202.10f, 1.32f, 4.37f, -1.f},
++  {187.26f, 25.20f, 1202.80f, 0.80f, 2.66f, -1.f},
++  {192.31f, 13.26f, -495.16f, 0.55f, 2.00f, 0.f},
++  {194.81f, 12.54f, -681.00f, 0.55f, 2.00f, 0.f},
++  {209.59f, 13.27f, -667.56f, 0.55f, 2.00f, 0.f},
++  {211.51f, 9.20f, -94.92f, 0.46f, 1.90f, 0.f},
++  {211.55f, 14.36f, -588.44f, 0.55f, 2.00f, 0.f},
++  {221.17f, 1.82f, 1200.33f, 0.92f, 3.04f, -1.f},
++  {222.97f, 1.52f, 1199.53f, 1.32f, 4.37f, -1.f},
++  {224.47f, 1.92f, 1200.23f, 0.80f, 2.66f, -1.f},
++  {224.47f, 13.71f, -610.17f, 0.55f, 2.00f, 0.f},
++  {255.69f, 9.20f, -221.97f, 0.46f, 1.90f, 0.f},
++  {275.80f, 9.20f, -288.74f, 0.46f, 1.90f, 0.f},
++  {332.50f, 9.21f, -310.92f, 0.46f, 1.90f, 0.f},
++  {338.63f, -1.74f, -593.30f, 0.55f, 2.00f, 0.f},
++  {763.33f, 8.88f, 1362.94f, 0.92f, 3.04f, -1.f},
++  {765.13f, 8.58f, 1362.14f, 1.32f, 4.37f, -1.f},
++  {766.63f, 8.98f, 1362.84f, 0.80f, 2.66f, -1.f},
++  {770.30f, 13.94f, 1243.52f, 0.92f, 3.04f, -1.f},
++  {772.10f, 13.64f, 1242.72f, 1.32f, 4.37f, -1.f},
++  {773.60f, 14.04f, 1243.42f, 0.80f, 2.66f, -1.f},
++  {788.53f, 9.57f, 286.31f, 0.46f, 1.90f, 0.f},
++  {811.90f, 9.53f, 360.14f, 0.46f, 1.90f, 0.f},
++  {826.96f, 9.56f, 15.85f, 0.46f, 1.90f, 0.f},
++  {830.62f, 9.61f, 212.95f, 0.46f, 1.90f, 0.f},
++  {839.37f, 9.55f, 108.33f, 0.46f, 1.90f, 0.f},
++  {865.09f, 9.55f, 289.30f, 0.46f, 1.90f, 0.f},
++  {895.87f, 9.56f, 297.19f, 0.46f, 1.90f, 0.f},
++  {923.30f, 9.56f, 167.10f, 0.46f, 1.90f, 0.f},
++  {926.50f, 9.55f, 222.65f, 0.46f, 1.90f, 0.f},
++  {973.47f, 8.97f, 379.17f, 0.92f, 3.04f, -1.f},
++  {975.27f, 8.67f, 378.37f, 1.32f, 4.37f, -1.f},
++  {976.77f, 9.07f, 379.07f, 0.80f, 2.66f, -1.f},
++  {1018.79f, 9.57f, 275.64f, 0.46f, 1.90f, 0.f},
++  {1032.15f, 32.28f, 310.75f, 0.92f, 3.04f, -1.f},
++  {1033.95f, 31.98f, 309.95f, 1.32f, 4.37f, -1.f},
++  {1035.45f, 32.38f, 310.65f, 0.80f, 2.66f, -1.f},
++  {1049.63f, 15.72f, 346.13f, 0.92f, 3.04f, -1.f},
++  {1051.28f, 7.71f, 296.83f, 0.92f, 3.04f, -1.f},
++  {1051.43f, 15.42f, 345.33f, 1.32f, 4.37f, -1.f},
++  {1052.93f, 15.82f, 346.03f, 0.80f, 2.66f, -1.f},
++  {1053.08f, 7.41f, 296.03f, 1.32f, 4.37f, -1.f},
++  {1053.16f, 22.91f, 348.49f, 0.92f, 3.04f, -1.f},
++  {1053.91f, 7.71f, 346.56f, 0.92f, 3.04f, -1.f},
++  {1054.58f, 7.81f, 296.73f, 0.80f, 2.66f, -1.f},
++  {1054.96f, 22.61f, 347.69f, 1.32f, 4.37f, -1.f},
++  {1055.71f, 7.41f, 345.76f, 1.32f, 4.37f, -1.f},
++  {1056.46f, 23.01f, 348.39f, 0.80f, 2.66f, -1.f},
++  {1057.21f, 7.81f, 346.46f, 0.80f, 2.66f, -1.f},
++  {1106.52f, 9.57f, 139.52f, 0.46f, 1.90f, 0.f},
++  {1108.92f, 9.52f, 210.81f, 0.46f, 1.90f, 0.f},
++  {1124.54f, 21.06f, 336.45f, 0.92f, 3.04f, -1.f},
++  {1125.49f, 10.93f, 330.04f, 0.92f, 3.04f, -1.f},
++  {1126.34f, 20.76f, 335.65f, 1.32f, 4.37f, -1.f},
++  {1127.29f, 10.63f, 329.24f, 1.32f, 4.37f, -1.f},
++  {1127.84f, 21.16f, 336.35f, 0.80f, 2.66f, -1.f},
++  {1128.79f, 11.03f, 329.94f, 0.80f, 2.66f, -1.f},
++  {1133.69f, 7.71f, 326.90f, 0.92f, 3.04f, -1.f},
++  {1135.49f, 7.41f, 326.10f, 1.32f, 4.37f, -1.f},
++  {1136.99f, 7.81f, 326.80f, 0.80f, 2.66f, -1.f},
++  {1145.10f, 32.28f, 306.18f, 0.92f, 3.04f, -1.f},
++  {1146.90f, 31.98f, 305.38f, 1.32f, 4.37f, -1.f},
++  {1148.40f, 32.38f, 306.08f, 0.80f, 2.66f, -1.f},
+   {1203.88f, 41.55f, 3060.18f, 3.20f, 7.50f, 0.f},
+   {1231.13f, 54.98f, 3346.14f, 3.20f, 7.50f, 0.f},
+   {1263.08f, 49.42f, 2869.14f, 3.20f, 7.50f, 0.f},
+diff --git a/game/graphics/opengl_renderer/shaders/etie_base.vert b/game/graphics/opengl_renderer/shaders/etie_base.vert
+index f055ee1d..dd490509 100644
+--- a/game/graphics/opengl_renderer/shaders/etie_base.vert
++++ b/game/graphics/opengl_renderer/shaders/etie_base.vert
+@@ -16,6 +16,8 @@ out vec4 fragment_color;
+ out vec3 tex_coord;
+ out float fogginess;
+ out vec3 arena_world;
++out vec3 eye_rel;      // position vue de la camera (m), comme tfrag3.vert
++uniform vec4 cam_trans;
+ 
+ // etie stuff
+ uniform vec4 persp0;
+@@ -46,6 +48,7 @@ void main() {
+   vec3 palace_position=palaceFoliagePosition(position_in,tex_coord_in.xy);
+   palace_smooth_normal=dot(palace_normal_in,palace_normal_in)>.1 ? palace_normal_in : palace_tie_normal.xyz;
+   arena_world = palace_position / 4096.0;
++  eye_rel = (palace_position - cam_trans.xyz) / 4096.0;
+   float fog1 = camera[3].w + camera[0].w * palace_position.x + camera[1].w * palace_position.y + camera[2].w * palace_position.z;
+   fogginess = 255 - clamp(fog1 + hvdf_offset.w, fog_min, fog_max);
+   vec4 vf17 = cam_no_persp[3];
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire.frag b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+index ebac643f..7e4f2cfa 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+@@ -47,7 +47,8 @@ void main() {
+   // rien sous le niveau des braises : la flamme ne deborde jamais sous le brasero
+   if (world.y < fire_pos[src].y - .02) discard;
+   float seed = fire_info[src].y + float(layer) * 3.71;
+-  float strength = fire_info[src].z, day = fire_day * (1. - fire_info[src].w);
++  float strength = fire_info[src].z, day = fire_day * (1. - max(fire_info[src].w, 0.));
++  bool debris = fire_info[src].w < -.5;   // tas de decombres : pas de foyer visible, la flamme sort des debris par un bas fondu
+   float x = local.x, y = local.y;
+   float t = fire_time * (1.05 + .1 * sin(seed)) + seed * 7.;
+   // turbulence qui monte (domaine tordu), plus forte en hauteur
+@@ -64,7 +65,7 @@ void main() {
+   float lick = fbm(vec2(xw * 6. + seed * 3., yy * 2.4 - t * 4.2));
+   body += (lick - .5) * .42 * smoothstep(.08, .8, yy);
+   body -= smoothstep(.55, 1.08, yy + (w2 - .5) * .7) * .6;
+-  float mask = smoothstep(0., .045, body) * smoothstep(0., .10, yy);     // bord net (peint), base adoucie
++  float mask = smoothstep(0., .045, body) * (debris ? smoothstep(.02, .42, yy + (tongues - .5) * .5) : smoothstep(0., .16, yy + (tongues - .5) * .12));     // bord net (peint), base adoucie et irreguliere
+   float inner = smoothstep(.10, .42, body);
+   float heat = clamp(inner * (1.05 - yy * .9) + (1. - yy) * .10, 0., 1.) * smoothstep(-.05, .12, yy);
+   vec3 c = mix(vec3(.78, .10, .02), vec3(1.45, .46, .06), smoothstep(0., .40, heat));
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+index bf57eda2..7dd810e1 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire_light.frag
+@@ -44,7 +44,7 @@ void main() {
+   for (int i = 0; i < fire_count; i++) {
+     float r = fire_pos[i].w, H = fire_info[i].x, seed = fire_info[i].y, strength = fire_info[i].z;
+     vec3 source = fire_pos[i].xyz + vec3(0, H * .35, 0);
+-    float reach = (3.5 + H * 1.6) * (1. + 1.2 * fire_info[i].w);
++    float reach = (3.5 + H * 1.6) * (1. + 1.2 * max(fire_info[i].w, 0.));
+     vec3 delta = source - P; float d = length(delta);
+     if (d < reach) {
+       float visible = 1.;
+@@ -55,7 +55,7 @@ void main() {
+         float z = texture(tex_T26, s.xy).r;
+         if (z > s.z && length(unproject(s.xy, z) - probe) > .3) { visible = .08; break; }
+       }
+-      float att = (1. - smoothstep(reach * .45, reach, d)) / (1. + d * d * mix(.45, .08, fire_info[i].w));
++      float att = (1. - smoothstep(reach * .45, reach, d)) / (1. + d * d * mix(.45, .08, max(fire_info[i].w, 0.)));
+       // la vasque (ou le sol) arrete la lumiere : rien n'est eclaire sous le niveau des braises
+       att *= smoothstep(fire_pos[i].y - .6, fire_pos[i].y + .3, P.y);
+       light += vec3(1.0, .50, .19) * (.30 * smoothstep(-.35, .25, dot(N, delta / max(d, .01))) + .55 * max(dot(N, delta / max(d, .01)), 0.)) * att * flicker(seed) * visible * strength * (.35 + .1 * H) * (1. - .65 * fire_day * (1. - fire_info[i].w)) * (1. + .8 * fire_info[i].w);   // au soleil, une flamme eclaire peu
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 2163bacc..683fb818 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1135,4 +1135,10 @@ void main() {
+ 
+   if (fluid_kind != 2)
+     color.rgb = mix(color.rgb, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1) * (fluid_kind == 3 ? .45 : 1.));
++#ifdef ETIE_BASE
++  // la seconde passe ajoute la carte de reflets x alpha : rien sur les materiaux v2 (reflets calcules), un reste sur les
++  // matieres du monde (elles ont deja leur propre brillance)
++  if (mv2_mode != 0) color.a = 0.;
++  else if (sand_ground == 7) color.a *= .45;
++#endif
+ }
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3.cpp b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+index 3a6d0cb5..fe4804b1 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+@@ -673,7 +673,8 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+           const u32 count = std::min<u32>(5, u32(bucket->ids.size()) - i), id = bucket->ids[i];
+           if (count == 5 && id < m_vertices_3d.size()) {
+             const auto& v = m_vertices_3d[id];
+-            if (FireField::world_claim({v.xyz_sx.x() / 4096.f, v.xyz_sx.y() / 4096.f, v.xyz_sx.z() / 4096.f,
++            if ((kind != 3 || v.rgba.x() > v.rgba.z() * 1.2f) &&
++                FireField::world_claim({v.xyz_sx.x() / 4096.f, v.xyz_sx.y() / 4096.f, v.xyz_sx.z() / 4096.f,
+                                         v.xyz_sx.w() / 4096.f, v.rgba.w()}, kind)) { hidden = true; continue; }
+           }
+           if (!kept.empty() && kept.back().start + kept.back().count == i) kept.back().count += count;
+@@ -697,6 +698,7 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+           const auto& v = m_vertices_3d[id];
+           const FireField::Particle part{v.xyz_sx.x() / 4096.f, v.xyz_sx.y() / 4096.f, v.xyz_sx.z() / 4096.f,
+                                          v.xyz_sx.w() / 4096.f, v.rgba.w()};
++          if (FireField::world_claim(part, 1)) continue;      // decombres de Haven : foyers fixes de la table
+           FireField::collect(render_state->frame_idx, part);
+           keep = !FireField::replaced(part);
+         }
+-- 
+2.54.0.windows.1
+

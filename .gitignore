@@ -173,3 +173,6 @@ materials-v2/*/*-surfaces.json
 /desert-remaster/plants-v3/*patch*.json
 /desert-remaster/plants-v3/*.rgba
 /materials-v3/inventaire.json
+variant-hashes.lock
+plants-v4/out/
+plants-v4/textures.json

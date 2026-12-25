@@ -16,6 +16,19 @@ def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
 def main(paths):
+    """Un seul programme a la fois : l'installation du moteur et la construction des niveaux peuvent tomber ensemble, et le
+    dernier qui ecrivait effacait les empreintes de l'autre (le lanceur refusait alors de demarrer)."""
+    import msvcrt, time
+    with (ROOT / 'variant-hashes.lock').open('a+b') as lock:
+        for _ in range(1200):
+            try: lock.seek(0); msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1); break
+            except OSError: time.sleep(.25)
+        else: sys.exit('Le registre des variantes est reste occupe cinq minutes.')
+        try: update(paths)
+        finally: lock.seek(0); msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def update(paths):
     files = json.loads((ROOT / 'variant-files.json').read_text(encoding='utf-8'))
     hashes = json.loads((ROOT / 'variant-hashes.json').read_text(encoding='utf-8'))
     for relative in paths:

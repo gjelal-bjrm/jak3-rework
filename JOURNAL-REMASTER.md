@@ -669,3 +669,26 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - Plantage : la version **originale** (exécutable officiel v0.3.6) quitte en c0000005 quand on pilote la caméra libre en zone H,
   2 fois sur 2. Un plantage du **remaster** a été noté à 02:44, avant le garde-mémoire ; cause non lue (moteur recompilé depuis).
 - Vu en passant, à reprendre : palais, voile clair vertical à bord net à droite du trône ; murs « camouflage » du temple.
+
+### 43. Tous les autres niveaux : matières du monde, feux et textures fidèles (25/12)
+
+- **Matières du monde** (`rock_world.glsl`, matière 7, 16 variantes) : nid, temple, volcan, mines, égouts, Haven, ruines, ville des
+  Metal Heads, tour, forêt, usine, noyau des Précurseurs. Environ 1 230 textures classées par `materials-v3/classer.py` (roche,
+  pierre taillée, béton, métal peint, rouillé ou propre, bois, organique...). Laissées exprès : lumières, écrans, lave, verre, végétation.
+- **Lieux du lanceur** : une quarantaine de nouveaux lieux (`lieux_suite.py`), des mines au noyau des Précurseurs.
+- **Lumière des feux** plus douce : plus de rectangles orange saturés autour des torches.
+- **Feux de Haven** : barils (mèches de 1,8 m) et décombres (trois petits foyers par tas) avec les flammes modernes.
+- **Textures fidèles** : les images Codex avaient changé des murs discrets en camouflage (`city-slumwall-01`) et les teintes de Haven.
+  Hors Spargus et désert, `textures-remaster/prepare.py` (`faithful`) garde maintenant les couleurs et les formes du jeu
+  d'origine, et n'ajoute de Codex que les détails plus fins que les pixels d'origine. 1 162 textures refaites.
+- **Plantage de l'original** : `forestb-start` quitte en 0xc0000094 aussi dans la version d'origine (il faut passer par foresta).
+- À reprendre : petit triangle blanc au départ du volcan, éboulis des ruines très bosselés, vues lointaines de Haven, lampes et vitres.
+- **Feuillages hors du désert** (`plants-v4/textures.py`) : 38 images redessinées feuille par feuille (érables, fougères, herbes, mousses,
+  lianes), même silhouette et mêmes couleurs que l'original. Contrôlé en jeu : forêt, volcan, nouveau quartier de Haven.
+- **Objets à reflets** : ils utilisent maintenant le même shader que le reste du décor (`etie_base` = `tfrag3.frag`), donc nouvelles
+  matières, ombres du soleil et pluie.
+- **Pluie sous un toit** : il pleuvait dans l'usine et dans la tour des Metal Heads. Lieux couverts ajoutés dans `ModernWeather.h`. Pour
+  tester : `REMASTER_WEATHER_START=pluie` (noms français, un nom inconnu est ignoré sans message). La mine C est à ciel ouvert.
+- **Registre des variantes** : verrou dans `sync_variant.py`. L'installation du moteur et la construction des niveaux, lancées ensemble,
+  effaçaient les empreintes l'une de l'autre et le lanceur refusait de démarrer.
+- Reste : herbes en grands polygones plats (`*-cattail-grass`, `cityslumc-grass`), à refaire en géométrie.

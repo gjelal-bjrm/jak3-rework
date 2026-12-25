@@ -36,6 +36,14 @@ vérifie alors qu'il flotte à cette hauteur.
 
 État au 23/12/2026 : les 24 lieux du lanceur contrôlés un par un, mesure et image, tous bons.
 
+État au 25/12/2026 : une quarantaine de lieux ajoutés dans `lieux_suite.py` (mines, égouts, Haven, ruines, ville des Metal Heads, tour,
+forêt, usine, noyau des Précurseurs). Contrôlés, sauf `egoutsf`, `egoutsh`, `egoutsj`, `egoutsl`, `egoutsm`, `egoutso` et `usinec`.
+
+Points de reprise à ne pas utiliser :
+- `forestb-start` : le jeu quitte (0xc0000094), aussi dans la version originale. Utiliser `foresta-statue-4`.
+- `factoryb-start` : extérieur de l'usine, sans sol, on n'y arrive qu'en vol.
+- le premier point de `ctygenb` met Jak dans l'eau. Utiliser `ctygenb-bbush-3`.
+
 ## Ajouter ou corriger un lieu
 
 1. Trouver un point de reprise (`continue-point`) dans `engine-src/goal_src/jak3/engine/level/level-info.gc`.
