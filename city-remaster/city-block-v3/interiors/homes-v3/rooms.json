@@ -1,0 +1,379 @@
+{
+ "wca-house-west-room": {
+  "mesh": "v3-wca-house-west",
+  "lamp": [
+   0.229,
+   1.664,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "sitting-female",
+    "position": [
+     -1.318,
+     -1.211,
+     -1.36
+    ],
+    "yaw": 1.05,
+    "phase": 4.55,
+    "scale": 1.4343
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -2.1,
+   3.2,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house1-west-room": {
+  "mesh": "v3-wca-house1-west",
+  "lamp": [
+   1.53,
+   1.715,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "conversing-male",
+    "position": [
+     -0.51,
+     -1.26,
+     -1.87
+    ],
+    "yaw": 1.15,
+    "phase": 2.13,
+    "scale": 1.2422
+   },
+   {
+    "mesh": "conversing-female",
+    "position": [
+     1.054,
+     -1.26,
+     -2.176
+    ],
+    "yaw": -1.35,
+    "phase": 6.22,
+    "scale": 1.3745
+   }
+  ],
+  "window": [
+   1.8,
+   0.1,
+   3.1
+  ],
+  "box": [
+   -2.7,
+   3.46,
+   5.3,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house-east-room": {
+  "mesh": "v3-wca-house-east",
+  "lamp": [
+   -0.595,
+   1.715,
+   -3.23
+  ],
+  "actors": [
+   {
+    "mesh": "leaning-male",
+    "position": [
+     0.748,
+     -1.26,
+     -0.612
+    ],
+    "yaw": 0.1,
+    "phase": 4.19,
+    "scale": 1.2422
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -0.28,
+   3.0,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house-low-room": {
+  "mesh": "v3-wca-house-low",
+  "lamp": [
+   -0.24,
+   1.8,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "cooking-female",
+    "position": [
+     0.799,
+     -1.26,
+     -2.006
+    ],
+    "yaw": 1.5708,
+    "phase": 3.19,
+    "scale": 1.3745
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -3.1,
+   2.4,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house-north-room": {
+  "mesh": "v3-wca-house-north",
+  "lamp": [
+   2.456,
+   1.494,
+   -2.89
+  ],
+  "actors": [
+   {
+    "mesh": "sleeping-male",
+    "position": [
+     1.578,
+     0.049,
+     -4.114
+    ],
+    "yaw": -1.5708,
+    "phase": 0.51,
+    "scale": 1.2422
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -3.0,
+   3.0,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house1-upper-room": {
+  "mesh": "v3-wca-house1-upper",
+  "lamp": [
+   0.595,
+   1.715,
+   -3.23
+  ],
+  "actors": [
+   {
+    "mesh": "leaning-female",
+    "position": [
+     -0.714,
+     -1.347,
+     -0.612
+    ],
+    "yaw": -0.12,
+    "phase": 4.15,
+    "scale": 1.3745
+   }
+  ],
+  "window": [
+   1.8,
+   0.1,
+   3.8000000000000003
+  ],
+  "box": [
+   -3.0,
+   3.0,
+   5.2,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house2-street-room": {
+  "mesh": "v3-wca-house2-street",
+  "lamp": [
+   -0.595,
+   1.715,
+   -3.23
+  ],
+  "actors": [
+   {
+    "mesh": "leaning-female",
+    "position": [
+     0.782,
+     -1.347,
+     -0.612
+    ],
+    "yaw": 0.12,
+    "phase": 3.43,
+    "scale": 1.3745
+   }
+  ],
+  "window": [
+   1.7,
+   0.1,
+   3.1
+  ],
+  "box": [
+   -3.0,
+   3.0,
+   5.2,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house2-upper-room": {
+  "mesh": "v3-wca-house2-upper",
+  "lamp": [
+   -0.51,
+   1.715,
+   -2.72
+  ],
+  "actors": [],
+  "window": [
+   1.7,
+   0.1,
+   3.9
+  ],
+  "box": [
+   -3.0,
+   3.0,
+   5.2,
+   -1.24,
+   3.19
+  ]
+ },
+ "wcb-market-northeast-room": {
+  "mesh": "v3-wcb-market-northeast",
+  "lamp": [
+   0.24,
+   1.8,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "cooking-male",
+    "position": [
+     -0.85,
+     -1.26,
+     -2.006
+    ],
+    "yaw": -1.5708,
+    "phase": 2.76,
+    "scale": 1.2422
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -2.4,
+   3.1,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wcb-market-southeast-room": {
+  "mesh": "v3-wcb-market-southeast",
+  "lamp": [
+   -1.53,
+   1.715,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "conversing-male",
+    "position": [
+     -0.816,
+     -1.26,
+     -1.615
+    ],
+    "yaw": 1.2,
+    "phase": 2.36,
+    "scale": 1.2422
+   },
+   {
+    "mesh": "conversing-female",
+    "position": [
+     0.646,
+     -1.26,
+     -1.904
+    ],
+    "yaw": -1.3,
+    "phase": 2.84,
+    "scale": 1.3745
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -3.6,
+   1.78,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wcb-market-west-room": {
+  "mesh": "v3-wcb-market-west",
+  "lamp": [
+   -0.179,
+   1.664,
+   -2.975
+  ],
+  "actors": [
+   {
+    "mesh": "sitting-male",
+    "position": [
+     1.368,
+     -1.159,
+     -1.36
+    ],
+    "yaw": -1.05,
+    "phase": 3.72,
+    "scale": 1.2962
+   }
+  ],
+  "window": [
+   1.6,
+   0.1,
+   2.9
+  ],
+  "box": [
+   -1.8,
+   2.15,
+   5.3999999999999995,
+   -1.24,
+   3.19
+  ]
+ },
+ "wca-house1-east-room": {
+  "mesh": "v3-wca-house1-east",
+  "joinery": true
+ }
+}

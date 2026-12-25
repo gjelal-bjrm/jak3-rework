@@ -1,0 +1,1321 @@
+From d862b4ee95c252248bb5ba1800dee5eac66432ac Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:01:06 +0100
+Subject: [PATCH] Vehicles, dynamic shadows, eroded pebbles, true-scale
+ inhabited rooms (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/CityInteriors.h |  46 ++---
+ game/graphics/opengl_renderer/DynShadows.h    | 158 ++++++++++++++++++
+ game/graphics/opengl_renderer/ModernAO.h      |   3 +
+ .../opengl_renderer/OpenGLRenderer.cpp        |   3 +
+ .../graphics/opengl_renderer/OpenGLRenderer.h |   1 +
+ game/graphics/opengl_renderer/WeatherWorld.h  |  10 ++
+ .../opengl_renderer/foreground/Merc2.cpp      |  55 ++++++
+ .../opengl_renderer/foreground/Merc2.h        |   1 +
+ .../opengl_renderer/loader/Loader.cpp         |   4 +
+ .../opengl_renderer/loader/MercSmooth.h       | 158 ++++++++++++++++++
+ .../opengl_renderer/loader/ShrubSmooth.h      | 101 +++++++++++
+ .../shaders/city_interior.frag                | 117 ++++++++-----
+ .../opengl_renderer/shaders/dyn_shadow.frag   |  46 +++++
+ .../opengl_renderer/shaders/dyn_shadow.vert   |   8 +
+ .../opengl_renderer/shaders/etie_base.frag    |   2 +
+ .../opengl_renderer/shaders/hfrag.frag        |   2 +
+ .../opengl_renderer/shaders/merc2.frag        |   2 +
+ .../opengl_renderer/shaders/merc2.vert        |  12 +-
+ .../opengl_renderer/shaders/merc_shadow.frag  |   2 +
+ .../opengl_renderer/shaders/merc_shadow.vert  |  23 +++
+ .../opengl_renderer/shaders/room_clip.glsl    |  10 ++
+ .../opengl_renderer/shaders/sand_city.glsl    |   2 +-
+ .../opengl_renderer/shaders/shrub.frag        |   4 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   2 +
+ .../opengl_renderer/shaders/tfrag3.vert       |  10 ++
+ .../opengl_renderer/shaders/vehicle.glsl      |  57 +++++++
+ 26 files changed, 774 insertions(+), 65 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/DynShadows.h
+ create mode 100644 game/graphics/opengl_renderer/loader/MercSmooth.h
+ create mode 100644 game/graphics/opengl_renderer/loader/ShrubSmooth.h
+ create mode 100644 game/graphics/opengl_renderer/shaders/dyn_shadow.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/dyn_shadow.vert
+ create mode 100644 game/graphics/opengl_renderer/shaders/merc_shadow.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/merc_shadow.vert
+ create mode 100644 game/graphics/opengl_renderer/shaders/room_clip.glsl
+ create mode 100644 game/graphics/opengl_renderer/shaders/vehicle.glsl
+
+diff --git a/game/graphics/opengl_renderer/CityInteriors.h b/game/graphics/opengl_renderer/CityInteriors.h
+index c8cce5a2..0ba49741 100644
+--- a/game/graphics/opengl_renderer/CityInteriors.h
++++ b/game/graphics/opengl_renderer/CityInteriors.h
+@@ -22,7 +22,7 @@ class CityInteriors {
+   void render(SharedRenderState* state){
+     if(!state->has_pc_data||state->version!=GameVersion::Jak3)return;
+     bool loaded=false;for(auto* level:state->loader->get_in_use_levels())if(level->level->level_name=="wascitya"||level->level->level_name=="wascityb")loaded=true;
+-    if(!loaded)return;
++    RoomClip::count=0;if(!loaded)return;
+     Guard guard;
+     if(!m_attempted){m_attempted=true;try{initialize(state);}catch(const std::exception& e){lg::error("City interiors unavailable: {}",e.what());return;}}
+     if(!m_shader||!m_shader->okay()||m_rooms.empty())return;
+@@ -43,7 +43,7 @@ class CityInteriors {
+       float d2=1.e20f;bool exposed=false;
+       for(size_t index:room.windows){const auto& w=m_windows[index];float distance=0,front=0;
+         for(int c=0;c<3;++c){float d=eye[c]-w.center[c];distance+=d*d;front+=d*w.basis[6+c];}
+-        d2=std::min(d2,distance);exposed|=distance<110.f*110.f&&front>=-.4f;
++        d2=std::min(d2,distance);exposed|=distance<240.f*240.f&&front>=-.4f;
+       }
+       if(!exposed)continue;
+       const auto& anchor=m_windows[room.anchor];
+@@ -51,7 +51,7 @@ class CityInteriors {
+       glUniform3fv(location("room_origin"),1,room.origin.data());
+       glUniform1f(location("room_occupancy"),room.actors.empty()?.2f:1.f);
+       glUniform3fv(location("room_lamp"),1,room.lamp.data());
+-      glUniform1f(location("room_side_light"),room.windows.size()>1?.24f:0.f);
++      glUniform3fv(location("room_window"),1,room.window.data());
+       // ombres portees des habitants (colonnes) sous la lampe
+       std::array<float,8> body{};int bodies=0;
+       for(const auto& actor:room.actors){if(bodies==2)break;
+@@ -59,20 +59,33 @@ class CityInteriors {
+       glUniform4fv(location("room_bodies"),2,body.data());glUniform1i(location("object_actor"),0);
+       draw(m_meshes.at(room.mesh),{0,0,0},room.scale,0,seconds);
+       glUniform1i(location("object_actor"),1);
+-      if(d2<75.f*75.f)for(const auto& actor:room.actors)
++      // seconde fenetre de l'appartement d'angle : menuiserie dans son propre repere
++      for(size_t index:room.windows){const auto& w=m_windows[index];if(w.joinery.empty())continue;
++        glUniform1i(location("object_actor"),0);glUniformMatrix3fv(location("room_basis"),1,GL_FALSE,w.basis.data());glUniform3fv(location("room_origin"),1,w.origin.data());
++        draw(m_meshes.at(w.joinery),{0,0,0},{1,1,1},0,seconds);glUniform1i(location("object_actor"),1);
++        glUniformMatrix3fv(location("room_basis"),1,GL_FALSE,anchor.basis.data());glUniform3fv(location("room_origin"),1,room.origin.data());}
++      if(d2<130.f*130.f)for(const auto& actor:room.actors)
+         draw(m_meshes.at(actor.mesh),actor.position,{actor.scale,actor.scale,actor.scale},actor.yaw,seconds+actor.phase);
+       ++visible;
+     }
++    // les trois pieces les plus proches : rien d'autre ne s'affiche dans leur volume
++    std::array<std::pair<float,const Room*>,3>proches{};for(auto& e:proches)e={90.f*90.f,nullptr};
++    for(const auto& room:m_rooms){std::pair<float,const Room*>e{0.f,&room};for(int c=0;c<3;++c){float d=eye[c]-room.origin[c];e.first+=d*d;}
++      for(auto& slot:proches)if(e.second&&e.first<slot.first)std::swap(e,slot);}
++    for(const auto& e:proches)if(e.second&&e.second->box[2]>0){const auto& r=*e.second;const auto& m=m_windows[r.anchor].basis;const int k=RoomClip::count++*4;
++      const float a[4]={r.origin[0],r.origin[1],r.origin[2],r.box[2]},b[4]={m[0],m[2],m[6],m[8]},c[4]={r.box[0],r.box[1],r.box[3],r.box[4]};
++      std::memcpy(RoomClip::a+k,a,16);std::memcpy(RoomClip::b+k,b,16);std::memcpy(RoomClip::c+k,c,16);}
+     if(visible&&!m_logged){lg::info("City interiors live: {} visible rooms, actual Spargus inhabitants, animated poses",visible);m_logged=true;}
+   }
+  private:
+   using Vec3=std::array<float,3>;
+-  struct Material{Vec3 color{1,1,1};float roughness=.9f;int texture_mode=0;bool emissive=false;GLuint texture=0;};
++  struct Material{Vec3 color{1,1,1};float roughness=.9f;int texture_mode=0,kind=0;bool emissive=false;GLuint texture=0;};
+   struct Draw{GLint first=0;GLsizei count=0;Material material;};
+   struct Mesh{GLuint buffer=0;size_t vertices=0,frames=1;float duration=5.6f;std::vector<Draw> draws;};
+-  struct Window{Vec3 center{},origin{};std::array<float,9>basis{};bool inhabited=false;float height_scale=1,depth_scale=1;};
++  struct Window{Vec3 center{},origin{};std::array<float,9>basis{};bool inhabited=false;std::string joinery;};
+   struct Actor{std::string mesh;Vec3 position{};float yaw=0,phase=0,scale=1,height=2.3f;bool lying=false;};
+-  struct Room{std::string mesh;size_t anchor=0;std::vector<size_t>windows;Vec3 origin{},scale{1,1,1},lamp{0,2.94f,-1.65f};std::vector<Actor>actors;};
++  struct Room{std::string mesh;size_t anchor=0;std::vector<size_t>windows;Vec3 origin{},scale{1,1,1},lamp{0,2.94f,-1.65f},window{1.6f,.1f,2.9f};std::array<float,5>box{};   // gauche, droite, profondeur, sol, plafond
++  std::vector<Actor>actors;};
+   GLint location(const char* name){return glGetUniformLocation(m_program,name);}
+   static std::string path(const std::string& name){return file_util::get_file_path({"custom_assets","jak3","city-interiors",name});}
+   static json read_json(const std::string& name){auto bytes=file_util::read_binary_file(path(name));return json::parse(bytes.begin(),bytes.end());}
+@@ -95,19 +108,18 @@ class CityInteriors {
+     for(const auto& d:j.at("draws")){Draw out;out.first=d.at("first").get<int>();out.count=d.at("count").get<int>();
+       if(out.first<0||out.count<=0||size_t(out.first)+out.count>m.vertices)throw std::runtime_error("invalid draw range");
+       if(m.frames>1){out.material.texture_mode=3;out.material.texture=texture(d.at("texture").get<std::string>());}
+-      else {const auto& a=j.at("materials").at(d.at("material").get<int>());out.material.color=a.at("color").get<Vec3>();out.material.roughness=a.at("roughness");out.material.emissive=a.at("emissive");out.material.texture_mode=a.at("texture_kind");if(out.material.texture_mode)out.material.texture=texture(out.material.texture_mode==1?"wood.rgba":"fabric.rgba");}
++      else {const auto& a=j.at("materials").at(d.at("material").get<int>());out.material.color=a.at("color").get<Vec3>();out.material.roughness=a.at("roughness");out.material.emissive=a.at("emissive");out.material.texture_mode=a.at("texture_kind");out.material.kind=a.value("kind",0);if(out.material.texture_mode)out.material.texture=texture(out.material.texture_mode==1?"wood.rgba":"fabric.rgba");}
+       m.draws.push_back(out);
+     }return m;
+   }
+   void initialize(SharedRenderState* s){
+     m_shader=std::make_unique<Shader>("city_interior",s->version);if(!m_shader->okay())return;
+     glGenVertexArrays(1,&m_vao);glBindVertexArray(m_vao);
+-    for(const char* name:{"lounge","conversation","sitting-male","conversing-male","conversing-female"})m_meshes.emplace(name,load_mesh(name));
+     const auto config=read_json("runtime.json");
+     std::map<std::string,size_t>indices;
+     for(const auto& a:config.at("windows")){Window w;w.center=a.at("center").get<Vec3>();auto n=a.at("normal").get<Vec3>(),r=a.at("right").get<Vec3>();
+       for(int c=0;c<3;++c){w.basis[c]=r[c];w.basis[3+c]=c==1?1.f:0.f;w.basis[6+c]=n[c];w.origin[c]=w.center[c]-.54f*n[c];}
+-      float h=a.at("height");w.origin[1]-=h*.5f+.1f;w.height_scale=(h+.6f)/3.65f;w.depth_scale=std::min(1.f,a.value("room_depth",3.65f)/3.65f);w.inhabited=a.at("inhabited");
++      float h=a.at("height");w.origin[1]-=h*.5f+.1f;w.inhabited=a.at("inhabited");w.joinery=a.value("joinery",std::string());if(!w.joinery.empty()&&!m_meshes.count(w.joinery))m_meshes.emplace(w.joinery,load_mesh(w.joinery));
+       if(!indices.emplace(a.at("id").get<std::string>(),m_windows.size()).second)throw std::runtime_error("duplicate window");
+       m_windows.push_back(w);
+     }
+@@ -115,18 +127,10 @@ class CityInteriors {
+     for(const auto& a:config.at("rooms")){Room room;room.mesh=a.at("mesh").get<std::string>();room.anchor=indices.at(a.at("anchor").get<std::string>());
+       room.origin=m_windows[room.anchor].origin;room.scale=a.at("scale").get<Vec3>();room.lamp=a.at("lamp").get<Vec3>();
+       for(const auto& id:a.at("windows")){size_t index=indices.at(id.get<std::string>());if(assigned[index])throw std::runtime_error("window belongs to two rooms");assigned[index]=true;room.windows.push_back(index);}
+-      // Les ouvertures font 2,8 a 3 m : a l'echelle 1, les habitants paraissaient des figurines. Pieces « homes » (meubles,
+-      // lampe, places) et habitants agrandis ensemble ; piece d'angle de l'entree gardee, habitants seuls agrandis.
+-      const bool home=room.mesh.rfind("home-",0)==0;const float grow=home?1.25f:1.2f;
+-      const float side=home&&std::abs(std::abs(room.scale[0])-1.f)<.01f?grow:1.f;   // piece etroite : largeur inchangee
+-      if(home){room.scale[0]*=side;room.scale[1]*=grow;room.scale[2]*=grow;room.lamp[0]*=side;room.lamp[1]*=grow;room.lamp[2]*=grow;}
++      if(a.contains("box"))room.box=a.at("box").get<std::array<float,5>>();if(a.contains("window"))room.window=a.at("window").get<Vec3>();
+       if(room.windows.empty()||std::find(room.windows.begin(),room.windows.end(),room.anchor)==room.windows.end())throw std::runtime_error("invalid room anchor");
+       if(!m_meshes.count(room.mesh))m_meshes.emplace(room.mesh,load_mesh(room.mesh));
+-      for(const auto& actor:a.at("actors")){Actor out;out.mesh=actor.at("mesh").get<std::string>();out.position=actor.at("position").get<Vec3>();out.yaw=actor.value("yaw",0.f);out.phase=actor.value("phase",0.f);if(!m_meshes.count(out.mesh))m_meshes.emplace(out.mesh,load_mesh(out.mesh));out.scale=grow;out.lying=out.mesh.rfind("sleeping",0)==0;out.height=(out.mesh.rfind("sitting",0)==0?1.7f:2.2f)*grow;if(home){out.position[0]*=side;out.position[1]*=grow;out.position[2]*=grow;}room.actors.push_back(out);}
+-      // piece etroite : deux personnes debout gardent au moins 1,35 m entre elles
+-      if(room.actors.size()==2){auto &a0=room.actors[0].position,&a1=room.actors[1].position;
+-        float dx=a1[0]-a0[0],dz=a1[2]-a0[2],l=std::sqrt(dx*dx+dz*dz),push=std::max(0.f,1.35f-l)*.5f;
+-        if(l>.1f){a0[0]-=dx/l*push;a0[2]-=dz/l*push;a1[0]+=dx/l*push;a1[2]+=dz/l*push;}}
++      for(const auto& actor:a.at("actors")){Actor out;out.mesh=actor.at("mesh").get<std::string>();out.position=actor.at("position").get<Vec3>();out.yaw=actor.value("yaw",0.f);out.phase=actor.value("phase",0.f);if(!m_meshes.count(out.mesh))m_meshes.emplace(out.mesh,load_mesh(out.mesh));out.scale=actor.value("scale",1.f);out.lying=out.mesh.rfind("sleeping",0)==0;out.height=out.mesh.rfind("sitting",0)==0?2.2f:2.9f;/* taille des passants de la rue */room.actors.push_back(out);}
+       m_rooms.push_back(room);
+     }
+     if(std::find(assigned.begin(),assigned.end(),false)!=assigned.end())throw std::runtime_error("window has no room");
+@@ -140,7 +144,7 @@ class CityInteriors {
+     for(GLuint i=0;i<6;++i){glEnableVertexAttribArray(i);glVertexAttribPointer(i,sizes[i],GL_FLOAT,GL_FALSE,48,reinterpret_cast<void*>(offsets[i]));}
+     glUniform1f(location("pose_blend"),phase-float(frame));glUniform1f(location("object_yaw"),yaw);glUniform3fv(location("object_offset"),1,offset.data());glUniform3fv(location("object_scale"),1,scale.data());
+     for(const auto& d:m.draws){const auto& material=d.material;glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,material.texture);
+-      glUniform3fv(location("material_color"),1,material.color.data());glUniform1f(location("roughness"),material.roughness);glUniform1i(location("texture_mode"),material.texture_mode);glUniform1i(location("emissive"),material.emissive?1:0);glDrawArrays(GL_TRIANGLES,d.first,d.count);
++      glUniform3fv(location("material_color"),1,material.color.data());glUniform1f(location("roughness"),material.roughness);glUniform1i(location("texture_mode"),material.texture_mode);glUniform1i(location("material_kind"),material.kind);glUniform1i(location("emissive"),material.emissive?1:0);glDrawArrays(GL_TRIANGLES,d.first,d.count);
+     }
+   }
+   struct Guard{
+diff --git a/game/graphics/opengl_renderer/DynShadows.h b/game/graphics/opengl_renderer/DynShadows.h
+new file mode 100644
+index 00000000..be36013b
+--- /dev/null
++++ b/game/graphics/opengl_renderer/DynShadows.h
+@@ -0,0 +1,158 @@
++#pragma once
++#include <memory>
++#include "game/graphics/opengl_renderer/ModernAO.h"
++#include "game/graphics/opengl_renderer/ModernShadows.h"
++
++// Ombres des personnages, vehicules et objets mobiles. Merc2 redessine chaque piece opaque dans une carte de profondeur
++// vue du soleil (2048 x 2048, 60 m devant la camera), avec ses os du moment ; puis, avant l'eau, une passe sur l'image
++// assombrit le decor cache du soleil. Bord net au contact, plus doux en s'eloignant de l'objet.
++// Sans soleil (salle, nuit, temps couvert) : ombre douce et legere a la verticale, pour que rien ne flotte.
++class DynShadows {
++ public:
++  static DynShadows& get() { static DynShadows s; return s; }
++  static constexpr int kSize = 2048;
++  static constexpr float kRadius = 30.f, kDepth = 120.f;
++
++  bool collecting() const { return m_collecting; }
++  GLuint program() const { return m_caster->id(); }
++
++  void begin(SharedRenderState* state) {
++    m_collecting = false; m_any = false;
++    if (state->version != GameVersion::Jak3 || !state->has_pc_data || !(LightingState::flags.load() & 2)) return;
++    if (!m_caster) init(state);
++    if (!m_caster->okay() || !m_apply->okay()) return;
++    const float sun_power = ShadowState::valid ? ShadowState::strength : 0.f;
++    float L[3] = {.12f, .985f, .12f};
++    m_strength = .30f * (1.f - sun_power / .08f); m_soft = 1.f;
++    if (sun_power > .08f) {
++      std::lock_guard<std::mutex> guard(WeatherLook::mutex);
++      for (int i = 0; i < 3; i++) L[i] = WeatherLook::sun_dir[i];
++      m_strength = std::min((sun_power - .08f) / .35f, 1.f); m_soft = 0.f;
++    }
++    m_strength = std::max(m_strength, 0.f);
++    if (m_strength < .02f) return;
++    unit(L);
++    const float* P = state->prototype_camera;
++    float fw[3] = {-P[3], 0.f, -P[11]};                              // direction de la vue, a plat
++    if (fw[0] * fw[0] + fw[2] * fw[2] < 1e-12f) fw[2] = 1.f;
++    unit(fw);
++    const float c[3] = {state->camera_pos[0] / 4096.f + fw[0] * kRadius * .72f, state->camera_pos[1] / 4096.f,
++                        state->camera_pos[2] / 4096.f + fw[2] * kRadius * .72f};
++    float up[3] = {0.f, 1.f, 0.f};
++    if (std::abs(L[1]) > .97f) { up[1] = 0.f; up[2] = 1.f; }
++    const float f[3] = {-L[0], -L[1], -L[2]};
++    float s[3] = {f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]};
++    unit(s);
++    const float u[3] = {s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2], s[0] * f[1] - s[1] * f[0]};
++    const float texel = 2.f * kRadius / kSize;
++    const float px = std::floor((s[0] * c[0] + s[1] * c[1] + s[2] * c[2]) / texel) * texel;
++    const float py = std::floor((u[0] * c[0] + u[1] * c[1] + u[2] * c[2]) / texel) * texel;
++    const float pz = f[0] * c[0] + f[1] * c[1] + f[2] * c[2];
++    const float m[16] = {s[0] / kRadius, u[0] / kRadius, f[0] / kDepth, 0.f, s[1] / kRadius, u[1] / kRadius, f[1] / kDepth, 0.f,
++                         s[2] / kRadius, u[2] / kRadius, f[2] / kDepth, 0.f, -px / kRadius, -py / kRadius, -pz / kDepth, 1.f};
++    std::copy(m, m + 16, m_light); std::copy(L, L + 3, m_dir);
++    float negated[16];
++    for (int i = 0; i < 16; i++) negated[i] = -P[i];
++    if (!WeatherReflect::invert(negated, m_inverse)) return;
++    GLint draw_fb; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
++    GLboolean depth_write, scissor = glIsEnabled(GL_SCISSOR_TEST); glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fbo); glDepthMask(GL_TRUE); glDisable(GL_SCISSOR_TEST);
++    glClearDepth(1.0); glClear(GL_DEPTH_BUFFER_BIT);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fb); glDepthMask(depth_write); if (scissor) glEnable(GL_SCISSOR_TEST);
++    m_collecting = true;
++  }
++
++  // Entoure les dessins de Merc2 vers la carte (tampons et os deja en place).
++  void open(const float* camera_pos, const float* perspective, const float* hvdf, const float* fog) {
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &m_was_fb); glGetIntegerv(GL_VIEWPORT, m_was_view);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fbo); glViewport(0, 0, kSize, kSize);
++    glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
++    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
++    m_caster->activate(); const GLuint id = m_caster->id();
++    glUniformMatrix4fv(glGetUniformLocation(id, "light_matrix"), 1, GL_FALSE, m_light);
++    glUniformMatrix4fv(glGetUniformLocation(id, "shadow_inv_camera"), 1, GL_FALSE, m_inverse);
++    glUniformMatrix4fv(glGetUniformLocation(id, "perspective_matrix"), 1, GL_FALSE, perspective);
++    glUniform4fv(glGetUniformLocation(id, "cam_trans"), 1, camera_pos);
++    glUniform4fv(glGetUniformLocation(id, "hvdf_offset"), 1, hvdf);
++    glUniform4fv(glGetUniformLocation(id, "fog_constants"), 1, fog);
++    m_any = true;
++  }
++  void close() {
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_was_fb); glViewport(m_was_view[0], m_was_view[1], m_was_view[2], m_was_view[3]);
++    glDepthFunc(GL_GEQUAL);
++  }
++
++  // Apres les personnages, avant l'eau : seulement sur le decor (la ou rien de mobile n'est devant).
++  void apply(SharedRenderState* state, GLuint scene_depth) {
++    if (!m_collecting) return;
++    m_collecting = false;
++    if (!m_any || !scene_depth) return;
++    GLint program, vao, viewport[4], active, src_rgb, dst_rgb, src_a, dst_a, eq_rgb, eq_a, func;
++    GLboolean depth_write, color_mask[4];
++    glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
++    glGetIntegerv(GL_VIEWPORT, viewport); glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_DEPTH_FUNC, &func);
++    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write); glGetBooleanv(GL_COLOR_WRITEMASK, color_mask);
++    glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb); glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
++    glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a); glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a);
++    glGetIntegerv(GL_BLEND_EQUATION_RGB, &eq_rgb); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eq_a);
++    const GLenum flags[] = {GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST};
++    GLboolean was[5];
++    for (int i = 0; i < 5; i++) { was[i] = glIsEnabled(flags[i]); glDisable(flags[i]); }
++    m_apply->activate(); const GLuint id = m_apply->id();
++    shadow_bind(id);                                                 // carte du decor : pas de deuxieme ombre dans l'ombre
++    const float strength = m_strength;
++    glUniformMatrix4fv(glGetUniformLocation(id, "light_matrix"), 1, GL_FALSE, m_light);
++    glUniformMatrix4fv(glGetUniformLocation(id, "shadow_inv_camera"), 1, GL_FALSE, m_inverse);
++    glUniform4fv(glGetUniformLocation(id, "cam_trans"), 1, state->camera_pos.data());
++    glUniform4f(glGetUniformLocation(id, "view"), viewport[0], viewport[1], viewport[2], viewport[3]);
++    glUniform3fv(glGetUniformLocation(id, "sun"), 1, m_dir);
++    glUniform2f(glGetUniformLocation(id, "power"), strength, m_soft);
++    // unites 25 a 28 : occlusion et ton, liees par leurs passes avant chaque usage
++    glUniform1i(glGetUniformLocation(id, "scene_depth"), 27); glUniform1i(glGetUniformLocation(id, "caster_depth"), 28);
++    glUniform1i(glGetUniformLocation(id, "caster_test"), 26);
++    glActiveTexture(GL_TEXTURE27); glBindTexture(GL_TEXTURE_2D, scene_depth);
++    glActiveTexture(GL_TEXTURE28); glBindTexture(GL_TEXTURE_2D, m_depth); glBindSampler(28, m_raw);
++    GLint old26; glActiveTexture(GL_TEXTURE26); glGetIntegerv(GL_TEXTURE_BINDING_2D, &old26);
++    glBindTexture(GL_TEXTURE_2D, m_depth); glBindSampler(26, m_compare);
++    glBindVertexArray(m_vao);
++    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_GEQUAL); glDepthMask(GL_FALSE); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
++    glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ZERO, GL_ONE);
++    glDrawArrays(GL_TRIANGLES, 0, 3);
++    glBindSampler(28, 0); glBindSampler(26, 0); glBindTexture(GL_TEXTURE_2D, old26);
++    glUseProgram(program); glBindVertexArray(vao); glDepthFunc(func); glDepthMask(depth_write);
++    glColorMask(color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
++    glBlendFuncSeparate(src_rgb, dst_rgb, src_a, dst_a); glBlendEquationSeparate(eq_rgb, eq_a);
++    for (int i = 0; i < 5; i++) { if (was[i]) glEnable(flags[i]); else glDisable(flags[i]); }
++    glActiveTexture(active);
++  }
++
++ private:
++  static void unit(float* v) { const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); for (int i = 0; i < 3; i++) v[i] /= std::max(l, 1e-9f); }
++  void init(SharedRenderState* state) {
++    m_caster = std::make_unique<Shader>("merc_shadow", state->version);
++    m_apply = std::make_unique<Shader>("dyn_shadow", state->version);
++    glUniformBlockBinding(m_caster->id(), glGetUniformBlockIndex(m_caster->id(), "ub_bones"), 1);
++    glGenVertexArrays(1, &m_vao);
++    GLint tex; glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
++    glGenTextures(1, &m_depth); glBindTexture(GL_TEXTURE_2D, m_depth);
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kSize, kSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glBindTexture(GL_TEXTURE_2D, tex);
++    for (GLuint* s : {&m_raw, &m_compare}) {
++      glGenSamplers(1, s); const bool cmp = s == &m_compare;
++      glSamplerParameteri(*s, GL_TEXTURE_MIN_FILTER, cmp ? GL_LINEAR : GL_NEAREST); glSamplerParameteri(*s, GL_TEXTURE_MAG_FILTER, cmp ? GL_LINEAR : GL_NEAREST);
++      glSamplerParameteri(*s, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER); glSamplerParameteri(*s, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
++      const float one[4] = {1.f, 1.f, 1.f, 1.f}; glSamplerParameterfv(*s, GL_TEXTURE_BORDER_COLOR, one);
++      if (cmp) { glSamplerParameteri(*s, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glSamplerParameteri(*s, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL); }
++    }
++    GLint fb; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
++    glGenFramebuffers(1, &m_fbo); glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depth, 0);
++    glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); glBindFramebuffer(GL_FRAMEBUFFER, fb);
++  }
++  std::unique_ptr<Shader> m_caster, m_apply;
++  GLuint m_vao = 0, m_depth = 0, m_fbo = 0, m_raw = 0, m_compare = 0;
++  float m_light[16] = {}, m_inverse[16] = {}, m_dir[3] = {}, m_strength = 0.f, m_soft = 0.f;
++  GLint m_was_fb = 0, m_was_view[4] = {};
++  bool m_collecting = false, m_any = false;
++};
+diff --git a/game/graphics/opengl_renderer/ModernAO.h b/game/graphics/opengl_renderer/ModernAO.h
+index 5caa82a9..6bffaefc 100644
+--- a/game/graphics/opengl_renderer/ModernAO.h
++++ b/game/graphics/opengl_renderer/ModernAO.h
+@@ -18,6 +18,9 @@ class ModernAO {
+  public:
+   ~ModernAO() { clear(); if (m_vao) glDeleteVertexArrays(1, &m_vao); }
+ 
++  // profondeur du decor opaque de cette image (0 si l'occlusion est coupee)
++  GLuint depth() const { return (LightingState::flags.load() & 1) ? m_depth : 0; }
++
+   void render(SharedRenderState* state) {
+     if (state->version != GameVersion::Jak3 || !state->has_pc_data) return;
+     if (!(LightingState::flags.load() & 1)) return;
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.cpp b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+index 07035479..93867409 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.cpp
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+@@ -1456,6 +1456,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+     if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::HFRAG) {
+       auto p = prof.make_scoped_child("modern-shadows");
+       m_modern_shadows.render(&m_render_state);
++      DynShadows::get().begin(&m_render_state);   // ombres des personnages et vehicules
+       m_ground_map.render(&m_render_state);   // hauteur du sable de la ville
+       m_sand_trail.update(&m_render_state);   // empreintes, avant le sol
+     }
+@@ -1471,6 +1472,8 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       m_collide_renderer.render(&m_render_state, p);
+     }
+ 
++    if (m_version == GameVersion::Jak3 && bucket_id + 1 == (int)jak3::BucketId::OCEAN_NEAR)
++      DynShadows::get().apply(&m_render_state, m_modern_ao.depth());
+     if (bucket_id == (int)jak3::BucketId::OCEAN_NEAR) {
+       auto fire_prof = prof.make_scoped_child("palace-fire-before-water");
+       m_city_interiors.render(&m_render_state);
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.h b/game/graphics/opengl_renderer/OpenGLRenderer.h
+index 783d4e10..deb1249b 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.h
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.h
+@@ -21,6 +21,7 @@
+ #include "game/graphics/opengl_renderer/ModernBeam.h"
+ #include "game/graphics/opengl_renderer/ModernAO.h"
+ #include "game/graphics/opengl_renderer/ModernShadows.h"
++#include "game/graphics/opengl_renderer/DynShadows.h"
+ #include "game/graphics/opengl_renderer/GroundMap.h"
+ #include "game/graphics/opengl_renderer/ModernFire.h"
+ #include "game/graphics/opengl_renderer/WaterFountains.h"
+diff --git a/game/graphics/opengl_renderer/WeatherWorld.h b/game/graphics/opengl_renderer/WeatherWorld.h
+index 30b1fe2f..9a7726f6 100644
+--- a/game/graphics/opengl_renderer/WeatherWorld.h
++++ b/game/graphics/opengl_renderer/WeatherWorld.h
+@@ -108,7 +108,17 @@ inline void bind(GLuint program) {
+ }  // namespace WeatherReflect
+ 
+ // Uniformes du decor (tfrag3 : sol mouille, flaques, gouttes qui tombent dans les flaques, neige au sol).
++// Volumes des pieces habitees proches de la camera (remplis par CityInteriors, lus par room_clip.glsl).
++struct RoomClip { static inline int count = 0; static inline float a[12]{}, b[12]{}, c[12]{}; };
++
+ inline void weather_bind_world(GLuint program) {
++  if (GLint at = glGetUniformLocation(program, "room_clip_count"); at >= 0) {
++    glUniform1i(at, RoomClip::count);
++    if (RoomClip::count) {
++      glUniform4fv(glGetUniformLocation(program, "room_clip_a"), 3, RoomClip::a); glUniform4fv(glGetUniformLocation(program, "room_clip_b"), 3, RoomClip::b);
++      glUniform4fv(glGetUniformLocation(program, "room_clip_c"), 3, RoomClip::c);
++    }
++  }
+   float wet, puddles, snow, rain, flash;
+   {
+     std::lock_guard<std::mutex> guard(WeatherState::mutex);
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.cpp b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+index e6fc8017..3b7c43f4 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.cpp
++++ b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+@@ -1,8 +1,10 @@
++#include "game/graphics/opengl_renderer/GroundState.h"
+ #include "Merc2.h"
+ #include "game/graphics/opengl_renderer/background/WaterV2.h"
+ #include "common/texture/texture_slots.h"
+ #include "game/graphics/opengl_renderer/WaterContacts.h"
+ #include "game/graphics/opengl_renderer/ModernShadows.h"
++#include "game/graphics/opengl_renderer/DynShadows.h"
+ 
+ #include "common/global_profiler/GlobalProfiler.h"
+ #include "common/util/fnv.h"
+@@ -52,6 +54,20 @@
+ 
+ std::mutex g_merc_data_mutex;
+ 
++// Vehicules de Spargus et des maraudeurs : matiere d'apres le nom de la texture (vehicle.glsl). Jamais les personnages.
++static int vehicle_material(const std::string& n) {
++  const auto starts = [&](const char* p) { return n.rfind(p, 0) == 0; };
++  const auto has = [&](const char* p) { return n.find(p) != std::string::npos; };
++  if (!starts("vehicle-") && !starts("rhino-") && !starts("intcept-")) return 0;
++  if (has("-lite-") || has("wire")) return 0;
++  if (has("wheel")) return 5;
++  if (has("tread") || has("tire")) return 3;
++  if (has("cushion") || has("-pad-") || has("rag")) return 4;
++  for (const char* k : {"pipe", "exhaust", "-gun-0", "gun01", "metal", "rims", "cap-pin", "shocks-stretch", "engine", "grill", "sml-met", "safety", "horn", "spike", "scoop", "toad-tank"})
++    if (has(k)) return 2;
++  return 1;
++}
++
+ Merc2::Merc2(ShaderLibrary& shaders, const std::vector<GLuint>* anim_slot_array)
+     : m_anim_slot_array(anim_slot_array) {
+   ASSERT(fnv64("the quick brown fox jumps over the lazy dog") == 0x7404cea13ff89bb0);
+@@ -1209,6 +1225,7 @@ void Merc2::flush_draw_buckets(SharedRenderState* render_state,
+       do_draws(lev_bucket.envmap_draws.data(), lev, lev_bucket.next_free_envmap_draw,
+                m_emerc_uniforms, prof, true, render_state);
+     }
++    if (DynShadows::get().collecting()) draw_shadow_casters(lev_bucket.draws.data(), lev, lev_bucket.next_free_draw, render_state);
+   }
+ 
+   m_next_free_light = 0;
+@@ -1217,6 +1234,33 @@ void Merc2::flush_draw_buckets(SharedRenderState* render_state,
+   m_next_mod_vtx_buffer = 0;
+ }
+ 
++// Meme pieces, vues du soleil (DynShadows.h). Ni transparents, ni pieces en fondu, ni eau.
++void Merc2::draw_shadow_casters(const Draw* draws, const LevelData* lev, u32 count, SharedRenderState* render_state) {
++  bool opened = false, mod_bound = false;
++  auto& map = DynShadows::get();
++  for (u32 di = 0; di < count; di++) {
++    const auto& draw = draws[di];
++    if (draw.mode.get_ab_enable() || !draw.mode.get_depth_write_enable() || (draw.flags & NO_TEXTURE)) continue;
++    if (m_lights_buffer[draw.light_idx].w1) continue;
++    if (!opened) {
++      map.open(render_state->camera_pos.data(), &m_low_memory.perspective[0].x(), m_low_memory.hvdf_offset.data(), m_low_memory.fog.data());
++      glBindVertexArray(m_vao); glEnable(GL_PRIMITIVE_RESTART); opened = true;
++    }
++    const bool mod = draw.flags & MOD_VTX;
++    if (mod || mod_bound) {
++      glBindVertexArray(mod ? draw.mod_vtx_buffer.vao : m_vao);
++      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lev->merc_indices);
++      mod_bound = mod;
++    }
++    glBindBufferRange(GL_UNIFORM_BUFFER, 1, m_bones_buffer, sizeof(math::Vector4f) * draw.first_bone, 128 * sizeof(ShaderMercMat));
++    glDrawElements(draw.no_strip ? GL_TRIANGLES : GL_TRIANGLE_STRIP, draw.index_count, GL_UNSIGNED_INT,
++                   (void*)(sizeof(u32) * draw.first_index));
++  }
++  if (!opened) return;
++  if (mod_bound) glBindVertexArray(m_vao);
++  map.close();
++}
++
+ void Merc2::do_draws(const Draw* draw_array,
+                      const LevelData* lev,
+                      u32 num_draws,
+@@ -1234,6 +1278,14 @@ void Merc2::do_draws(const Draw* draw_array,
+     // ombres du soleil sur les personnages : meme carte que le decor
+     const auto shader = render_state->shaders[ShaderId::MERC2].id();
+     shadow_bind(shader);
++    {
++      GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
++      ground_bind(shader);       // hasard precalcule (unite 18) pour les matieres des vehicules
++      glActiveTexture(active);
++      std::lock_guard<std::mutex> guard(WeatherLook::mutex);
++      glUniform3f(glGetUniformLocation(shader, "vh_sun"), WeatherLook::day, 0.f, 0.f);
++      glUniform3fv(glGetUniformLocation(shader, "weather_sun_dir"), 1, WeatherLook::sun_dir.data());
++    }
+     float negated[16], inverse[16];
+     for (int i = 0; i < 16; i++) negated[i] = -render_state->prototype_camera[i];
+     if (WeatherReflect::invert(negated, inverse))
+@@ -1300,6 +1352,8 @@ void Merc2::do_draws(const Draw* draw_array,
+     if (draw.texture != last_tex) {
+       if (!set_fade && render_state->version == GameVersion::Jak3)
+         glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_emissive"), 0);
++      if (!set_fade && render_state->version == GameVersion::Jak3)
++        glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_material"), 0);
+       if (draw.texture < (int)lev->textures.size() && draw.texture >= 0) {
+         glBindTexture(GL_TEXTURE_2D, lev->textures.at(draw.texture));
+         // remaster : les lampes des vehicules et des machines brillent (la source elle-meme, pas une tache peinte)
+@@ -1308,6 +1362,7 @@ void Merc2::do_draws(const Draw* draw_array,
+           const auto& name = lev->level->textures[draw.texture].debug_name;
+           const bool lamp = name == "light01" || name == "citwide-crimson-light" || name == "rail-light-red";
+           glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_emissive"), lamp);
++          glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_material"), vehicle_material(name));
+         }
+       } else if ((draw.texture & 0xffffff00) == 0xefffff00) {
+         if (render_state->version == GameVersion::Jak3 ||
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.h b/game/graphics/opengl_renderer/foreground/Merc2.h
+index a63b8f87..f6cbced4 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.h
++++ b/game/graphics/opengl_renderer/foreground/Merc2.h
+@@ -232,6 +232,7 @@ class Merc2 {
+                               u32 envmap_texture,
+                               const DrawArgs& args);
+ 
++  void draw_shadow_casters(const Draw* draws, const LevelData* lev, u32 count, SharedRenderState* render_state);
+   void do_draws(const Draw* draw_array,
+                 const LevelData* lev,
+                 u32 num_draws,
+diff --git a/game/graphics/opengl_renderer/loader/Loader.cpp b/game/graphics/opengl_renderer/loader/Loader.cpp
+index e7f4dd43..b391aa13 100644
+--- a/game/graphics/opengl_renderer/loader/Loader.cpp
++++ b/game/graphics/opengl_renderer/loader/Loader.cpp
+@@ -8,6 +8,8 @@
+ #include "common/util/compress.h"
+ 
+ #include "game/graphics/opengl_renderer/loader/LoaderStages.h"
++#include "game/graphics/opengl_renderer/loader/MercSmooth.h"
++#include "game/graphics/opengl_renderer/loader/ShrubSmooth.h"
+ 
+ #include "third-party/imgui/imgui.h"
+ 
+@@ -253,6 +255,7 @@ void Loader::loader_thread() {
+       auto result = std::make_unique<tfrag3::Level>();
+       Serializer ser(decomp_data.data(), decomp_data.size());
+       result->serialize(ser);
++      merc_smooth::smooth(*result);   // vehicules arrondis
+       double import_time = import_timer.getSeconds();
+       prof().end_event();
+ 
+@@ -282,6 +285,7 @@ void Loader::loader_thread() {
+         for (auto& shrub_tree : result->shrub_trees) {
+           shrub_tree.unpack();
+         }
++        shrub_smooth::smooth(*result);   // cailloux du desert
+       }
+ 
+       fmt::print(
+diff --git a/game/graphics/opengl_renderer/loader/MercSmooth.h b/game/graphics/opengl_renderer/loader/MercSmooth.h
+new file mode 100644
+index 00000000..be7a69cf
+--- /dev/null
++++ b/game/graphics/opengl_renderer/loader/MercSmooth.h
+@@ -0,0 +1,158 @@
++#pragma once
++// Arrondi des modeles mobiles (vehicules) au chargement : chaque triangle est redecoupe en 4, et le milieu de chaque arete
++// est pousse sur la courbe que decrivent ses normales. Une roue a 9 cotes devient ronde, un tube carre devient un tube.
++// L'arete est identifiee par la POSITION de ses bouts : les deux faces voisines recoivent le meme deplacement, donc pas de fente.
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <functional>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include "common/custom_data/Tfrag3Data.h"
++#include "common/log/log.h"
++
++namespace merc_smooth {
++using V3 = math::Vector3f;
++
++// Vehicules et leurs pieces : reconnus a leurs textures. Jamais les personnages.
++inline int levels_for(const tfrag3::Level& level, const tfrag3::MercModel& model) {
++  size_t car = 0, all = 0;
++  for (const auto& e : model.effects) for (const auto& d : e.all_draws) {
++    if (d.eye_id != 0xff) return 0;                             // des yeux : un personnage
++    all += d.num_triangles;
++    if (d.tree_tex_id < 0 || d.tree_tex_id >= (int)level.textures.size()) continue;
++    const auto& n = level.textures[d.tree_tex_id].debug_name;
++    for (const char* p : {"vehicle-", "rhino-", "intcept-"}) if (n.rfind(p, 0) == 0) { car += d.num_triangles; break; }
++  }
++  return all && car * 2 > all ? (all > 6000 ? 1 : 2) : 0;
++}
++
++struct Edge {
++  V3 na[2], nb[2];     // jusqu'a deux versants (arete vive : flanc et bande de roulement d'un pneu)
++  V3 half;             // (b - a) / 2, de la plus petite cle vers la plus grande
++  int sides = 0;
++};
++
++inline float dot(const V3& a, const V3& b) { return a.x() * b.x() + a.y() * b.y() + a.z() * b.z(); }
++inline V3 unit(const V3& v) { const float l = std::sqrt(dot(v, v)); return l > 1e-9f ? v * (1.f / l) : v; }
++
++inline V3 bulge(const Edge& e) {
++  // hauteur demandee par chaque versant le long de sa normale moyenne (fleche exacte d'un arc de cercle)
++  V3 n[2]; float h[2] = {0, 0};
++  const float len = std::sqrt(dot(e.half, e.half)) * 2.f;
++  for (int i = 0; i < e.sides; i++) {
++    n[i] = unit(e.na[i] + e.nb[i]);
++    const float c = dot(e.na[i], e.nb[i]);                      // au-dela de 60 degres : coin de boite, pas une courbe
++    const float w = std::clamp((c - .10f) / .40f, 0.f, 1.f);
++    h[i] = .25f * (dot(e.half * -1.f, e.nb[i]) * -1.f + dot(e.half, e.na[i]) * -1.f) * w;
++    h[i] = std::clamp(h[i], -.13f * len, .13f * len);
++  }
++  if (e.sides == 0) return V3(0, 0, 0);
++  if (e.sides == 1) return n[0] * h[0];
++  const float c = dot(n[0], n[1]);
++  if (c > .85f) return n[0] * (h[0] * .5f) + n[1] * (h[1] * .5f);
++  if (c < -.6f) return V3(0, 0, 0);
++  const float k = 1.f / (1.f - c * c);                          // deplacement qui satisfait les deux versants a la fois
++  V3 d = n[0] * ((h[0] - c * h[1]) * k) + n[1] * ((h[1] - c * h[0]) * k);
++  const float l = std::sqrt(dot(d, d));
++  return l > .16f * len ? d * (.16f * len / l) : d;
++}
++
++inline u64 pos_key(const V3& p) {
++  const auto q = [](float v) { return (u64)((s64)std::lround(v * .5f) & 0x1fffff); };   // 2 unites = 0,5 mm
++  return q(p.x()) | (q(p.y()) << 21) | (q(p.z()) << 42);
++}
++struct PairHash { size_t operator()(const std::pair<u64, u64>& p) const { return p.first * 0x9E3779B97F4A7C15ull ^ (p.second + 0x7F4A7C15ull + (p.first << 6)); } };
++
++inline tfrag3::MercVertex middle(const tfrag3::MercVertex& a, const tfrag3::MercVertex& b, const V3& d) {
++  tfrag3::MercVertex m = a;
++  m.pos_vec = (a.pos_vec + b.pos_vec) * .5f + d;
++  m.normal_vec = unit(unit(a.normal_vec) + unit(b.normal_vec));
++  if (dot(m.normal_vec, m.normal_vec) < .5f) m.normal_vec = a.normal_vec;
++  for (int i = 0; i < 2; i++) m.st[i] = (a.st[i] + b.st[i]) * .5f;
++  for (int i = 0; i < 4; i++) m.rgba[i] = (u8)((a.rgba[i] + b.rgba[i] + 1) / 2);
++  float w[6]; u8 id[6]; int n = 0;                              // os des deux bouts : les 3 plus forts
++  for (const auto* v : {&a, &b}) for (int i = 0; i < 3; i++) {
++    if (v->weights[i] == 0.f) continue;
++    int j = 0; while (j < n && id[j] != v->mats[i]) j++;
++    if (j == n) { id[n] = v->mats[i]; w[n++] = 0.f; }
++    w[j] += v->weights[i] * .5f;
++  }
++  for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if (w[j] > w[i]) { std::swap(w[i], w[j]); std::swap(id[i], id[j]); }
++  float total = 0; for (int i = 0; i < std::min(n, 3); i++) total += w[i];
++  for (int i = 0; i < 3; i++) { m.weights[i] = i < n && total > 0 ? w[i] / total : 0.f; m.mats[i] = i < n ? id[i] : a.mats[0]; }
++  return m;
++}
++
++inline void smooth(tfrag3::Level& level) {
++  static const bool off = std::getenv("REMASTER_NO_SMOOTH") != nullptr, list = std::getenv("REMASTER_LIST_MERC") != nullptr;
++  auto& g = level.merc_data;
++  for (auto& model : g.models) {
++    size_t before = 0, after = 0;
++    if (list) for (auto& e : model.effects) for (auto& d : e.all_draws) before += d.num_triangles;
++    if (list) lg::info("MERC {} {} : {} triangles", level.level_name, model.name, before);
++    const int steps = off ? 0 : levels_for(level, model);
++    if (!steps) continue;
++    // triangles de tout le modele, avec leur dessin d'origine
++    struct Draw { tfrag3::MercDraw* d; std::vector<u32> t; };
++    std::vector<Draw> draws; before = 0;
++    for (auto& e : model.effects) {
++      if (e.has_mod_draw) continue;                             // pieces deformees par le jeu : intactes
++      for (auto& d : e.all_draws) {
++        Draw o{&d, {}}; int run = 0; const u32* ix = g.indices.data() + d.first_index;
++        const auto add = [&](u32 a, u32 b, u32 c) { if (a != b && b != c && a != c) o.t.insert(o.t.end(), {a, b, c}); };
++        if (d.no_strip) { for (u32 i = 0; i + 2 < d.index_count; i += 3) add(ix[i], ix[i + 1], ix[i + 2]); }
++        else for (u32 i = 0; i < d.index_count; i++) {
++          if (ix[i] == UINT32_MAX) { run = 0; continue; }
++          if (++run >= 3) { if (run & 1) add(ix[i - 2], ix[i - 1], ix[i]); else add(ix[i - 1], ix[i - 2], ix[i]); }
++        }
++        before += o.t.size() / 3; draws.push_back(std::move(o));
++      }
++    }
++    for (int step = 0; step < steps; step++) {
++      std::unordered_map<std::pair<u64, u64>, Edge, PairHash> edges;
++      for (auto& o : draws) for (size_t i = 0; i < o.t.size(); i++) {
++        u32 a = o.t[i], b = o.t[i % 3 == 2 ? i - 2 : i + 1];
++        u64 ka = pos_key(g.vertices[a].pos_vec), kb = pos_key(g.vertices[b].pos_vec);
++        if (ka == kb) continue;
++        if (ka > kb) { std::swap(a, b); std::swap(ka, kb); }
++        const V3 na = unit(g.vertices[a].normal_vec), nb = unit(g.vertices[b].normal_vec);
++        Edge& e = edges[{ka, kb}];
++        if (!e.sides) e.half = (g.vertices[b].pos_vec - g.vertices[a].pos_vec) * .5f;
++        bool seen = false;
++        for (int s = 0; s < e.sides; s++) seen |= dot(e.na[s], na) > .985f && dot(e.nb[s], nb) > .985f;
++        if (!seen && e.sides < 2) { e.na[e.sides] = na; e.nb[e.sides++] = nb; }
++      }
++      std::unordered_map<u64, u32> mids;
++      const auto mid = [&](u32 a, u32 b) -> u32 {
++        const u64 key = ((u64)std::min(a, b) << 32) | std::max(a, b);
++        if (auto it = mids.find(key); it != mids.end()) return it->second;
++        const u64 ka = pos_key(g.vertices[a].pos_vec), kb = pos_key(g.vertices[b].pos_vec);
++        V3 d(0, 0, 0);
++        if (auto it = edges.find({std::min(ka, kb), std::max(ka, kb)}); it != edges.end()) d = bulge(it->second);
++        const auto v = middle(g.vertices[a], g.vertices[b], d);
++        g.vertices.push_back(v);
++        return mids[key] = (u32)g.vertices.size() - 1;
++      };
++      for (auto& o : draws) {
++        std::vector<u32> next; next.reserve(o.t.size() * 4);
++        for (size_t i = 0; i < o.t.size(); i += 3) {
++          const u32 a = o.t[i], b = o.t[i + 1], c = o.t[i + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
++          next.insert(next.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
++        }
++        o.t = std::move(next);
++      }
++    }
++    for (auto& o : draws) {
++      const u32 first = (u32)g.indices.size();
++      if (o.d->no_strip) g.indices.insert(g.indices.end(), o.t.begin(), o.t.end());
++      else for (size_t i = 0; i < o.t.size(); i += 3) g.indices.insert(g.indices.end(), {o.t[i], o.t[i + 1], o.t[i + 2], UINT32_MAX});
++      o.d->first_index = first; o.d->index_count = (u32)g.indices.size() - first; o.d->num_triangles = (u32)o.t.size() / 3;
++      after += o.d->num_triangles;
++    }
++    lg::info("arrondi {} {} : {} -> {} triangles", level.level_name, model.name, before, after);
++  }
++}
++}  // namespace merc_smooth
+diff --git a/game/graphics/opengl_renderer/loader/ShrubSmooth.h b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+new file mode 100644
+index 00000000..5924fe2c
+--- /dev/null
++++ b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+@@ -0,0 +1,101 @@
++#pragma once
++// Cailloux du desert : les pyramides a 4 faces d'origine sont retaillees au chargement. Pointe rabattue et decalee, aretes
++// bombees et irregulieres : une pierre erodee, au meme endroit et de meme taille. Les grosses pierres sont redecoupees deux fois.
++#include "game/graphics/opengl_renderer/loader/MercSmooth.h"
++
++namespace shrub_smooth {
++using V3 = math::Vector3f;
++using merc_smooth::dot; using merc_smooth::unit; using merc_smooth::PairHash;
++
++inline float hash(u64 k, int n) { k = (k ^ (k >> 31)) * 0x9E3779B97F4A7C15ull + (u64)n * 0xD1B54A32D192ED03ull; k = (k ^ (k >> 29)) * 0xBF58476D1CE4E5B9ull; return float((k >> 40) & 0xffff) / 65535.f; }
++inline u64 key_of(const V3& p) {
++  const auto q = [](float v) { return (u64)((s64)std::lround(v / 48.f) & 0x1fffff); };   // 1,2 cm
++  return q(p.x()) | (q(p.y()) << 21) | (q(p.z()) << 42);
++}
++inline V3 cross(const V3& a, const V3& b) { return V3(a.y() * b.z() - a.z() * b.y(), a.z() * b.x() - a.x() * b.z(), a.x() * b.y() - a.y() * b.x()); }
++
++inline bool stone(const std::string& n) { return n == "des-shrub-pebbles" || n == "des-rock-shrub-01"; }
++
++inline void smooth(tfrag3::Level& level) {
++  size_t before = 0, after = 0;
++  for (auto& tree : level.shrub_trees) {
++    auto& V = tree.unpacked.vertices;
++    std::vector<u32> tris; std::vector<std::pair<tfrag3::ShrubDraw*, size_t>> ends;
++    for (auto& d : tree.static_draws) {
++      if (d.tree_tex_id >= level.textures.size() || !stone(level.textures[d.tree_tex_id].debug_name)) continue;
++      int run = 0; const u32* ix = tree.indices.data() + d.first_index_index;
++      for (u32 i = 0; i < d.num_indices; i++) {
++        if (ix[i] == UINT32_MAX) { run = 0; continue; }
++        if (++run >= 3) {
++          const u32 a = ix[i - 2], b = ix[i - 1], c = ix[i];
++          if (a != b && b != c && a != c) { if (run & 1) tris.insert(tris.end(), {a, b, c}); else tris.insert(tris.end(), {b, a, c}); }
++        }
++      }
++      ends.push_back({&d, tris.size()});
++    }
++    if (tris.empty()) continue;
++    before += tris.size() / 3;
++    // soudure des sommets de meme position, voisins et normales
++    std::unordered_map<u64, u32> weld; std::vector<V3> P, N, sum; std::vector<int> count; std::unordered_map<u32, u32> of;
++    const auto at = [&](u32 v) -> u32 {
++      if (auto it = of.find(v); it != of.end()) return it->second;
++      const V3 p(V[v].x, V[v].y, V[v].z); auto [it, fresh] = weld.try_emplace(key_of(p), (u32)P.size());
++      if (fresh) { P.push_back(p); N.push_back(V3(0, 0, 0)); sum.push_back(V3(0, 0, 0)); count.push_back(0); }
++      return of[v] = it->second;
++    };
++    for (size_t i = 0; i < tris.size(); i += 3) {
++      const u32 w[3] = {at(tris[i]), at(tris[i + 1]), at(tris[i + 2])};
++      V3 n = cross(P[w[1]] - P[w[0]], P[w[2]] - P[w[0]]);
++      if (n.y() < 0) n = n * -1.f;                                  // pierres posees : toujours vers le haut
++      for (int k = 0; k < 3; k++) { N[w[k]] = N[w[k]] + n; for (int j = 1; j < 3; j++) { sum[w[k]] = sum[w[k]] + P[w[(k + j) % 3]]; count[w[k]]++; } }
++    }
++    std::vector<V3> Q = P;
++    for (size_t i = 0; i < P.size(); i++) {
++      N[i] = unit(N[i]);
++      const V3 mean = sum[i] * (1.f / std::max(count[i], 1)), d = P[i] - mean;
++      const float r = std::sqrt(d.x() * d.x() + d.z() * d.z()), h = d.y();
++      const u64 k = key_of(P[i]);
++      if (h > 0.f && r < h * 2.5f + 200.f) {                         // pointe : rabattue et decalee, jamais deux fois pareil
++        const float a = 6.2832f * hash(k, 1), s = h * (.35f + .55f * hash(k, 2)), drop = h * (.10f + .24f * hash(k, 3));
++        Q[i] = P[i] + V3(std::cos(a) * s, -drop, std::sin(a) * s);
++      }
++    }
++    for (auto& [v, w] : of) { V[v].x = Q[w].x(); V[v].y = Q[w].y(); V[v].z = Q[w].z(); }
++    P = std::move(Q);
++    std::unordered_map<u64, u32> mids;                              // milieu soude : une seule position par arete
++    std::unordered_map<u64, u32> made;                              // sommet du milieu, par arete de sommets d'origine
++    const auto mid = [&](u32 a, u32 b) -> u32 {
++      const u64 key = ((u64)std::min(a, b) << 32) | std::max(a, b);
++      if (auto it = made.find(key); it != made.end()) return it->second;
++      const u32 wa = at(a), wb = at(b); const u64 wkey = ((u64)std::min(wa, wb) << 32) | std::max(wa, wb);
++      auto it = mids.find(wkey);
++      if (it == mids.end()) {
++        const V3 half = (P[wb] - P[wa]) * .5f, n = unit(N[wa] + N[wb]); const float len = std::sqrt(dot(half, half)) * 2.f;
++        const float rise = std::clamp(.5f * (dot(half, N[wb]) - dot(half, N[wa])), -.05f * len, .20f * len);
++        const u64 k = key_of((P[wa] + P[wb]) * .5f);
++        V3 p = (P[wa] + P[wb]) * .5f + n * (rise + len * .10f * (hash(k, 5) - .5f)) + half * (.35f * (hash(k, 6) - .5f) * (wa < wb ? 1.f : -1.f));
++        P.push_back(p); N.push_back(n); it = mids.emplace(wkey, (u32)P.size() - 1).first;
++      }
++      auto v = V[a]; const auto& o = V[b]; const V3& p = P[it->second];
++      v.x = p.x(); v.y = p.y(); v.z = p.z(); v.s = (v.s + o.s) * .5f; v.t = (v.t + o.t) * .5f;
++      for (int i = 0; i < 3; i++) v.rgba_base[i] = (u8)((v.rgba_base[i] + o.rgba_base[i] + 1) / 2);
++      V.push_back(v); const u32 id = (u32)V.size() - 1; of[id] = it->second; made[key] = id;
++      return id;
++    };
++    size_t begin = 0;
++    for (auto& [d, end] : ends) {
++      const u32 first = (u32)tree.indices.size(); u32 n = 0;
++      const auto put = [&](u32 a, u32 b, u32 c) { tree.indices.insert(tree.indices.end(), {a, b, c, UINT32_MAX}); n++; };
++      const std::function<void(u32, u32, u32, int)> cut = [&](u32 a, u32 b, u32 c, int left) {
++        const u32 ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
++        if (left > 0) { cut(a, ab, ca, left - 1); cut(ab, b, bc, left - 1); cut(ca, bc, c, left - 1); cut(ab, bc, ca, left - 1); }
++        else { put(a, ab, ca); put(ab, b, bc); put(ca, bc, c); put(ab, bc, ca); }
++      };
++      for (size_t i = begin; i < end; i += 3) cut(tris[i], tris[i + 1], tris[i + 2], 0);
++      d->first_index_index = first; d->num_indices = (u32)tree.indices.size() - first; d->num_triangles = n; after += n; begin = end;
++    }
++    tree.packed_vertices.total_vertex_count = (u32)V.size();
++  }
++  if (before) lg::info("cailloux {} : {} -> {} triangles", level.level_name, before, after);
++}
++}  // namespace shrub_smooth
+diff --git a/game/graphics/opengl_renderer/shaders/city_interior.frag b/game/graphics/opengl_renderer/shaders/city_interior.frag
+index 58111f14..1d1ae2ce 100644
+--- a/game/graphics/opengl_renderer/shaders/city_interior.frag
++++ b/game/graphics/opengl_renderer/shaders/city_interior.frag
+@@ -1,14 +1,15 @@
+ #version 410 core
+-// Interieurs des maisons de Spargus. Deux vraies sources : la fenetre (lumiere du ciel, selon l'heure) et la lampe a huile.
+-// local_pos : metres, z = 0 au plan de la facade, z < 0 vers le fond.
++// Appartements habites de Spargus (v3). La lumiere est precalculee par sommet avec de vrais rayons
++// (author_rooms.py) : r = creux, g = part de jour recue par l'ouverture, b = lampe, a = variation de l'objet.
++// Ici : dosage selon l'heure, matieres et relief. Habitants : lumiere calculee en direct (ils bougent).
+ in vec3 local_pos,world_pos,world_normal;
+ in vec2 tex_uv;
+ in vec4 vertex_color;
+ uniform sampler2D material_tex;
+-uniform vec3 material_color,room_eye,room_fog,room_lamp;
++uniform vec3 material_color,room_eye,room_fog,room_lamp,room_window;   // room_window : demi-largeur, bas, haut
+ uniform mat3 room_basis;
+-uniform float roughness,room_occupancy,room_side_light;
+-uniform int texture_mode,emissive,object_actor;
++uniform float roughness,room_occupancy;
++uniform int texture_mode,emissive,object_actor,material_kind;
+ uniform vec4 room_bodies[2];          // x, z, pieds, hauteur (0 : personne)
+ uniform float weather_day,weather_time;
+ uniform vec3 weather_sky,weather_sun_color;
+@@ -16,57 +17,91 @@ out vec4 color;
+ float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+ float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);}
+-// ombre douce d'une personne debout (colonne) entre le point et la source
+ float bodyShadow(vec3 p,vec3 source,float softness){
+  float lit=1.;
+  for(int i=0;i<2;i++){
+   vec4 b=room_bodies[i];if(b.w<=0.)continue;
+   vec2 d=source.xz-p.xz;float t=clamp(dot(b.xy-p.xz,d)/max(dot(d,d),1e-4),0.,1.);
+-  float gap=length(p.xz+d*t-b.xy),y=mix(p.y,source.y,t);
+-  float radius=.26,blur=.06+softness*t;
++  float gap=length(p.xz+d*t-b.xy),y=mix(p.y,source.y,t),radius=.38,blur=.10+softness*t;
+   float s=1.-smoothstep(radius-blur*.4,radius+blur,gap);
+-  s*=1.-smoothstep(b.z+b.w-.25,b.z+b.w+.10,y);
+-  lit*=1.-.85*s;
++  s*=1.-smoothstep(b.z+b.w-.35,b.z+b.w+.10,y);
++  lit*=1.-.75*s;
+  }
+  return lit;
+ }
++float px;                                              // taille d'un pixel sur la matiere : les details fins s'effacent au loin
++float fade(float size){return 1.-smoothstep(size*.25,size*.9,px);}
++float seed;
++// x = relief (m), y = teinte
++vec2 plaster(vec2 q){float a=noise(q*2.1+seed*9.),b=noise(q*9.+3.),c=noise(q*47.);
++ float crack=1.-smoothstep(.0,.035,abs(noise(q*1.7+11.)-.5));
++ return vec2(.010*a+.0035*b*fade(.1)+.0011*c*fade(.02)-.003*crack*b,.84+.20*a+.12*(b-.5)*fade(.1)-.16*crack*b*fade(.04));}
++vec2 wood(vec2 q){float w=noise(vec2(q.x*1.6,q.y*9.))*2.;float g=noise(vec2(q.x*2.4,q.y*70.+w*5.)),f=noise(vec2(q.x*9.,q.y*260.));
++ float ring=.5+.5*sin(q.y*62.+w*2.2+noise(q*vec2(.7,4.))*3.);
++ return vec2(.0016*g*fade(.015)+.0008*ring*fade(.05),.80+.16*mix(.5,ring,fade(.05))+.40*(g-.5)*fade(.015)+.14*(f-.5)*fade(.004));}
++vec2 weave(vec2 q,float n){vec2 c=q*n;float a=sin(c.x*6.283)*sin(c.y*6.283),k=fade(.35/n);return vec2(.0011*a*k,1.+.16*a*k+.12*(noise(q*17.)-.5));}
+ void main(){
+- vec4 albedo=vec4(material_color,1.)*vertex_color;
+- vec4 t=texture(material_tex,tex_uv);
+- if(texture_mode==3)albedo*=t;
+- else if(texture_mode>0)albedo.rgb*=mix(.62,1.28,clamp(dot(t.rgb,vec3(.299,.587,.114))*1.5,0.,1.));
+- if(albedo.a<.15)discard;
+- vec3 n=normalize(world_normal);
++ vec4 albedo=vec4(material_color,1.);vec3 n=normalize(world_normal);
+  if(!gl_FrontFacing)n=-n;
+  vec3 nl=transpose(room_basis)*n;                       // normale dans le repere de la piece
+- if(texture_mode==0&&object_actor==0){                  // enduit et pierre : taches douces, matiere vivante
+-  vec2 q=abs(nl.y)>.7?local_pos.xz:(abs(nl.x)>abs(nl.z)?local_pos.zy:local_pos.xy);
+-  albedo.rgb*=.86+.20*noise(q*1.3)+.10*noise(q*5.1)+.05*noise(q*23.);
++ vec3 v=transpose(room_basis)*normalize(room_eye-world_pos);
++ float rough=roughness,through=0.;
++ if(object_actor==1){albedo*=vertex_color*texture(material_tex,tex_uv);if(albedo.a<.15)discard;}
++ else{
++  px=max(length(dFdx(local_pos)),length(dFdy(local_pos)))/1.7;seed=vertex_color.a;
++  vec2 q=tex_uv,m=vec2(0.,1.);int k=material_kind;
++  if(k==1)m=plaster(q);
++  else if(k==2){m=plaster(q*1.7);m.y=mix(m.y,1.,.3);}
++  else if(k==3){                                       // dalles de gres usees, sable dans les joints
++   vec2 g=q*vec2(2.1,2.6);g.x+=.5*step(1.,mod(g.y,2.));vec2 c=abs(fract(g)-.5);float j=smoothstep(.455,.49,max(c.x,c.y)),id=hash(floor(g));
++   m=plaster(q);m.x=.006*(1.-j)+m.x*.4;m.y=(.78+.34*id)*mix(m.y,1.,.4);albedo.rgb=mix(albedo.rgb*m.y,vec3(.56,.45,.31),max(j,.55*smoothstep(.55,.8,noise(q*3.1))));m.y=1.;}
++  else if(k==4)m=wood(q);
++  else if(k==11){m=wood(q);float chip=smoothstep(.70,.78,.62*noise(q*vec2(13.,95.)+seed*40.)+.38*noise(q*vec2(41.,230.))+.22*(1.-vertex_color.r));   // peinture ecaillee
++   albedo.rgb=mix(albedo.rgb*(.78+.30*noise(q*4.)+.20*noise(q*vec2(8.,120.))),vec3(.30,.20,.12)*m.y,chip*.85);m.x-=.0012*chip;m.y=1.;}
++  else if(k==5){float d=noise(q*vec2(5.,34.));m=vec2(.0014*noise(q*38.)*fade(.03),.86+.22*d);rough=mix(rough,.75,smoothstep(.5,.8,noise(q*7.+seed*5.)));}
++  else if(k==6){m=weave(q,130.);float s=fract(q.y*1.35+seed*7.),band=step(.80,s)*step(s,.86)+step(.90,s)*step(s,.93);
++   albedo.rgb*=.80+.40*seed;albedo.rgb=mix(albedo.rgb,vec3(.55,.44,.28),band*.75);}
++  else if(k==7){m=weave(q,95.);through=.45;}
++  else if(k==8){m=vec2(.0012*sin(q.y*330.)*fade(.02),.88+.20*noise(vec2(q.x*2.,q.y*60.))+.18*(noise(vec2(q.x*3.,q.y*9.)+seed*20.)-.5));
++   albedo.rgb*=.75+.5*seed;albedo.rgb=mix(albedo.rgb,vec3(.62,.50,.35),.7*smoothstep(.0,.012,.012-abs(fract(q.y*6.+seed)-.5)*.1)*step(.5,seed));}
++  else if(k==9){                                       // kilim : bordure, losanges emboites
++   vec2 a=abs(q);float e=max(a.x,a.y);vec3 red=albedo.rgb*(.8+.4*seed),cream=vec3(.52,.42,.27),blue=vec3(.075,.10,.16),ochre=vec3(.45,.27,.09);
++   vec2 g=vec2(q.x*1.5,q.y*2.5);vec2 c=abs(fract(g)-.5);float d=c.x+c.y;d=floor(d*14.)/14.;float cell=hash(floor(g)+floor(seed*9.));
++   vec3 pat=d<.15?ochre:d<.30?blue:d<.37?cream:d<.45?(cell>.5?ochre:blue):red;
++   float z=abs(fract(q.y*9.+q.x*9.)-.5);vec3 edge=z>.30?cream:blue;pat=e>.94?red*.6:e>.86?edge:e>.82?cream:pat;
++   albedo.rgb=mix(red,pat,fade(.25))*(.86+.24*noise(q*6.));m=weave(q,70.);}
++  else if(k==10){albedo.rgb*=.7+.6*seed+.25*noise(q*13.);through=.35;}
++  else if(k==12){float a=sin(q.x*26.+3.14*step(.5,fract(q.y*20.))),b=abs(fract(q.y*40.)-.5);m=vec2(.004*a*fade(.05),(.80+.30*a*.5*fade(.05))*(.75+.6*(.5-b)));}
++  albedo.rgb*=m.y;
++  // relief : pente de la hauteur a l'ecran (Mikkelsen)
++  vec3 dx=dFdx(local_pos)/1.7,dy=dFdy(local_pos)/1.7;float hx=dFdx(m.x),hy=dFdy(m.x);vec3 r1=cross(dy,nl),r2=cross(nl,dx);float det=dot(dx,r1);
++  vec3 grad=sign(det)*(hx*r1+hy*r2);vec3 bn=normalize(abs(det)*nl-grad*fade(.05)+1e-9*nl);if(dot(bn,nl)>.35)nl=bn;
+  }
+- // fenetre : panneau lumineux
+- vec3 window=vec3(clamp(local_pos.x,-1.2,1.2),clamp(local_pos.y,1.,2.3),.25);
+- vec3 to=window-local_pos;float d2=dot(to,to);to/=sqrt(d2);
+- float day=max(dot(nl,to)*.85+.15,0.)*clamp(to.z*1.4+.1,0.,1.)/(1.+d2*.10);
+- day*=object_actor==0?bodyShadow(local_pos,vec3(0.,1.9,.25),.55):1.;
+- vec3 outside=mix(vec3(.030,.040,.075),weather_sky*.55+weather_sun_color*vec3(.62,.55,.45),weather_day);
+- // lampe : flamme qui respire a peine (aucun clignotement)
++ vec3 outside=mix(local_pos.z>-.05?vec3(.15,.185,.29):vec3(.075,.095,.165),weather_sky*.55+weather_sun_color*vec3(.62,.55,.45),weather_day);
++ float half_w=room_window.x*.8,mid=mix(room_window.y,room_window.z,.55);
++ vec3 to=vec3(clamp(local_pos.x,-half_w,half_w),clamp(local_pos.y,room_window.y,room_window.z),.30)-local_pos;float d2=dot(to,to);to/=sqrt(max(d2,1e-4));
+  vec3 tl=room_lamp-local_pos;float l2=dot(tl,tl);tl/=sqrt(max(l2,1e-4));
+- float breath=1.+.025*sin(weather_time*1.7+room_lamp.x*5.)+.015*sin(weather_time*2.9);
+- float wrap=object_actor==1?.28:.10;
+- float lamp=max((dot(nl,tl)+wrap)/(1.+wrap),0.)/(.95+l2*.30);
+- lamp*=object_actor==0?bodyShadow(local_pos,room_lamp,.30):1.;
+- float power=mix(2.5,1.25,weather_day)*mix(.03,1.,step(.5,room_occupancy))*breath;
+- vec3 warm=vec3(1.,.58,.25)*power;
+- // rebonds : la piece renvoie un peu de la lumiere recue, moins pres du sol et dans les angles du fond
+- float ao=(.62+.38*smoothstep(-.6,1.1,local_pos.y))*(.72+.28*nl.y);
+- vec3 light=outside*day*1.75+warm*lamp;
+- light+=ao*(outside*.20*exp(min(local_pos.z,0.)*.16)+vec3(1.,.66,.40)*power*.095);
+- light+=outside*.45*max(dot(nl,normalize(vec3(1.,.45,.05))),0.)*room_side_light;
+- vec3 v=transpose(room_basis)*normalize(room_eye-world_pos);
+- float gloss=mix(70.,8.,roughness),shine=(1.-roughness)*.55;
+- vec3 spec=warm*lamp*pow(max(dot(nl,normalize(tl+v)),0.),gloss)*shine+outside*day*pow(max(dot(nl,normalize(to+v)),0.),gloss)*shine;
++ float breath=1.+.022*sin(weather_time*1.3+room_lamp.x*5.)+.012*sin(weather_time*2.3);
++ float power=mix(1.65,.42,weather_day)*mix(.0,1.,step(.5,room_occupancy))*breath;vec3 warm=vec3(1.,.56,.25)*power;
++ float day,lamp,ao;
++ if(object_actor==1){
++  day=(max(dot(nl,to)*.80+.20,0.))/(1.+d2*.16)*.62;lamp=max((dot(nl,tl)+.28)/1.28,0.)/(.9+l2*.42);
++  ao=(.60+.40*smoothstep(-1.3,1.4,local_pos.y))*(.70+.30*nl.y)*mix(2.3,1.,weather_day);
++ }else{
++  vec3 fn=transpose(room_basis)*n;                     // le relief module la lumiere precalculee
++  float md=clamp((dot(nl,to)+.35)/(dot(fn,to)+.35),.4,1.7),ml=clamp((dot(nl,tl)+.35)/(dot(fn,tl)+.35),.4,1.7);
++  day=vertex_color.g*md*(local_pos.z>0.?1.:bodyShadow(local_pos,vec3(0.,mid,.3),.6));lamp=vertex_color.b*5.*ml*bodyShadow(local_pos,room_lamp,.35);ao=vertex_color.r;
++ }
++ vec3 light=outside*day*2.7+warm*lamp;
++ float deep=exp(min(local_pos.z,0.)*.13);
++ light+=ao*(outside*vec3(1.,.90,.76)*.46*deep+warm*vec3(1.,.86,.72)*.14);     // rebonds sur l'enduit
++ light+=through*(outside*.22*deep+warm*.10);                                   // toile et feuille : lumiere au travers
++ float gloss=mix(90.,7.,rough),shine=(1.-rough)*.6;
++ vec3 tint=material_kind==5?albedo.rgb*2.2:vec3(1.);
++ vec3 spec=tint*(warm*lamp*pow(max(dot(nl,normalize(tl+v)),0.),gloss)+outside*min(day*2.,1.)*pow(max(dot(nl,normalize(to+v)),0.),gloss))*shine*(material_kind==5?3.:1.);
++ if(material_kind==5)light+=(outside*day*.6+outside*.05*deep+warm*.08)*ao*smoothstep(-.2,.9,nl.z);
+  vec3 result=albedo.rgb*light+spec;
+- if(emissive!=0)result=albedo.rgb*mix(.12,mix(2.6,1.7,weather_day)*breath,step(.5,room_occupancy));
++ if(emissive!=0){float rim=pow(max(dot(nl,v),0.),1.4);result=mix(vec3(.9,.30,.06),vec3(1.,.74,.40),rim)*mix(.05,mix(2.1,.95,weather_day)*breath,step(.5,room_occupancy));}
+  float fog=clamp((distance(room_eye,world_pos)-70.)/200.,0.,.6);
+  color=vec4(mix(result,room_fog,fog),1.);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/dyn_shadow.frag b/game/graphics/opengl_renderer/shaders/dyn_shadow.frag
+new file mode 100644
+index 00000000..2729f31d
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/dyn_shadow.frag
+@@ -0,0 +1,46 @@
++#version 410 core
++// Ombres des personnages et vehicules sur le decor (DynShadows.h). L'image est multipliee par cette couleur.
++in vec2 screen_uv;
++out vec4 color;
++uniform sampler2D scene_depth;          // decor opaque, avant les personnages
++uniform sampler2D caster_depth;         // objets mobiles vus du soleil
++uniform sampler2DShadow caster_test;
++uniform mat4 light_matrix, shadow_inv_camera;
++uniform vec4 cam_trans, view;
++uniform vec3 sun;
++uniform vec2 power;                     // force ; 1 = lumiere diffuse (pas de soleil)
++uniform sampler2DShadow shadow_map;     // ombres du decor
++uniform mat4 shadow_matrix;
++uniform int shadow_on;
++uniform float shadow_strength;
++vec2 vogel(int i, float n) { float r = sqrt((float(i) + .5) / n), a = float(i) * 2.399963; return r * vec2(cos(a), sin(a)); }
++void main() {
++  float d = texelFetch(scene_depth, ivec2(gl_FragCoord.xy), 0).r;
++  gl_FragDepth = d + 3e-6 + d * 4e-5;   // passe sur le decor, pas sur ce qui est devant lui
++  if (d <= 1e-7) discard;
++  vec4 h = vec4((gl_FragCoord.xy - view.xy) / view.zw * 2. - 1., d * 2. - 1., 1.);
++  h.y /= (512. / 416.) * .5;
++  vec4 r = shadow_inv_camera * h;
++  vec3 rel = r.xyz / r.w / 4096., P = rel + cam_trans.xyz / 4096.;
++  vec3 N = normalize(cross(dFdx(rel), dFdy(rel))); if (dot(N, rel) > 0.) N = -N;
++  vec3 c = (light_matrix * vec4(P + N * .03, 1.)).xyz * .5 + .5;
++  if (any(lessThan(c.xy, vec2(.002))) || any(greaterThan(c.xy, vec2(.998))) || c.z >= 1.) discard;
++  const float metre = 1. / 60., depth_m = 240.;     // carte : 60 m de cote, 240 m de profondeur
++  float ref = c.z - .025 / depth_m, sum = 0., n = 0., wide = mix(.45, 1.1, power.y) * metre;
++  for (int i = 0; i < 12; i++) { float z = textureLod(caster_depth, c.xy + vogel(i, 12.) * wide, 0.).r; if (z < ref) { sum += z; n += 1.; } }
++  if (n == 0.) discard;
++  float gap = (ref - sum / n) * depth_m;            // hauteur de l'objet au-dessus du sol
++  float soft = mix(clamp(.02 + gap * .035, .03, .45), clamp(.10 + gap * .45, .15, 1.1), power.y) * metre, lit = 0.;
++  for (int i = 0; i < 28; i++) lit += texture(caster_test, vec3(c.xy + vogel(i, 28.) * soft, ref));
++  float s = 1. - lit / 28.;
++  float edge = max(abs(c.x - .5), abs(c.y - .5)); s *= 1. - smoothstep(.42, .495, edge);
++  s *= mix(1., exp(-gap * .55), power.y);           // diffuse : s'efface quand l'objet s'eleve
++  float facing = smoothstep(.02, .22, dot(N, sun));
++  float sunlit = 1.;                                // deja a l'ombre du decor : ombre de contact legere seulement
++  if (power.y < .5 && shadow_on != 0) {
++    vec3 q = (shadow_matrix * vec4(P + N * .06, 1.)).xyz;
++    sunlit = 0.; for (int i = 0; i < 5; i++) sunlit += texture(shadow_map, vec3(q.xy + vogel(i, 5.) * .0008, q.z - .0004)); sunlit /= 5.;
++  }
++  float k = s * facing * power.x * mix(.25 * exp(-gap * .8), 1., sunlit);
++  color = vec4(mix(vec3(1.), mix(vec3(.47, .46, .56), vec3(.55), power.y), k), 1.);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/dyn_shadow.vert b/game/graphics/opengl_renderer/shaders/dyn_shadow.vert
+new file mode 100644
+index 00000000..323b6987
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/dyn_shadow.vert
+@@ -0,0 +1,8 @@
++#version 410 core
++// Triangle plein ecran (ombres des personnages et vehicules).
++out vec2 screen_uv;
++void main() {
++  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
++  screen_uv = p;
++  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/etie_base.frag b/game/graphics/opengl_renderer/shaders/etie_base.frag
+index 173ad10c..0a830c61 100644
+--- a/game/graphics/opengl_renderer/shaders/etie_base.frag
++++ b/game/graphics/opengl_renderer/shaders/etie_base.frag
+@@ -162,7 +162,9 @@ uniform float weather_day;
+ uniform vec3 weather_sun_dir;
+ #include "materials_v2.glsl"
+ 
++#include "room_clip.glsl"
+ void main() {
++  roomClip(arena_world);
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+   if (gfx_hack_no_tex == 0) {
+     //vec4 T0 = texture(tex_T0, tex_coord);
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index 38b2cc7e..b0cabfbc 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -350,6 +350,8 @@ vec3 genshinSand(vec3 c0) {
+   float shadowed = cloudShadow(q, sand_time);
+   c += base * weather_sun_color * sheen * .30 * day * (1. - .7 * shadowed);
+   c *= mix(vec3(1.), vec3(1.10, 1.075, 1.12), day);      // meme clarte que le sable devant la porte (sand_city.glsl)
++  float gate = 1. - smoothstep(6., 95., distance(q, vec2(2266., 248.)) + sandNoise(q * .05) * 10.);   // devant la porte, le sable clair de la ville s'etale
++  c *= mix(vec3(1.), mix(vec3(1.10), vec3(1.37, 1.36, 1.36), day), gate);
+   // ombres des nuages : grandes taches bleutees et douces qui glissent sur les dunes
+   c *= mix(vec3(1.), vec3(.80, .82, .93), shadowed * .8 * day);
+   return c;
+diff --git a/game/graphics/opengl_renderer/shaders/merc2.frag b/game/graphics/opengl_renderer/shaders/merc2.frag
+index 5f8b3ba8..afae0511 100644
+--- a/game/graphics/opengl_renderer/shaders/merc2.frag
++++ b/game/graphics/opengl_renderer/shaders/merc2.frag
+@@ -417,6 +417,7 @@ uniform float weather_day;
+ uniform float weather_wet;
+ #include "water_v2.glsl"
+ 
++#include "vehicle.glsl"
+ void main() {
+   if (fluid_kind == 2) {
+     vec2 uv = gl_FragCoord.xy / vec2(textureSize(tex_T25, 0));
+@@ -431,6 +432,7 @@ void main() {
+     // all merc is tcc=rgba and modulate
+     if (decal_enable == 0) {
+       color = vtx_color * T0 * 2;
++      if (merc_material != 0) color.rgb = vehicleSurface(T0.rgb, vtx_color.rgb * 2.);
+     } else {
+       color = T0;
+     }
+diff --git a/game/graphics/opengl_renderer/shaders/merc2.vert b/game/graphics/opengl_renderer/shaders/merc2.vert
+index 04c5fcca..ed5bbeee 100644
+--- a/game/graphics/opengl_renderer/shaders/merc2.vert
++++ b/game/graphics/opengl_renderer/shaders/merc2.vert
+@@ -29,6 +29,9 @@ out vec2 vtx_st;
+ 
+ out float fog;
+ out vec3 merc_world;
++uniform int merc_material;       // vehicules (vehicle.glsl)
++uniform vec3 weather_sun_dir;
++out vec3 merc_local, merc_nrm, merc_view, merc_sun;
+ uniform int shadow_on;
+ uniform mat4 shadow_inv_camera;   // inverse(-pc_camera), calculee sur le processeur
+ 
+@@ -129,7 +132,7 @@ void main() {
+ 
+ 
+   // ombres du soleil (ModernShadows) : position monde reconstruite depuis la position a l'ecran
+-  if (shadow_on != 0) {
++  if (shadow_on != 0 || merc_material != 0) {
+     vec4 clip = gl_Position;
+     clip.y /= (512.0/416.0)*0.5;
+     vec4 r = shadow_inv_camera * clip;
+@@ -137,6 +140,13 @@ void main() {
+   } else {
+     merc_world = vec3(0.0);
+   }
++  merc_local = merc_nrm = merc_view = merc_sun = vec3(0., 1., 0.);
++  if (merc_material != 0) {
++    // vers le repere de la piece au repos : la matiere ne glisse pas quand la voiture bouge
++    mat3 back = transpose(bones[mats[0]].R);
++    merc_local = position_in / 4096.; merc_nrm = normal_in;
++    merc_view = back * (cam_trans.xyz / 4096. - merc_world); merc_sun = back * weather_sun_dir;
++  }
+   vtx_color = rgba * light_color;
+   vtx_st = st_in;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/merc_shadow.frag b/game/graphics/opengl_renderer/shaders/merc_shadow.frag
+new file mode 100644
+index 00000000..7f853c25
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/merc_shadow.frag
+@@ -0,0 +1,2 @@
++#version 410 core
++void main() {}
+diff --git a/game/graphics/opengl_renderer/shaders/merc_shadow.vert b/game/graphics/opengl_renderer/shaders/merc_shadow.vert
+new file mode 100644
+index 00000000..d0f789b2
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/merc_shadow.vert
+@@ -0,0 +1,23 @@
++#version 410 core
++// Objet mobile vu depuis le soleil (DynShadows.h) : meme mise en place que merc2.vert, puis position monde -> carte.
++layout (location = 0) in vec3 position_in;
++layout (location = 2) in vec3 weights_in;
++layout (location = 5) in uvec3 mats;
++uniform vec4 hvdf_offset, fog_constants, cam_trans;
++uniform mat4 perspective_matrix, shadow_inv_camera, light_matrix;
++struct MercMatrixData { mat4 X; mat3 R; vec4 pad; };
++layout (std140) uniform ub_bones { MercMatrixData bones[128]; };
++void main() {
++  vec4 p = vec4(position_in, 1);
++  vec4 v = -bones[mats[0]].X * p * weights_in[0];
++  if (weights_in[1] > 0) v += -bones[mats[1]].X * p * weights_in[1];
++  if (weights_in[2] > 0) v += -bones[mats[2]].X * p * weights_in[2];
++  vec4 t = perspective_matrix * v;
++  t.xyz *= fog_constants.x / t[3];
++  t.xyz += hvdf_offset.xyz; t.xy -= 2048.;
++  t.z = t.z / 8388608. - 1.; t.x /= 256.; t.y /= -128.; t.xyz *= t.w;
++  // l'etirement de l'ecran (SCISSOR_ADJUST * HEIGHT_SCALE) est annule tout de suite : inutile ici
++  t.y *= SCISSOR_ADJUST * HEIGHT_SCALE / ((512.0/416.0)*0.5);
++  vec4 r = shadow_inv_camera * t;
++  gl_Position = light_matrix * vec4(r.xyz / r.w / 4096.0 + cam_trans.xyz / 4096.0, 1.0);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/room_clip.glsl b/game/graphics/opengl_renderer/shaders/room_clip.glsl
+new file mode 100644
+index 00000000..38ccbfdf
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/room_clip.glsl
+@@ -0,0 +1,10 @@
++// Pieces habitees de Spargus : le terrain et les murs d'origine qui traversent le volume d'une piece ne s'y affichent pas.
++// room_clip_* : les pieces les plus proches de la camera (CityInteriors.h). P en metres.
++uniform int room_clip_count;
++uniform vec4 room_clip_a[3], room_clip_b[3], room_clip_c[3];   // origine + profondeur ; droite.xz + normale.xz ; gauche, droite, sol, plafond
++void roomClip(vec3 P) {
++  for (int i = 0; i < room_clip_count; i++) {
++    vec3 d = P - room_clip_a[i].xyz; float x = dot(d.xz, room_clip_b[i].xy), z = dot(d.xz, room_clip_b[i].zw); vec4 c = room_clip_c[i];
++    if (z < -.04 && z > -room_clip_a[i].w && x > c.x && x < c.y && d.y > c.z && d.y < c.w) discard;
++  }
++}
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index f166c5a9..8d80a25a 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -63,7 +63,7 @@ vec3 citySand(vec3 light, vec3 P, vec3 N) {
+   vec4 edge = terraceEdge(P, px);            // x : roche mise a nu ; y : proximite du rebord ; zw : direction du vide
+   vec3 up = N.y < 0. ? -N : N, c = sandAlbedo(q, px, edge.y, slope, calm);
+   // 4 : sable du desert. Pres de la porte, celui de la ville ; il prend peu a peu le ton plus dore des dunes (hfrag.frag)
+-  if (sand_ground == 4) c *= mix(vec3(1.), vec3(.86, .82, .72), smoothstep(14., 80., distance(q, vec2(2266., 258.)) + gNoise(q * .06) * 9.));
++  if (sand_ground == 4) c *= mix(vec3(1.), vec3(.90, .87, .80), smoothstep(-4., 40., distance(q, vec2(2266., 258.)) + gNoise(q * .06) * 9.));
+   vec4 trail = sandTrail(P);
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy * .8;
+   c *= 1. - .20 * clamp(trail.z, 0., 1.) + .12 * trail.w;
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 35f92111..337ae37a 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -156,7 +156,7 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+     float dark = smoothstep(.45, .75, palaceNoiseGradient(P * .55 + 17.).x);
+     c = mix(vec3(.60, .455, .29), vec3(.74, .585, .39), a.x) * mix(1., .82, dark) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
+   }
+-  if (sand_ground == 8) c *= .86;
++  if (sand_ground == 8) c *= .95;
+   if (sand_ground == 10) {        // gravats d'enduit : chaux dessus, cassure brune et granuleuse sur les cotes
+     float skin = smoothstep(.45, .70, N.y + (b.x - .5) * .5);
+     c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), skin) * (1. + .20 * (b.x - .5) * kb + .22 * (d.x - .5) * kd);
+@@ -169,7 +169,9 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   return c * y * d1 * mix(light / max(dot(light, vec3(.2126, .7152, .0722)), 1e-3), vec3(1.065, .993, .90), .80 * weather_day + .35 * (1. - weather_day));
+ }
+ 
++#include "room_clip.glsl"
+ void main() {
++  roomClip(arena_world);
+   if (gfx_hack_no_tex == 0) {
+     vec4 T0 = texture(tex_T0, tex_coord.xy);
+     vec4 light = fragment_color;
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 0ef875d6..e34cbc33 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1051,7 +1051,9 @@ vec3 interiorGrade(vec3 c) {
+ 
+ #include "lava_rock.glsl"
+ float texture_vivid = 1.;   // purete de la couleur de la texture (vitre, voyant = 1 ; pierre = faible)
++#include "room_clip.glsl"
+ void main() {
++  roomClip(arena_world);
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+   vec3 surface_normal = normalize(cross(dFdx(eye_rel),dFdy(eye_rel)));
+   if (gfx_hack_no_tex == 0) {
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.vert b/game/graphics/opengl_renderer/shaders/tfrag3.vert
+index ebe765ac..1827bfdb 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.vert
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.vert
+@@ -27,6 +27,9 @@ layout (location = 5) in vec3 palace_normal_in;
+ out vec3 palace_smooth_normal;
+ 
+ 
++uniform int sand_ground, desert_on;
++uniform sampler2D desert_height;   // hauteurs des dunes (rock_desert.glsl)
++
+ // PALACE_FOLIAGE_BEGIN
+ uniform int palace_foliage;
+ uniform float palace_time;
+@@ -55,6 +58,13 @@ void main() {
+     fluid_position.y += rise*4096.0;
+     arena_world.y += rise;
+   }
++  // Nappe de sable de raccord devant la porte de Spargus : dans l'original, transparente et posee 20 cm au-dessus du sol
++  // solide. Opaque, elle avalait les pieds et les roues : elle rejoint la dune et disparait dessous.
++  if (sand_ground == 4 && desert_on != 0 && arena_world.z > 243.0 && arena_world.z < 277.0 && abs(arena_world.x - 2281.0) < 60.0) {
++    float dune = textureLod(desert_height, (arena_world.xz / 8.0 + .5) / 512.0, 0.0).r / 4096.0 - .05;
++    float down = clamp(arena_world.y - dune, 0.0, 1.2) * smoothstep(243.0, 254.0, arena_world.z);
++    fluid_position.y -= down * 4096.0; arena_world.y -= down;
++  }
+   // old system:
+   // - load vf12
+   // - itof0 vf12
+diff --git a/game/graphics/opengl_renderer/shaders/vehicle.glsl b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+new file mode 100644
+index 00000000..8d0c5404
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+@@ -0,0 +1,57 @@
++// Matieres des vehicules (merc2.frag) : calculees sur la piece au repos (merc_local, en metres), donc collees a la carrosserie
++// quand elle bouge. merc_material : 1 tole peinte ; 2 acier nu ; 3 caoutchouc ; 4 toile et cuir ; 5 roue entiere (pneu + jante).
++// La texture d'origine ne donne plus que la couleur et le dessin des pieces.
++uniform int merc_material;
++in vec3 merc_local, merc_nrm, merc_view, merc_sun;
++uniform sampler2D noise_map;
++uniform vec3 vh_sun;             // soleil : jour (x)
++float vhNoise(vec2 p) {
++  vec2 i = floor(p), f = p - i, u = f * f * (3. - 2. * f);
++  vec4 h = textureGather(noise_map, (vec2(ivec2(i) & 255) + 1.) / 256.);
++  return mix(mix(h.w, h.z, u.x), mix(h.x, h.y, u.x), u.y) * 2. - 1.;
++}
++float vhn(vec2 p, float f, float px) { float k = 1. - smoothstep(.18, .60, px * f); return k > 0. ? vhNoise(p * f + f * 3.7) * k : 0.; }
++// relief (m) dans un plan ; chip : 0 peinture, 1 metal mis a nu
++float vhHeight(vec2 p, float px, int m, out float chip) {
++  chip = 0.;
++  if (m == 3) return vhn(p, 40., px) * .0012 + vhn(p, 110., px) * .0007;
++  if (m == 4) { float w = 1. - smoothstep(.001, .004, px); return vhn(p, 9., px) * .006 + (sin(p.x * 900.) * sin(p.y * 900.)) * .0004 * w + vhn(p, 45., px) * .0012; }
++  float n = vhNoise(p * 2.3 + 5.) * .45 + vhn(p, 7.5, px) * .30 + vhn(p, 21., px) * .20 + vhn(p, 60., px) * .10;
++  float t = m == 2 ? .30 : .27; chip = smoothstep(t - .02 - px, t + .02 + px, n);
++  return vhNoise(p * 3.1 + 9.) * .006 + vhn(p, 9., px) * .0016 - chip * .0016 + vhn(p, 90., px) * .0003;
++}
++vec3 vehicleSurface(vec3 T, vec3 lit) {
++  vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun);
++  if (dot(N, V) < 0.) N = -N;
++  float px = max(length(dFdx(p)), length(dFdy(p))); vec3 a = abs(N); int m = merc_material;
++  float lum = dot(T, vec3(.2126, .7152, .0722)), sat = max(T.r, max(T.g, T.b)) - min(T.r, min(T.g, T.b));
++  if (m == 5) m = lum < .30 && sat < .12 ? 3 : 1;                 // roue : flanc sombre = pneu ; le reste = jante
++  vec2 q = a.y > max(a.x, a.z) ? p.xz : a.x > a.z ? p.zy : p.xy;
++  float chip, c1, e = max(.0025, px), h = vhHeight(q, px, m, chip);
++  vec2 s = clamp(vec2(vhHeight(q + vec2(e, 0.), px, m, c1) - h, vhHeight(q + vec2(0., e), px, m, c1) - h) / e, -.7, .7);
++  vec3 g = a.y > max(a.x, a.z) ? vec3(s.x, 0., s.y) : a.x > a.z ? vec3(0., s.y, s.x) : vec3(s.x, s.y, 0.);
++  vec3 n = normalize(N - (g - N * dot(g, N)));
++  vec3 c = T; float rough, spec, dust = smoothstep(.10, .95, n.y) * .55 + .30 * smoothstep(-.10, .55, vhNoise(q * 1.7 + 31.) + .5 * vhn(q, 6., px));
++  float rust = smoothstep(.05, .55, vhNoise(q * 1.9 + 13.) * .6 + vhn(q, 8., px) * .5);
++  vec3 steel = vec3(.40, .40, .39) * (1. + .16 * vhn(q, 34., px) + .10 * vhn(q.yx, 110., px)), oxide = mix(vec3(.30, .15, .08), vec3(.50, .27, .13), .5 + .5 * vhn(q, 26., px));
++  if (m == 1) {
++    c = mix(vec3(lum), T, 1.22) * (1. + .07 * vhNoise(q * 2.1) + .05 * vhn(q, 30., px));                       // teinte plus franche
++    vec3 bare = mix(steel, oxide, rust); c = mix(c, bare, chip);
++    float run = smoothstep(.25, .75, vhNoise(vec2(q.x * 9., q.y * 1.1) + 3.)); c = mix(c, c * vec3(.74, .60, .48), run * .30);   // coulures de rouille
++    rough = mix(.34, .62, chip); spec = mix(.045, .22, chip * (1. - rust));
++  } else if (m == 2) {
++    c = mix(mix(T, vec3(lum), .45) * 1.05, oxide, chip * rust * .8) * (1. + .10 * vhn(q, 34., px)); rough = .30 + .3 * chip; spec = .32 * (1. - .8 * chip * rust); dust *= .7;
++  } else if (m == 3) {
++    c = mix(vec3(lum), T, .5) * .62 * (1. + .18 * vhn(q, 40., px)); rough = .75; spec = .03; dust = .25 + dust * .75 * smoothstep(.10, .40, lum);   // poussiere sur les pavés
++  } else {
++    c = T * (1. + .10 * vhn(q, 12., px) + .10 * vhn(q, 60., px)); c *= 1. - .25 * smoothstep(.2, .6, vhn(q, 5., px)); rough = .8; spec = .03;
++  }
++  c = mix(c, vec3(.66, .52, .35), clamp(dust, 0., 1.) * .42); spec *= 1. - .7 * dust;                           // sable du desert
++  float day = vh_sun.x, d0 = .45 + .75 * max(dot(N, L), 0.) * day + .25 * max(N.y, 0.), d1 = .45 + .75 * max(dot(n, L), 0.) * day + .25 * max(n.y, 0.);
++  vec3 o = c * lit * clamp(d1 / d0, .45, 1.6);
++  // reflets : ciel et sable renvoyes par la peinture ou l'acier, et eclat borne du soleil
++  float li = min(dot(lit, vec3(.33)), 1.1), fr = spec + (1. - spec) * pow(1. - max(dot(n, V), 0.), 5.) * (1. - rough);
++  vec3 R = reflect(-V, n), env = mix(vec3(.50, .39, .26), mix(vec3(.72, .76, .80), vec3(.30, .44, .72), smoothstep(.1, .8, R.y)), smoothstep(-.12, .12, R.y));
++  float hl = pow(max(dot(R, L), 0.), mix(90., 12., rough)) * (1. - rough) * day;
++  return o * (1. - .5 * fr) + li * (env * fr * .9 + vec3(1., .92, .78) * min(hl, 1.) * (.18 + spec) * .8);
++}
+-- 
+2.54.0.windows.1
+

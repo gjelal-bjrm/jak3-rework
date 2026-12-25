@@ -103,5 +103,11 @@
   "patches": [
    "volcano-remaster/rocks/volcanoa-rocks-patch.json"
   ]
+ },
+ "wasdoors": {
+  "base": "remaster-build/bases/wasdoors.fr3",
+  "patches": [
+   "desert-remaster/plants/wasdoors-grass-patch.json"
+  ]
  }
 }

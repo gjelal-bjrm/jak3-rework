@@ -606,8 +606,8 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - [ ] Désert : constructions (corral, ponts, ruines, temple, totems, métaux, maison des maraudeurs)
 - [ ] Spargus : végétation et feuillages (palmiers, cactus, arbustes, plantes en pot, fleurs)
 - [ ] TOUTE la végétation, partout : herbe, fleurs, cactus, arbres, et les petites plantes ou fleurs accrochées aux maisons
-- [ ] Garage du désert : murs, sol, porte, rail, objets
-- [ ] Garage du désert : véhicules (tous)
+- [x] Garage du désert : murs, sol, porte, rail, objets
+- [x] Garage du désert : véhicules (tous)
 - [ ] Ciel : petits nuages flous du beau temps
 
 ### 39. Désert : sable d'un seul tenant et montagnes en grès (24/12)
@@ -618,3 +618,19 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Porte** : tôles rivetées, plus de bandes jaune vif (`metalPlates`, `cityMetal`).
 - Piège : l'unité de texture 20 sert déjà aux empreintes ; `desert_height` est sur la 17. Un doublon fait de grandes ombres noires.
 - Vérifié à la porte, 14 h. Carte graphique : 56 à 67 %. Reste : cailloux en pyramide, herbe trop jaune, nuages.
+
+### 40. Véhicules, vraies ombres et appartements à la bonne taille (25/12)
+
+- **Véhicules** (`vehicle.glsl`, `MercSmooth.h`) : tôle peinte écaillée, chrome, caoutchouc, os ; roues et tubes arrondis au
+  chargement. Les 8 voitures vues dans le désert à 14 h (`qa_voitures.py`), sans erreur. Nouveaux lieux du lanceur « Désert au volant ».
+- **Ombres vraies** de Jak, des passants, des véhicules et des objets sur le décor (`DynShadows.h`).
+- **Cailloux du désert** (`ShrubSmooth.h`) : pyramides d'origine retaillées en éclats de grès, au même endroit.
+- **Garage** : 111 touffes rousses refaites brin par brin (`author_grass.py`, variables HERBE / BRIN).
+- **Appartements habités, version 3** (`interiors/homes-v3/`). Les passants mesurent 3 m dans le jeu ; mes habitants n'en faisaient
+  que 2,4, d'où l'effet « jouet » que Gjelal signalait. Pièces, meubles et habitants sont à la taille des passants. Vraie fenêtre
+  (châssis, claustra, volets, rideau), appui à hauteur de taille, habitants près de l'ouverture, pose accoudée nouvelle (modèles et
+  textures intacts). Lumière du jour et de la lampe calculée par rayons, matières dans `city_interior.frag`.
+  L'appartement d'angle garde son couple. Un terrain ou un mur d'origine qui traversait une pièce y est masqué (`room_clip.glsl`).
+- Outil : `python qa_fenetres.py <nom> [filtre] --lieu city|market [--hour 22]` photographie toutes les fenêtres.
+- Vérifié : 12 fenêtres de jour, 5 de nuit, 0 erreur de shader. Carte graphique : 40 % au garage.
+  Pas encore vu : marché de nuit, scènes cinématiques avec les nouvelles ombres.

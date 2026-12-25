@@ -1,0 +1,378 @@
+{
+ "name": "leaning-female",
+ "binary": "leaning-female.bin",
+ "binary_sha256": "18d0ebb211ebe74dfefae8c9e6bd1ddfe1f3ef3ca0a12390a0dccc2aae265cd4",
+ "stride_bytes": 48,
+ "vertex_count": 6288,
+ "frame_count": 12,
+ "duration_seconds": 14.0,
+ "loop": true,
+ "draws": [
+  {
+   "first": 0,
+   "count": 498,
+   "material": "wstlanderchic-hair",
+   "texture": "textures/wstlanderchic-hair.png",
+   "texture_sha256": "84d068bab96bd693db1491f23ecbfd1d5509c6e6531904e2e02e9a2154ec07db",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 498,
+   "count": 444,
+   "material": "wstlander-01-leatherstrap",
+   "texture": "textures/wstlander-01-leatherstrap.png",
+   "texture_sha256": "424886464a24600cd098b671f699e86d97f90991fca244daa32b0aa0108671b3",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 942,
+   "count": 96,
+   "material": "citn-allleatherstrap",
+   "texture": "textures/citn-allleatherstrap.png",
+   "texture_sha256": "675fde74266812cad134d123ca609af9a33ef3af370b5d9487ef399b07f2f0b6",
+   "size": [
+    64,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1038,
+   "count": 654,
+   "material": "wstlanderchic-shirtb",
+   "texture": "textures/wstlanderchic-shirtb.png",
+   "texture_sha256": "e3c5bdcf92c0918fa05900cdcab7f16832846e3c6c99a53b6c659635159d504b",
+   "size": [
+    64,
+    64
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1692,
+   "count": 174,
+   "material": "wstlanderchic-flesh",
+   "texture": "textures/wstlanderchic-flesh.png",
+   "texture_sha256": "93689a54ee78866870d407b46d279b2c111567edad74758ac06e0c205cb48bef",
+   "size": [
+    4,
+    4
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1866,
+   "count": 582,
+   "material": "wstlanderchic-flesh.001",
+   "texture": "textures/wstlanderchic-flesh_001.png",
+   "texture_sha256": "93689a54ee78866870d407b46d279b2c111567edad74758ac06e0c205cb48bef",
+   "size": [
+    4,
+    4
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 2448,
+   "count": 1140,
+   "material": "wstlander-02-glove",
+   "texture": "textures/wstlander-02-glove.png",
+   "texture_sha256": "0bc4680b7db9230fae25b0f56783e20e28c21dee47e2127b10fcb56dec38e436",
+   "size": [
+    64,
+    64
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 3588,
+   "count": 288,
+   "material": "wstlanderchic-shirtb.001",
+   "texture": "textures/wstlanderchic-shirtb_001.png",
+   "texture_sha256": "e3c5bdcf92c0918fa05900cdcab7f16832846e3c6c99a53b6c659635159d504b",
+   "size": [
+    64,
+    64
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 3876,
+   "count": 498,
+   "material": "wstlanderchic-skirt",
+   "texture": "textures/wstlanderchic-skirt.png",
+   "texture_sha256": "fb1d39b701e33867f85be52e29a09f0a93f3e1fa0ce68bae3e2aa5b5b36ec08d",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 4374,
+   "count": 384,
+   "material": "wstlanderchic-bootleg",
+   "texture": "textures/wstlanderchic-bootleg.png",
+   "texture_sha256": "b293a6b2047f77ce4b97919f8cada9895d760631b50ca9b6b8502000106a9daf",
+   "size": [
+    64,
+    64
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 4758,
+   "count": 276,
+   "material": "wstlanderchic-shoetopb",
+   "texture": "textures/wstlanderchic-shoetopb.png",
+   "texture_sha256": "4029a940b7255b20310412afa6923a862554159d2c1e781c391ecfd17a80515e",
+   "size": [
+    64,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 5034,
+   "count": 168,
+   "material": "wstlander-01-shoebottom",
+   "texture": "textures/wstlander-01-shoebottom.png",
+   "texture_sha256": "54a62b1431a0af71df44f37b6df5ec16ac16ffd0cd3e660d9a01dda0c638d37c",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 5202,
+   "count": 864,
+   "material": "wstlanderchic-flesh.002",
+   "texture": "textures/wstlanderchic-flesh_002.png",
+   "texture_sha256": "93689a54ee78866870d407b46d279b2c111567edad74758ac06e0c205cb48bef",
+   "size": [
+    4,
+    4
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 6066,
+   "count": 222,
+   "material": "wstlanderchic-eye",
+   "texture": "textures/wstlanderchic-eye.png",
+   "texture_sha256": "094c9beabeb22e4a6c1ed7f8caceb0cb9cf60fe667f4ba0275e26e7959a25f60",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  }
+ ],
+ "joints_game_metres": {
+  "hips": [
+   -0.0,
+   1.71,
+   0.01
+  ],
+  "neck": [
+   0.0,
+   2.56,
+   0.14
+  ],
+  "Lelbow": [
+   0.48,
+   2.17,
+   0.11
+  ],
+  "Relbow": [
+   -0.48,
+   2.17,
+   0.11
+  ],
+  "Lhand": [
+   0.32,
+   1.66,
+   0.33
+  ],
+  "Rhand": [
+   -0.41,
+   1.64,
+   0.34
+  ],
+  "Lankle": [
+   0.23,
+   0.21,
+   -0.14
+  ]
+ },
+ "lower_metres": 0.087,
+ "bounds_by_frame": [
+  [
+   [
+    -0.4366984110987834,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.4366984110987834,
+    2.245163852936069,
+    0.46252790931998194
+   ]
+  ],
+  [
+   [
+    -0.44904786728473045,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.39951396635211434,
+    2.245604777948179,
+    0.4621449185934916
+   ]
+  ],
+  [
+   [
+    -0.44869479770874715,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.38354890772127215,
+    2.2475618813752583,
+    0.46109750486979956
+   ]
+  ],
+  [
+   [
+    -0.45322173768850654,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.3836165121758236,
+    2.2523933232664097,
+    0.45966514904023625
+   ]
+  ],
+  [
+   [
+    -0.4524511162889979,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.40890135872982125,
+    2.256908381513939,
+    0.45823097192325074
+   ]
+  ],
+  [
+   [
+    -0.4439643939055397,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.42798068876061346,
+    2.260011161457535,
+    0.45717991562471433
+   ]
+  ],
+  [
+   [
+    -0.4366984110987834,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.4366984110987834,
+    2.261103933910836,
+    0.4567952770667468
+   ]
+  ],
+  [
+   [
+    -0.42798068876061346,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.4439643939055397,
+    2.260011161457535,
+    0.45717991562471433
+   ]
+  ],
+  [
+   [
+    -0.40890135872982125,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.4524511162889979,
+    2.256908381513939,
+    0.45823097192325074
+   ]
+  ],
+  [
+   [
+    -0.39878527792730184,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.45322173768850654,
+    2.252393149810465,
+    0.45966514904023625
+   ]
+  ],
+  [
+   [
+    -0.3987818521723887,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.44869479770874715,
+    2.2475618813752583,
+    0.46109750486979956
+   ]
+  ],
+  [
+   [
+    -0.39951400971610057,
+    0.0,
+    -0.22365357507449973
+   ],
+   [
+    0.4490478239207442,
+    2.245604777948179,
+    0.4621449185934916
+   ]
+  ]
+ ]
+}

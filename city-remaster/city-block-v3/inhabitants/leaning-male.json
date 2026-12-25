@@ -1,0 +1,352 @@
+{
+ "name": "leaning-male",
+ "binary": "leaning-male.bin",
+ "binary_sha256": "76baa99d3074e65ab364bd9f7af36f05b3d7fb0109b215f2451676616e5b240c",
+ "stride_bytes": 48,
+ "vertex_count": 5310,
+ "frame_count": 12,
+ "duration_seconds": 14.0,
+ "loop": true,
+ "draws": [
+  {
+   "first": 0,
+   "count": 168,
+   "material": "wstlander-01-mustache",
+   "texture": "textures/wstlander-01-mustache.png",
+   "texture_sha256": "d8fb1a0bff3fb2da8a548ff5dfe16b7519f9451b2440c93628130f26a2072651",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 168,
+   "count": 1440,
+   "material": "wstlander-01-head",
+   "texture": "textures/wstlander-01-head.png",
+   "texture_sha256": "1ff6feaa130931e19e03981e5a7bddbb13c20f3e216dd1c0a39fb96d1268bd69",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1608,
+   "count": 72,
+   "material": "wstlander-01-eye",
+   "texture": "textures/wstlander-01-eye.png",
+   "texture_sha256": "e085adb28919a0a02bcfb09f3d8dad0dbff8fed8820d6b369f28d86883eebcd7",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1680,
+   "count": 300,
+   "material": "wstlander-01-pants",
+   "texture": "textures/wstlander-01-pants.png",
+   "texture_sha256": "c726321702b58dd461add916c272cf9eb39ef0811ec8c4970940b6ed33aeb5a3",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 1980,
+   "count": 132,
+   "material": "wstlander-01-wrap",
+   "texture": "textures/wstlander-01-wrap.png",
+   "texture_sha256": "eedd4e64073600a79a4ace89d7a27f9f495307577f60fad7cb262fe3258e1a5a",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 2112,
+   "count": 948,
+   "material": "wstlander-01-shoetop",
+   "texture": "textures/wstlander-01-shoetop.png",
+   "texture_sha256": "4a561233e99f56f38257eb4c47a3b810d36a68a20f2cbc733012c9e23921e9aa",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 3060,
+   "count": 54,
+   "material": "wstlander-01-skirt",
+   "texture": "textures/wstlander-01-skirt.png",
+   "texture_sha256": "d2833fc119f2d95e79f8dc406de9e0371d5c448783cedc99a50b8658ec32acf3",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 3114,
+   "count": 834,
+   "material": "wstlander-01-pants.001",
+   "texture": "textures/wstlander-01-pants_001.png",
+   "texture_sha256": "c726321702b58dd461add916c272cf9eb39ef0811ec8c4970940b6ed33aeb5a3",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 3948,
+   "count": 324,
+   "material": "wstlander-01-shoetop.001",
+   "texture": "textures/wstlander-01-shoetop_001.png",
+   "texture_sha256": "4a561233e99f56f38257eb4c47a3b810d36a68a20f2cbc733012c9e23921e9aa",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 4272,
+   "count": 192,
+   "material": "wstlander-01-shoebottom",
+   "texture": "textures/wstlander-01-shoebottom.png",
+   "texture_sha256": "54a62b1431a0af71df44f37b6df5ec16ac16ffd0cd3e660d9a01dda0c638d37c",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 4464,
+   "count": 270,
+   "material": "wstlander-01-pants.002",
+   "texture": "textures/wstlander-01-pants_002.png",
+   "texture_sha256": "c726321702b58dd461add916c272cf9eb39ef0811ec8c4970940b6ed33aeb5a3",
+   "size": [
+    128,
+    128
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  },
+  {
+   "first": 4734,
+   "count": 576,
+   "material": "wstlander-01-leatherstrap",
+   "texture": "textures/wstlander-01-leatherstrap.png",
+   "texture_sha256": "424886464a24600cd098b671f699e86d97f90991fca244daa32b0aa0108671b3",
+   "size": [
+    32,
+    32
+   ],
+   "texture_filter": "linear_mipmap_linear",
+   "alpha_mode": "opaque"
+  }
+ ],
+ "joints_game_metres": {
+  "hips": [
+   0.0,
+   1.6,
+   0.21
+  ],
+  "neck": [
+   0.0,
+   2.58,
+   0.31
+  ],
+  "Lelbow": [
+   0.57,
+   1.93,
+   0.26
+  ],
+  "Relbow": [
+   -0.57,
+   1.93,
+   0.26
+  ],
+  "Lhand": [
+   0.43,
+   1.48,
+   0.45
+  ],
+  "Rhand": [
+   -0.51,
+   1.47,
+   0.46
+  ],
+  "Lankle": [
+   0.28,
+   0.31,
+   0.09
+  ]
+ },
+ "lower_metres": 0,
+ "bounds_by_frame": [
+  [
+   [
+    -0.5359800026579072,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5367210934696587,
+    2.4705808088219188,
+    0.7263429846411056
+   ]
+  ],
+  [
+   [
+    -0.5451963509809096,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5368149953614423,
+    2.468875700172751,
+    0.7258839833652743
+   ]
+  ],
+  [
+   [
+    -0.5580476669656173,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5370714622043565,
+    2.4640985553868675,
+    0.7246299108851232
+   ]
+  ],
+  [
+   [
+    -0.5568495901460238,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5374187120719283,
+    2.45729750574895,
+    0.7229163573034291
+   ]
+  ],
+  [
+   [
+    -0.5396285014046831,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5377640906192243,
+    2.450184569398414,
+    0.721203091617162
+   ]
+  ],
+  [
+   [
+    -0.537281098057807,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5380152793793096,
+    2.450412198716054,
+    0.7199486352764415
+   ]
+  ],
+  [
+   [
+    -0.537373464507313,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5381067821425346,
+    2.451058427984598,
+    0.7194895380354679
+   ]
+  ],
+  [
+   [
+    -0.537281098057807,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5380152793793096,
+    2.450412198716054,
+    0.7199486352764415
+   ]
+  ],
+  [
+   [
+    -0.5370284218380152,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5396285014046831,
+    2.450184569398414,
+    0.721203091617162
+   ]
+  ],
+  [
+   [
+    -0.5366816997787265,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5568495901460238,
+    2.45729750574895,
+    0.7229163573034291
+   ]
+  ],
+  [
+   [
+    -0.536332002800025,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5580476669656173,
+    2.4640985553868675,
+    0.7246299108851232
+   ]
+  ],
+  [
+   [
+    -0.536074240427689,
+    0.0,
+    -0.25403822906570206
+   ],
+   [
+    0.5451963509809096,
+    2.468875700172751,
+    0.7258839833652743
+   ]
+  ]
+ ]
+}

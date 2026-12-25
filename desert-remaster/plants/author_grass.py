@@ -25,8 +25,13 @@ args = sys.argv[sys.argv.index('--') + 1:]
 SRC, OUT = args[0], args[1]
 MODE = args[2] if len(args) > 2 else 'tout'
 if MODE == 'apercu': FOCUS = np.array([float(args[3]), float(args[4])]); RADIUS = float(args[5])
-GRASS = 'des-sand-grass-01'
-BLADE_TEXTURE = 'des-grass-blade-v1'
+# meme outil pour d'autres touffes : variables HERBE (matiere d'origine), BRIN (texture), BRIN_FICHIER, DENSITE, LARGEUR
+import os
+GRASS = os.environ.get('HERBE', 'des-sand-grass-01')
+BLADE_TEXTURE = os.environ.get('BRIN', 'des-grass-blade-v1')
+BLADE_FILE = os.environ.get('BRIN_FICHIER', 'grass-blade')
+STEPS = tuple(float(x) for x in os.environ.get('ETAGES', '0,.55,1').split(','))
+DENSITY = float(os.environ.get('DENSITE', 1)); WIDTH = float(os.environ.get('LARGEUR', 1))
 
 faces = json.load(open(SRC)); faces = faces['faces'] if isinstance(faces, dict) else faces
 instances = defaultdict(list)
@@ -64,7 +69,7 @@ def author(fs, seed):
     rng = random.Random(seed)
     tris = []
     for c, ground, h, radius in tufts(fs):
-        n = int(max(5, min(16, 5 + 6 * radius)))          # budget : ~3 triangles par brin
+        n = int(max(5, min(16, 5 + 6 * radius)) * DENSITY)          # budget : ~3 triangles par brin
         for k in range(n):
             ang = rng.uniform(0, 2 * math.pi); rr = radius * .32 * math.sqrt(rng.random())
             dirx, dirz = math.cos(ang), math.sin(ang)
@@ -73,16 +78,16 @@ def author(fs, seed):
             lean = math.radians(rng.uniform(8, 32) + 18 * rr / max(radius, .1))
             reach = math.sin(lean) * hh * 1.1
             out = Vector((dirx, 0, dirz)); face = Vector((-dirz, 0, dirx))
-            w0 = max(.018, min(.08, .045 * hh))
+            w0 = max(.018, min(.08, .045 * hh)) * WIDTH
             rows = []
-            for i, t in enumerate((0, .55, 1.0)):
+            for i, t in enumerate(STEPS):
                 bend = reach * t * t + rng.uniform(-.03, .03) * hh * t
                 p = base + Vector((0, hh * (t - .12 * t * t), 0)) + out * bend
                 w = w0 * (1 - t) ** .8
                 rows.append((p - face * w, p + face * w, 1 - t))
-            for i in range(2):
+            for i in range(len(rows) - 1):
                 (a0, a1, va), (b0, b1, vb) = rows[i], rows[i + 1]
-                if i < 1:
+                if i < len(rows) - 2:
                     tris.append(((a0, a1, b1), ((0, va), (1, va), (1, vb))))
                     tris.append(((a0, b1, b0), ((0, va), (1, vb), (0, vb))))
                 else:
@@ -139,7 +144,7 @@ def records(ref_fs, tris, chosen):
 
 def preview(items, name, focus):
     reset()
-    img = bpy.data.images.load(str(HERE / 'grass-blade.png'))
+    img = bpy.data.images.load(str(HERE / (BLADE_FILE + '.png')))
     mat = bpy.data.materials.new('brin'); mat.use_nodes = True
     tex = mat.node_tree.nodes.new('ShaderNodeTexImage'); tex.image = img
     mat.node_tree.links.new(tex.outputs['Color'], mat.node_tree.nodes['Principled BSDF'].inputs['Base Color'])
@@ -169,7 +174,7 @@ def preview(items, name, focus):
 
 patch = {'description': 'Desert : herbe seche en vrais brins', 'remove': [], 'add': [],
          'new_textures': [{'name': BLADE_TEXTURE, 'page': 'remaster-desert-plants', 'width': 64, 'height': 256,
-                           'rgba_file': str(HERE / 'grass-blade.rgba')}]}
+                           'rgba_file': str(HERE / (BLADE_FILE + '.rgba'))}]}
 before, after = [], []
 for (tree, proto), lst in sorted(protos.items()):
     chosen = lst

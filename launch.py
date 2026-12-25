@@ -24,7 +24,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
 parser.add_argument('variant', choices=('original', 'remaster', 'remaster-v1'))
-parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'puits', 'corniche', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn'), default='arena')
+parser.add_argument('--scene', choices=('arena', 'palace', 'city', 'market', 'coast', 'port', 'intro', 'desert', 'wasdoors', 'desa', 'desb', 'desc', 'desd', 'dese', 'desg', 'desh', 'oasis', 'temple', 'templea', 'volcano', 'volcanoa', 'cascade', 'puits', 'corniche', 'nest', 'nestb', 'templeb', 'comb', 'mine', 'combn', 'tortue', 'serpent', 'scorpion', 'crapaud', 'renard', 'rhino', 'mirage', 'xride'), default='arena')
 parser.add_argument('--face', metavar='X,Z', help='scenes de ville : point (m) vers lequel Jak se tourne apres placement')
 parser.add_argument('--burst', type=int, metavar='N', help='scenes de ville : N captures a 3 s d intervalle dans qa/ (test)')
 parser.add_argument('--stops', metavar='X,Y,Z/FX,FZ;...', help='scenes de ville : apres le premier placement, enchaine ces arrets (position puis point vise), avec une rafale --burst a chacun')
@@ -72,6 +72,12 @@ CITY_SCENES = {
                  'label': 'a la porte du desert de Spargus (garage des vehicules)'},
     'desert': {'continue': 'desert-start', 'arrival': (2266.4, 258.1), 'viewpoint': (2266.4, 33.0, 258.1),
                'label': 'dans le grand desert, devant la porte de Spargus'},
+    # Jak au volant devant la porte de Spargus (points de reprise natifs « race ») : pas de pose au sol, la voiture s'en charge.
+    # setup : vehicules debloques pour la partie de test, et voiture demandee.
+    **{n: {'continue': 'desert-start-any', 'arrival': (2262.4, 263.8), 'viewpoint': (2262.4, 32.0, 263.8), 'riding': True,
+           'setup': f'(begin (logior! (-> *game-info* vehicles) (the-as game-vehicles #xff)) (set! (-> *game-info* current-vehicle) (the-as vehicle-type-u8 {v})))',
+           'label': f'au volant ({n}) dans le desert, devant la porte de Spargus'}
+       for n, v in (('tortue', 12), ('serpent', 13), ('scorpion', 14), ('crapaud', 15), ('renard', 16), ('rhino', 17), ('mirage', 18), ('xride', 19))},
     # une scene par zone du desert (points de reprise des buissons ardents) : controle de chaque zone
     **{f'des{z}': {'continue': f'desert-bbush-des{z}', 'arrival': (x, zz), 'viewpoint': (x, y + 2.0, zz),
                    'label': f'zone des{z} du desert (buisson ardent)'}
@@ -368,6 +374,7 @@ def place_jak_in_city(game, game_log, capture):
     # L'heure choisie est posee avant d'arriver : la lumiere ne change plus d'un coup quelques secondes apres.
     if args.hour is not None or args.time_ratio is not None: set_time(sock, args.hour, args.time_ratio)
     # 3. Aller en ville par le point de reprise natif de la scene.
+    if scene.get('setup'): nrepl_send(sock, scene['setup'])
     nrepl_send(sock, f'(start \'play (get-continue-by-name *game-info* "{scene["continue"]}"))')
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -385,7 +392,8 @@ def place_jak_in_city(game, game_log, capture):
     # 4. Placer Jak dans la rue devant les maisons pilotes (meme logique que le lot herbe,
     #    ecrite sans macros pour rester lisible par un compilateur neuf : 1 m = 4096 unites).
     viewpoint = tuple(float(v) for v in args.viewpoint.split(',')) if args.viewpoint else scene['viewpoint']
-    position = put_on_ground(sock, game, game_log, viewpoint, say, water=None if args.viewpoint else scene.get('water'))
+    if scene.get('riding'): time.sleep(5); tag += 1; position = probe_position(sock, game, game_log, tag, 10)
+    else: position = put_on_ground(sock, game, game_log, viewpoint, say, water=None if args.viewpoint else scene.get('water'))
     if position is None:
         say(f"ECHEC PLACEMENT : pas de sol sous Jak ({scene['label']}). Voir DEMARRAGE-DES-LIEUX.md.")
         if args.quit: game.kill()
