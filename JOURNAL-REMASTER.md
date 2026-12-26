@@ -741,3 +741,15 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Coût** : 0,7 ms par image pour tout le sable du désert (les roches : 6,7 ms, prochain chantier).
 - **Regardé** : intro 14 h, desd 15 h, porte de Spargus 15 h, desb 22 h, plage 16 h. Pas regardé : les autres zones du désert avec ce sable.
 - Correctif moteur : 0085.
+
+## 48. Roches, murs, tôles et cailloux : vraies matières (26/12/2026)
+
+- **Le défaut** : roches et murs étaient calculés par des formules ; cela donnait des briques dessinées, des taches « camouflage », des blocs lisses.
+- **La méthode** (`roche/matiere.py` → `data/custom_assets/jak3/roche/matiere.rgba`, non publié, se régénère) : les images photoréalistes déjà générées pour Spargus
+  (`city-remaster/environment/masters`) deviennent huit matières : falaise, roche massive, dalle, enduit écaillé, moellons, grès en bancs, métal usé, terre.
+  Raccords sans couture, lumière peinte retirée, relief et creux retrouvés. `rock_matter.glsl` les pose en mètres dans le monde, à deux tailles, sans répétition visible.
+- **Appliqué à** : falaises et montagnes du désert, côte, murets, murs et dalles de Spargus, ruines, totems, tôles, tous les cailloux (`stone_city.glsl`, `rock_desert.glsl`, `shrub.frag`).
+- **Coût** : l'image passe de 12-13 ms à 8 ms devant la porte de Spargus ou au bord de l'eau (lecture d'image au lieu de calculs).
+- **Installation** : un fichier de données nouveau doit être dans `data/` AVANT l'installateur, sinon l'exécutable n'est pas copié.
+- **Regardé** : Spargus 14 h et 22 h, marché 11 h, côte 15 h, desb 15 h et 23 h. **À refaire, vu au passage** : palmiers du marché (7 palmes, vert fluo).
+- Correctif moteur : 0086.

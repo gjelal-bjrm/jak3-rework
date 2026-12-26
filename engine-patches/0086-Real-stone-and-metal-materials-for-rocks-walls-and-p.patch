@@ -1,0 +1,472 @@
+From d238bb10df148d0e35a1de724ad7a6ed25e9ee25 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 02:54:44 +0100
+Subject: [PATCH] Real stone and metal materials for rocks, walls and pebbles
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundState.h   |  18 +-
+ .../opengl_renderer/shaders/rock_desert.glsl  |  56 ++---
+ .../opengl_renderer/shaders/rock_matter.glsl  |  29 +++
+ .../opengl_renderer/shaders/shrub.frag        |  29 ++-
+ .../opengl_renderer/shaders/stone_city.glsl   | 201 +++++-------------
+ .../opengl_renderer/shaders/tfrag3.frag       |   1 +
+ 6 files changed, 121 insertions(+), 213 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/rock_matter.glsl
+
+diff --git a/game/graphics/opengl_renderer/GroundState.h b/game/graphics/opengl_renderer/GroundState.h
+index 5ef8b8ff..00ae6653 100644
+--- a/game/graphics/opengl_renderer/GroundState.h
++++ b/game/graphics/opengl_renderer/GroundState.h
+@@ -12,26 +12,28 @@ inline bool valid = false;
+ inline GLuint desert_height = 0;  // hauteurs du sable du desert (Hfrag.cpp), 512 x 512 sommets tous les 8 m
+ }  // namespace GroundState
+ // Matiere du sable (sable/matiere.py) : deux couches 2048 x 2048, unite 21. Commune a la ville et aux dunes.
+-inline void sand_matter_bind(GLuint program) {
+-  const GLint where = glGetUniformLocation(program, "sand_matter"); if (where < 0) return;
+-  static GLuint texture = 0;
+-  GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE21);
++// matieres tirees d'un fichier (carreaux carres RGBA8 : cote, couches, octets) : sable sur l'unite 21, pierre et metal sur la 23
++inline void matter_bind(GLuint program, const char* name, const char* folder, int unit, GLuint& texture) {
++  const GLint where = glGetUniformLocation(program, name); if (where < 0) return;
++  GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE0 + unit);
+   if (!texture) {
+     glGenTextures(1, &texture); glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+     u32 size[2] = {1, 2}; std::vector<u8> bytes(16, 128);
+     try {
+-      bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", "sable", "matiere.rgba"}));
++      bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", folder, "matiere.rgba"}));
+       std::memcpy(size, bytes.data(), 8); if (bytes.size() != 8 + size_t(size[0]) * size[0] * 4 * size[1]) throw std::runtime_error("taille");
+-    } catch (const std::exception& e) { lg::error("Matiere du sable illisible : {}", e.what()); size[0] = 1; size[1] = 2; bytes.assign(16, 128); }
++    } catch (const std::exception& e) { lg::error("Matiere {} illisible : {}", folder, e.what()); size[0] = 1; size[1] = 2; bytes.assign(16, 128); }
+     glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, size[0], size[0], size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data() + 8); glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+     glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.f);       // filtrage anisotrope : net aussi en vue rasante
+   } else glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+-  glActiveTexture(active); glUniform1i(where, 21);
++  glActiveTexture(active); glUniform1i(where, unit);
+ }
++inline void sand_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "sand_matter", "sable", 21, texture); }
++inline void rock_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "rock_matter", "roche", 23, texture); }
+ inline void ground_bind(GLuint program) {
+-  sand_matter_bind(program);
++  sand_matter_bind(program); rock_matter_bind(program);
+   static GLuint noise = 0;
+   GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE18);
+   if (!noise) {
+diff --git a/game/graphics/opengl_renderer/shaders/rock_desert.glsl b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+index dd80c72c..9387cd1a 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_desert.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+@@ -1,43 +1,17 @@
+-// Roche du desert (matiere 5) : gres dore en bancs, calcule dans le monde, en metres. Remplace les textures repetees des
+-// montagnes, falaises et dalles. Trois tailles de bancs (6 m, 1,5 m, 40 cm) : chacune s'efface avant de scintiller, donc la
+-// montagne garde son dessin de loin et gagne du detail en approchant. stone_tint : teinte ; stone_peel : part de rouge.
+-float drBand(float y, float seed, float px, float size, out float id) {   // profil d'un banc : face bombee, lit en creux
+-  float row = floor(y), f = fract(y); id = gHash(vec2(row, seed));
+-  float w = clamp(.21 + px / size, .21, .5);       // transition large : une corniche usee, pas un trait d'encre
+-  float up = gHash(vec2(row + 1., seed)), down = gHash(vec2(row - 1., seed)), h = id;
+-  h = mix(h, (id + up) * .5, smoothstep(1. - w, 1., f)); h = mix(h, (id + down) * .5, 1. - smoothstep(0., w, f));
+-  float bed = 1. - smoothstep(0., w * .8, min(f, 1. - f));
+-  return h - bed * .22 * step(.35, gHash(vec2(row + step(.5, f), seed + 3.)));
+-}
+-float dr_bend;                 // ondulation des bancs, commune aux faces d'un meme rocher
+-vec4 drHeight(vec2 p, float px) {      // x : relief (m) ; yzw : numero au hasard du banc, par taille
+-  float chip = snz(p, 1.1, px) * .16 + snz(p, 3.1, px) * .055 + snz(p, 8., px) * .024;
+-  float y = p.y + dr_bend + chip, i1, i2, i3, h = 0.;
+-  float k1 = 1. - smoothstep(1.2, 3.5, px), k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
+-  h += drBand(y / 6.1 + .30 * sin(y * .21), 5., px, 6.1, i1) * 1.10 * k1;
+-  float worn = mix(.25, 1., smoothstep(-.35, .40, gNoise(p * vec2(.21, .55) + 91.))), worn3 = smoothstep(-.10, .45, gNoise(p * vec2(.55, 1.3) + 57.));   // bancs effaces par endroits
+-  h += drBand(y / 1.5 + .35 * sin(y * .9), 23., px, 1.5, i2) * .30 * worn * k2;
+-  h += drBand(y / .40 + .30 * sin(y * 2.7), 61., px, .40, i3) * .050 * worn3 * k3;
+-  // cassures verticales : blocs de 2 a 6 m, propres a chaque banc, une sur deux ouverte
+-  float row = floor(y / 1.5 + .35 * sin(y * .9)), len = mix(2.2, 6., gHash(vec2(row, 9.))), x = (p.x + chip * 1.4) / len + gHash(vec2(row, 13.)) * 9.;
+-  float cell = floor(x + .5), j = abs(x - cell) * len;
+-  h -= (1. - smoothstep(.01, .10 + px, j)) * step(.5, gHash(vec2(row, cell + 40.))) * .11 * k2;
+-  // surface mangee par le vent : creux larges, puis grain
+-  h += gNoise(p * .33) * .30 * k1 + snz(p, 1.7, px) * .050 + snz(p, 4.6, px) * .024 + snz(p, 13., px) * .0105 + snz(p, 31., px) * .0052 + snz(p, 70., px) * .0026 + snz(p, 165., px) * .0011;
+-  return vec4(h, i1, i2, i3);
+-}
++// Roche du desert (matiere 5) : gres dore (rock_matter.glsl) lu a deux tailles, 7 m et 39 m : la montagne garde son dessin
++// de loin et gagne du detail en approchant. stone_tint : teinte.
+ vec3 drPlane(vec2 p, float px, out vec2 slope) {
+-  float e = max(.012, px * .9); vec4 h = drHeight(p, px);
+-  slope = clamp(vec2(drHeight(p + vec2(e, 0.), px).x - h.x, drHeight(p + vec2(0., e), px).x - h.x) / e, -.85, .85) * (1. - .55 * smoothstep(.15, 1.5, px));
+-  float k2 = 1. - smoothstep(.30, .9, px), k3 = 1. - smoothstep(.06, .20, px);
+-  float t = h.y * .55 + mix(.5, h.z, k2) * .30 + mix(.5, h.w, k3) * .15;
+-  vec3 c = mix(vec3(.585, .430, .285), vec3(.735, .580, .400), smoothstep(.20, .80, t));
+-  c = mix(c, vec3(.80, .675, .50), smoothstep(.80, .96, h.y) * .42 * smoothstep(-.35, .45, gNoise(p * vec2(.045, .12) + 71.)));                                    // bancs creme
+-  c = mix(c, vec3(.60, .385, .25), smoothstep(.82, .98, mix(.5, h.z, k2)) * .45);                       // lits plus roux
+-  c *= 1. + .10 * gNoise(p * .11 + 7.) + .08 * snz(p, 1.3, px) + .09 * snz(p, 5., px) + .10 * snz(p, 17., px) + .10 * snz(p, 48., px) + .10 * snz(p, 120., px) + .09 * snz(p, 290., px);
++  float bend = gNoise(p * vec2(.021, .05)) * 1.6; vec2 q = p + vec2(0., bend);        // bancs ondules
++  Matter m = rmTile(q, 7., 0.), wide = rmTile(q + 53., 39., 0.);
++  float nearby = 1. - smoothstep(.10, .60, px); slope = m.slope * .66 + wide.slope * mix(.70, .50, nearby);
++  vec3 c = vec3(.690, .520, .345) * m.color * mix(1., rmLuma(wide.color), mix(.70, .40, nearby)) * mix(1., wide.hole / .72, mix(.75, .45, nearby));
++  // couches du pays : lits plus creme ou plus roux, epais de plusieurs metres
++  float y = (p.y + bend * 1.8 + (m.height - .5) * .8) / 5.3; y += .34 * sin(y * 1.7); float f = fract(y), id = mix(gHash(vec2(floor(y), 5.)), gHash(vec2(floor(y) + 1., 5.)), smoothstep(.90, 1., f));
++  c *= mix(vec3(.90, .80, .72), vec3(1.10, 1.12, 1.14), smoothstep(.15, .85, id)) * (1. + .12 * gNoise(p * .11 + 7.));
++  rmClose(q, px, c, slope);
+   // vernis du desert : longues coulures sombres sur les faces raides
+   float run = gNoise(vec2(p.x * .33, p.y * .035) + 41.) * .6 + gNoise(vec2(p.x * 1.1, p.y * .09) + 3.) * .4;
+-  return c * mix(vec3(1.), vec3(.70, .64, .61), smoothstep(.08, .55, run) * .55);
++  return c * mix(vec3(1.), vec3(.70, .64, .61), smoothstep(.08, .55, run) * .5) * mix(.56, 1.10, smoothstep(.10, .90, m.hole));
+ }
+ uniform sampler2D desert_height;   // sable du desert (meme carte que les dunes, hfrag.frag)
+ uniform int desert_on;
+@@ -53,15 +27,15 @@ float desertDrift(vec3 P, vec3 N, float px) {
+ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
+   vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N, a = abs(n0), c = vec3(0.), g = vec3(0.); vec2 s;
+-  dr_bend = gNoise(P.xz * .011) * 6. + gNoise(P.xz * .045 + 3.) * 1.6 + gNoise(P.xz * .19) * .35;
++  vec3 ex = dFdx(eye_rel), ey = dFdy(eye_rel);
+   float flat_ = smoothstep(.66, .86, n0.y);
+   if (flat_ < 1.) {
+     float w = smoothstep(.35, .65, a.x * a.x / (a.x * a.x + a.z * a.z + 1e-5));
+-    if (w > 0.) { c += w * drPlane(P.zy, px, s); g += w * vec3(0., s.y, s.x); }
+-    if (w < 1.) { c += (1. - w) * drPlane(P.xy + vec2(37., 0.), px, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++    if (w > 0.) { rm_dx = ex.zy; rm_dy = ey.zy; c += w * drPlane(P.zy, px, s); g += w * vec3(0., s.y, s.x); }
++    if (w < 1.) { rm_dx = ex.xy; rm_dy = ey.xy; c += (1. - w) * drPlane(P.xy + vec2(37., 0.), px, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+   if (flat_ > 0.) {      // dessus : dalle usee par le vent, fissuree, sable dans les creux
+-    gk = 13; vec3 t = stonePlane(P.xz, px, 0., s) * vec3(1.0, .91, .78);
++    gk = 13; rm_dx = ex.xz; rm_dy = ey.xz; vec3 t = stonePlane(P.xz, px, 0., s) * vec3(1.0, .92, .80);
+     float d = smoothstep(.02, .30 + px, gNoise(P.xz * .23 + 11.) * .6 + snz(P.xz, 1.1, px) * .35 + snz(P.xz, 6., px) * .12 + (n0.y - .86) * 1.6);
+     t = mix(t, vec3(.77, .625, .43) * (1. + .05 * snz(P.xz, 30., px)), d * .9); s *= 1. - .8 * d;
+     c = mix(c, t, flat_); g = mix(g, vec3(s.x, 0., s.y), flat_);
+diff --git a/game/graphics/opengl_renderer/shaders/rock_matter.glsl b/game/graphics/opengl_renderer/shaders/rock_matter.glsl
+new file mode 100644
+index 00000000..3e3aa8ff
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/rock_matter.glsl
+@@ -0,0 +1,29 @@
++// Matieres de pierre et de metal (roche/matiere.py), posees en metres dans le monde. Deux couches par matiere :
++// couleur (1 = moyenne) et creux ; pente, hauteur. 0 falaise, 1 roche massive, 2 dessus use, 3 enduit ecaille, 4 moellons,
++// 5 gres rouge en bancs, 6 metal peint use, 7 terre et cailloux.
++uniform sampler2DArray rock_matter;
++vec2 rm_dx, rm_dy;             // variation de la position (m) d'un pixel a l'autre, dans le plan lu
++struct Matter { vec3 color; float hole; vec2 slope; float height; };
++Matter rmRead(vec2 uv, vec2 dx, vec2 dy, float id) {
++  vec4 a = textureGrad(rock_matter, vec3(uv, id * 2.), dx, dy), b = textureGrad(rock_matter, vec3(uv, id * 2. + 1.), dx, dy);
++  return Matter(a.rgb * 2., a.a, (b.rg * 2. - 1.0039) * 1.25, b.b);
++}
++Matter rmMix(Matter a, Matter b, float w) {
++  return Matter(mix(a.color, b.color, w), mix(a.hole, b.hole, w), mix(a.slope, b.slope, w), mix(a.height, b.height, w));
++}
++// un carreau de « side » metres, tire a un autre endroit de l'image d'une zone a l'autre : la repetition ne se voit pas.
++// le passage suit le relief (la pierre la plus haute gagne) ; une seule lecture hors des passages.
++Matter rmTile(vec2 p, float side, float id) {
++  float l = (gNoise(p / side * .43 + id * 7.) * .62 + .5) * 6., i = floor(l), f = l - i; vec2 uv = p / side, dx = rm_dx / side, dy = rm_dy / side;
++  vec2 a = fract(sin(vec2(3.1, 7.7) * i) * 91.7), b = fract(sin(vec2(3.1, 7.7) * (i + 1.)) * 91.7);
++  if (f < .22) return rmRead(uv + a, dx, dy, id);
++  if (f > .78) return rmRead(uv + b, dx, dy, id);
++  Matter A = rmRead(uv + a, dx, dy, id), B = rmRead(uv + b, dx, dy, id);
++  return rmMix(A, B, smoothstep(.35, .65, f + (B.height - A.height) * .55 * smoothstep(.22, .34, f) * smoothstep(.78, .66, f)));
++}
++float rmLuma(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
++// de tres pres : grain de pierre plus fin que l'image (carreau de 80 cm)
++void rmClose(vec2 p, float px, inout vec3 c, inout vec2 slope) {
++  float k = 1. - smoothstep(.0018, .0050, px); if (k <= 0.) return;
++  Matter f = rmRead(p / .8 + .37, rm_dx / .8, rm_dy / .8, 1.); slope += f.slope * .38 * k; c *= mix(1., rmLuma(f.color) * mix(.78, 1.06, f.hole), .55 * k);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index b063c402..3e04ae6a 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -146,22 +146,21 @@ uniform float weather_wet;   // 0..1 : pierres et plantes mouillees par la pluie
+ uniform int sand_ground;      // 14 : cailloux de gres de la ville (meme roche que les murets, stone_city.glsl)
+ uniform float weather_day;
+ uniform vec3 weather_sun_dir;
++float gNoise(vec2 p) { return palaceNoiseGradient(vec3(p, 3.7)).x * 2. - 1.; }
++#include "rock_matter.glsl"
++// caillou : vraie pierre (roche massive) lue sur les trois faces ; un carreau de 1,1 m, le grain reste net sous les pieds de Jak
+ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+-  float foot = max(length(dFdx(P)), length(dFdy(P)));
+-  vec4 a = palaceNoiseGradient(P * vec3(1.6, 5., 1.6)), b = palaceNoiseGradient(P * 7.3 + 3.), d = palaceNoiseGradient(P * 24. + 9.);
+-  float kb = 1. - smoothstep(.05, .16, foot), kd = 1. - smoothstep(.014, .05, foot);
+-  vec3 g = a.yzw * .22 + b.yzw * .26 * kb + d.yzw * .20 * kd, n = normalize(N - (g - N * dot(g, N)));
+-  vec3 c = mix(vec3(.58, .41, .29), vec3(.75, .59, .43), a.x) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
+-  if (sand_ground == 8) {         // desert : gres dore des montagnes, quelques pierres plus sombres
+-    float dark = smoothstep(.45, .75, palaceNoiseGradient(P * .55 + 17.).x);
+-    c = mix(vec3(.60, .455, .29), vec3(.74, .585, .39), a.x) * mix(1., .82, dark) * (1. + .22 * (b.x - .5) * kb + .24 * (d.x - .5) * kd);
+-  }
+-  if (sand_ground == 8) c *= .95;
+-  if (sand_ground == 10) {        // gravats d'enduit : chaux dessus, cassure brune et granuleuse sur les cotes
+-    float skin = smoothstep(.45, .70, N.y + (b.x - .5) * .5);
+-    c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), skin) * (1. + .20 * (b.x - .5) * kb + .22 * (d.x - .5) * kd);
+-  }
+-  c = mix(c, sand_ground == 8 ? vec3(.70, .55, .35) : vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.35, .65, b.x * .5 + a.x * .5));       // sable pose dessus
++  vec3 ex = dFdx(P), ey = dFdy(P), w = pow(abs(N), vec3(4.)); w /= w.x + w.y + w.z; float hole = 0., px = max(length(ex), length(ey));
++  vec3 t = vec3(0.), g = vec3(0.); const float S = 1.1;
++  if (w.x > .02) { Matter m = rmRead(P.zy / S, ex.zy / S, ey.zy / S, 1.); t += w.x * m.color; hole += w.x * m.hole; g += w.x * vec3(0., m.slope.y, m.slope.x); }
++  if (w.y > .02) { Matter m = rmRead(P.xz / S, ex.xz / S, ey.xz / S, 1.); t += w.y * m.color; hole += w.y * m.hole; g += w.y * vec3(m.slope.x, 0., m.slope.y); }
++  if (w.z > .02) { Matter m = rmRead(P.xy / S, ex.xy / S, ey.xy / S, 1.); t += w.z * m.color; hole += w.z * m.hole; g += w.z * vec3(m.slope.x, m.slope.y, 0.); }
++  vec3 n = normalize(N - (g - N * dot(g, N)) * .75); float a = palaceNoiseGradient(P * vec3(1.6, 5., 1.6)).x;
++  vec3 c = mix(vec3(.60, .455, .33), vec3(.74, .60, .45), a);                              // gres de la ville
++  if (sand_ground == 8) c = mix(vec3(.60, .465, .315), vec3(.72, .575, .40), a) * mix(1., .82, smoothstep(.45, .75, palaceNoiseGradient(P * .55 + 17.).x));   // desert
++  if (sand_ground == 10) c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), smoothstep(.45, .70, N.y + (a - .5) * .5));     // gravats d'enduit
++  c *= mix(vec3(rmLuma(t)), t, .55) * mix(.50, 1.12, smoothstep(.15, .92, hole));
++  c = mix(c, sand_ground == 8 ? vec3(.70, .55, .35) : vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.62, .40, hole + (a - .5) * .4));       // sable pose dans les creux
+   vec3 L = normalize(weather_sun_dir); L = normalize(vec3(L.x, clamp(L.y, .3, .6), L.z));
+   float y = max(dot(light, vec3(.2126, .7152, .0722)), 1e-3);
+   y = max(min(mix(mix(.34, .92, weather_day), y, .62), y * 1.6), .56 * (1. - weather_day));      // la nuit, lumiere d'origine presque nulle : pierres noires sur sable clair
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 62e743fa..70ef6324 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -1,137 +1,47 @@
+ // Murs, dalles et roche de Spargus : remplacent les textures de 2004 agrandies (pixels en escalier, motif repete).
+-// Matieres calculees dans le monde, en metres : enduit a la chaux ecaille sur maconnerie, pierres, dalles, gres rouge.
++// Matieres posees dans le monde, en metres (rock_matter.glsl) : enduit ecaille, moellons, dalles, gres rouge.
+ // gk : 10 enduit ; 11 enduit en haut, pierres en bas (coordonnee v de la texture) ; 12 maconnerie ;
+ //               13 dalle ; 14 gres rouge en strates.   stone_tint : couleur de l'enduit.
+ uniform vec3 stone_tint;
+ uniform float stone_peel;    // 0..1 : part d'enduit tombe
+ uniform float stone_size;    // taille des pierres (1 : moellons de la ville ; 2,9 : blocs des totems du desert)
+ float desertDrift(vec3 P, vec3 N, float px);   // rock_desert.glsl : sable amoncele
+-int gk = 0;                     // matiere en cours (gk, ou 14 quand la roche affleure dans le sable)
+-// pierres irregulieres. x : hauteur (m), y : numero au hasard de la pierre, z : 1 = pierre, 0 = joint
+-vec3 masonry(vec2 p, float px) {
+-  float size = max(stone_size, 1.); p /= size; px /= size;
+-  p += vec2(snz(p, 1.7, px), snz(p + 9., 1.4, px)) * .05 + vec2(0., gNoise(p * vec2(.35, .5)) * .07);
+-  float y = p.y / .36 + sin(p.y * 2.1) * .34 + sin(p.y * .77 + 1.) * .5; float row = floor(y), fy = fract(y);
+-  float x = p.x / (.50 + .52 * gHash(vec2(row, 8.))) + gHash(vec2(row, 3.)) * 17.; float i = floor(x), fx = fract(x);
+-  float a = (gHash(vec2(i, row)) - .5) * .55, b = 1. + (gHash(vec2(i + 1., row)) - .5) * .55;
+-  if (fx < a) { b = a; i -= 1.; a = -1. + (gHash(vec2(i, row)) - .5) * .55; }
+-  else if (fx > b) { a = b; i += 1.; b = 2. + (gHash(vec2(i + 1., row)) - .5) * .55; }
+-  float e = min(min(fx - a, b - fx) * .58, min(fy, 1. - fy) * .30);
+-  e += snz(p, 5., px) * .018 + snz(p, 13., px) * .007 - .008 * gHash(vec2(i, row + 2.));
+-  float id = gHash(vec2(i + 31., row + 7.));
+-  // joint rempli de mortier, presque a fleur ; par endroits le mortier est tombe
+-  float s = smoothstep(.004, .034 + px * .6, e), lost = smoothstep(.10, .55, gNoise(p * .9 + 61.));
+-  float h = s * (.008 + .010 * id + .014 * lost) + snz(p, 5., px) * .0045 + snz(p, 12., px) * .0030 + snz(p, 29., px) * .0016;
+-  if (size > 1.) h += (snz(p, 60., px) * .0010 + snz(p, 120., px) * .0006) * size;
+-  return vec3(h * size, id, smoothstep(.006, .020 + px, e));
+-}
+-// part d'enduit encore en place (1) ou tombe (0)
+-float plasterMask(vec2 p, float px, float low) {
+-  // chute par grandes plaques groupees, pas par miettes. 0 : pierre ; 1 : sous-couche brune ; 2 : chaux
+-  float n = gNoise(p * .30 + 13.) * .66 + gNoise(p * .95 + 3.) * .27 + snz(p, 3.1, px) * .085 + snz(p, 9., px) * .040 + snz(p, 23., px) * .018;
+-  float d = n - mix(-.62, -.17, stone_peel) - low * 1.3, w = .012 + px;
+-  return smoothstep(-w, w, d + .055 + .10 * max(gNoise(p * .8 + 77.) + .25, 0.)) + smoothstep(-w, w, d);
+-}
+-vec4 wallSurface(vec2 p, float px, float low) {      // hauteur, pierre au hasard, pierre / joint, enduit
+-  if (gk == 12) return vec4(masonry(p, px), 0.);
+-  float k = plasterMask(p, px, low);
+-  vec3 m = k < 1. ? masonry(p, px) : vec3(0., .5, 1.);     // sous l'enduit intact : rien a calculer
+-  if (k <= 0.) return vec4(m, 0.);
+-  float u = min(k, 1.), t = max(k - 1., 0.);
+-  float rough = snz(p, 14., px) * .0034 + snz(p, 33., px) * .0022;                                    // sous-couche granuleuse
+-  float lisse = gNoise(p * .8) * .012 + snz(p, 2.2, px) * .0050 + snz(p, 7., px) * .0022 + snz(p, 19., px) * .0012 + snz(p, 47., px) * .0006;
+-  return vec4(mix(m.x, mix(.034 + rough, .046 + lisse, t), u), m.y, m.z, k);
+-}
+-// dalle de pierre : surface piquetee, eclats, fissures franches, usure au milieu. crack : 0..1
+-float slabCrack(vec2 p, float px) {
+-  vec2 q = p + vec2(gNoise(p * .9), gNoise(p * .9 + 7.)) * .28 + vec2(snz(p, 3.3, px), snz(p + 4., 3.3, px)) * .06;
+-  vec2 g = q * .62, ic = floor(g), f = fract(g); float d1 = 9., d2 = 9.;
+-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+-    vec2 o = vec2(x, y), r = o + vec2(gHash(ic + o + 3.), gHash(ic + o + 41.)) - f; float d = dot(r, r);
+-    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+-  }
+-  float w = (sqrt(d2) - sqrt(d1)) / .62, open = smoothstep(-.25, .35, gNoise(p * .55 + 17.));
+-  return (1. - smoothstep(.003, .017 + px, w)) * open;
+-}
+-float slabHeight(vec2 p, float px) {
+-  float chip = smoothstep(.10, .16 + px, snz(p, 2.1, px) + .45 * snz(p, 6.7, px) - .28);              // plaques ecaillees
+-  float pits = smoothstep(.45, .75, snz(p, 15., px) * .7 + snz(p.yx * mat2(.8, .6, -.6, .8) + 3., 29., px) * .6);
+-  return gNoise(p * .8) * .014 + snz(p, 3.6, px) * .0045 + snz(p, 9., px) * .0036 + snz(p, 24., px) * .0018 + snz(p, 55., px) * .0008
+-         - chip * .012 - pits * .004 - slabCrack(p, px) * .022;
+-}
+-vec2 st_xz;                       // position au sol : l'ondulation des couches se suit d'une face a l'autre
+-// gres : bancs d'epaisseurs inegales (15 a 70 cm), chacun plus ou moins en retrait, casses a la verticale ;
+-// aretes ebrechees, sans lisere clair ni bourrelet. x : relief (m), y : banc au hasard, z : 1 = face, 0 = fissure
+-vec3 strata(vec2 p, float px) {
+-  float bend = gNoise(st_xz * .16 + p.y * vec2(.05, .03)) * .55 + gNoise(st_xz * .6) * .10;
+-  float chip = snz(p, 2.7, px) * .050 + snz(p, 7., px) * .026 + snz(p, 19., px) * .012 + snz(p, 43., px) * .005;
+-  float y = (p.y + bend + chip) / .46; y += .34 * sin(y * 1.9) + .22 * sin(y * .83 + 1.);
+-  float row = floor(y), fy = fract(y), id = gHash(vec2(row, 5.)), up = gHash(vec2(row + 1., 5.)), down = gHash(vec2(row - 1., 5.));
+-  // blocs : longueur propre a chaque banc, une cassure sur trois manque
+-  float len = mix(1.1, 3.4, gHash(vec2(row, 9.)));
+-  float x = (p.x + chip * 1.6 + (fy - .5) * .16 * (id - .5)) / len + id * 9., cell = floor(x + .5);
+-  float joint = abs(x - cell) * len + 9. * step(.66, gHash(vec2(row, cell + 40.)));
+-  float block = gHash(vec2(row, floor(x) + 80.));
+-  // retrait : lisse d'un banc a l'autre sur quelques centimetres
+-  float dep = (id * .10 + block * .025), w = .20 + px;
+-  dep = mix(dep, (id + up) * .050 + .0125, smoothstep(1. - w, 1., fy)); dep = mix(dep, (id + down) * .050 + .0125, 1. - smoothstep(0., w, fy));
+-  float bed = min(fy, 1. - fy) * .46, open = step(.45, gHash(vec2(row + step(.5, fy), 21.)));      // lits ouverts une fois sur deux
+-  bed += .05 * smoothstep(-.10, .30, gNoise(vec2(p.x * .55, row + step(.5, fy) + 3.) * vec2(1., 7.3)));      // et par troncons : pas de trait continu
+-  joint += .05 * smoothstep(-.05, .35, gNoise(p * 1.3 + 71.));
+-  float gap = min(mix(9., bed, open), joint);
+-  float s = smoothstep(.001, .020 + px, gap + snz(p, 9., px) * .010);
+-  float lam = snz(vec2(p.x * .45, p.y + bend), 6., px) * .010 + snz(vec2(p.x * .5, p.y + bend), 17., px) * .005;
+-  float h = dep + lam + snz(p, 2.2, px) * .018 + snz(p, 6., px) * .009 + snz(p, 16., px) * .004 + snz(p, 34., px) * .0018;
+-  return vec3(h - (1. - s) * .013, fract(id * 7. + block * .35), s);
+-}
+-vec4 stoneSurface(vec2 p, float px, float low) {
+-  return gk == 14 ? vec4(strata(p, px), 0.) : gk == 13 ? vec4(slabHeight(p, px)) : wallSurface(p, px, low);
+-}
+-// couleur (rvb) et pente (sortie) dans le plan p
++int gk = 0;                     // matiere en cours
++vec2 st_xz;                       // position au sol
++// couleur (rvb) et pente (sortie) dans le plan p ; rm_dx, rm_dy deja donnes pour ce plan
+ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+-  float e = max(.010, px * .8), relief = 1. - smoothstep(.045, .15, px);
+-  vec4 w = stoneSurface(p, px, low);
+-  slope = vec2(0.);
+-  if (relief > 0.) slope = clamp(vec2(stoneSurface(p + vec2(e, 0.), px, low).x - w.x, stoneSurface(p + vec2(0., e), px, low).x - w.x) / e, gk == 14 ? -.6 : -.85, gk == 14 ? .6 : .85) * relief;
+-  float grain = snz(p, 38., px) * .045 + snz(p, 90., px) * .035;
+-  float broad = gNoise(p * .16 + 5.) * .6 + gNoise(p * .47 + 1.) * .4;
+-  vec3 dust = vec3(.86, .69, .47), c;
+-  if (gk == 14) {
+-    vec3 s = w.xyz;
+-    c = mix(vec3(.60, .40, .28), vec3(.72, .52, .37), smoothstep(.1, .7, s.y));
+-    c = mix(c, vec3(.74, .57, .41), smoothstep(.70, .95, s.y) * .6);                             // bancs clairs
+-    if (stone_peel > .55) c = c.rgb * vec3(1.06, 1.12, 1.02);                                   // rivage : gres plus dore
+-    c *= 1. + .09 * snz(vec2(p.x * .4, p.y), 5., px) + .08 * snz(p, 2.6, px) + .10 * broad + 1.3 * grain;
+-    c = mix(c, c * vec3(.62, .56, .55), smoothstep(.15, .65, gNoise(vec2(p.x * 1.1, p.y * .22) + 41.)) * .55);   // patine sombre
+-    c *= mix(.74, 1., s.z);
+-    return mix(c, dust, clamp(low, 0., 1.) * .75);
++  float broad = gNoise(p * .16 + 5.) * .6 + gNoise(p * .47 + 1.) * .4; vec3 c; Matter m;
++  if (gk == 14) {                 // gres rouge en bancs ; rivage : falaise doree
++    bool gold = stone_peel > .55; m = gold ? rmTile(p, 7., 0.) : rmTile(p, 6., 5.);
++    Matter wide = gold ? rmTile(p + 31., 31., 0.) : rmTile(p + 31., 27., 5.);
++    c = (gold ? vec3(.700, .520, .345) : vec3(.715, .530, .365)) * m.color * mix(1., rmLuma(wide.color), .40) * mix(1., wide.hole / .72, .40);
++    slope = m.slope * .72 + wide.slope * .45; c *= 1. + .12 * broad;
++    c = mix(c, c * vec3(.62, .56, .55), smoothstep(.15, .65, gNoise(vec2(p.x * .8, p.y * .12) + 41.)) * .45);        // patine sombre
++    c *= mix(.52, 1.12, smoothstep(.10, .90, m.hole)); rmClose(p, px, c, slope);
++    return mix(c, vec3(.86, .69, .47), clamp(low, 0., 1.) * .70);
+   }
+-  if (gk == 13) {
+-    float id = gNoise(p * .23 + 5.), chip = smoothstep(.10, .16 + px, snz(p, 2.1, px) + .45 * snz(p, 6.7, px) - .28), cr = slabCrack(p, px);
+-    c = mix(vec3(.66, .57, .45), vec3(.80, .71, .57), smoothstep(-.5, .5, id + .3 * snz(p, 1.7, px)));
+-    c = mix(c, vec3(.76, .63, .48), chip * .5);                                                  // pierre fraiche sous l'eclat
+-    c *= 1. + .10 * snz(p, 5., px) + .08 * snz(p, 13., px) + 1.6 * grain;
+-    c *= 1. - .16 * smoothstep(.45, .75, snz(p, 15., px) * .7 + snz(p.yx * mat2(.8, .6, -.6, .8) + 3., 29., px) * .6);
+-    return mix(c, vec3(.44, .33, .22), cr * .75);                                                 // sable sombre dans la fissure
++  if (gk == 13) {                 // dalle et dessus use
++    m = rmTile(p, 4., 2.); Matter earth = rmTile(p + 17., 4., 7.);
++    float e = smoothstep(-.02, .10, gNoise(p * .23 + 5.) * .5 + (earth.height - m.height) * .35 - .06); m = rmMix(m, earth, e);
++    slope = m.slope * .9; c = vec3(.735, .625, .480) * m.color * (1. + .14 * broad) * mix(.50, 1.10, smoothstep(.2, .95, m.hole)); rmClose(p, px, c, slope); return c;
+   }
+-  vec3 rock = mix(vec3(.58, .47, .34), vec3(.77, .67, .52), w.y) * (1. + .12 * snz(p, 4., px) + grain);
+-  rock *= 1. - .14 * smoothstep(.35, .70, snz(p, 11., px));
+-  rock = mix(vec3(.63, .53, .40) * (1. + .10 * snz(p, 21., px) + grain), rock, w.z);                 // mortier de terre
+-  rock *= 1. - .34 * (1. - w.z) * smoothstep(.10, .55, gNoise(p * .9 / max(stone_size, 1.) + 61.));
+-  if (gk == 12) rock *= stone_tint * mix(vec3(1.), vec3(.74, .67, .62), .5 * step(1.1, stone_size) * smoothstep(.10, .60, gNoise(vec2(p.x * .7, p.y * .09) + 19.)));   // coulures du vernis du desert
+-  vec3 lime = stone_tint * (1. + .09 * broad + .05 * snz(p, 1.4, px) + .6 * grain);
+-  // coulures verticales, plus marquees sous les bords ; bas des murs poudre de sable
+-  float run = gNoise(vec2(p.x * 1.6, p.y * .13) + 19.) * .6 + snz(vec2(p.x, p.y * .06), 4.5, px) * .4;
+-  lime = mix(lime, lime * vec3(.80, .74, .66), smoothstep(.10, .60, run) * .55);
+-  // badigeons successifs : grandes reprises plus claires ou plus usees ; fissures fines ; piqures de pres
+-  float coat = smoothstep(-.30, .30, gNoise(p * .37 + 51.) + snz(p * mat2(.8, .6, -.6, .8), 2.3, px) * .22);
+-  lime *= mix(.95, 1.05, coat);
+-  vec2 pr = p * mat2(.8, .6, -.6, .8);
+-  lime *= 1. - .11 * smoothstep(.30, .62, snz(pr, 23., px) * .62 + snz(pr.yx * mat2(.6, .8, -.8, .6), 41., px) * .5) + .045 * snz(p * mat2(.6, .8, -.8, .6), 5.1, px) + .035 * snz(p * mat2(.8, -.6, .6, .8), 12., px);
+-  if (px < .03 && w.w > 1.) lime *= 1. - .42 * slabCrack(p * .55 + 90., px * .55) * (1. - smoothstep(.012, .03, px));
+-  vec3 under = mix(vec3(.60, .47, .34), stone_tint * .82, .30) * (1. + .10 * snz(p, 5., px) + .12 * snz(p, 24., px) + grain);
+-  c = mix(mix(rock, under, min(w.w, 1.)), lime, max(w.w - 1., 0.));
+-  return mix(c, dust * .95, clamp(low, 0., 1.) * .28);
++  float size = max(stone_size, 1.);
++  float w = gk == 12 ? 1. : 0.;
++  if (gk == 11) w = low;
++  else if (gk == 10) w = smoothstep(.05, .75, gNoise(p * .21 + 13.) + stone_peel * .9 - .62) * .62;    // grandes plaques tombees, rares
++  Matter lime, rock;
++  if (w < 1.) lime = rmTile(p, 5., 3.);
++  if (w > 0.) rock = rmTile(p, 3.6 * size, 4.);
++  vec3 body = vec3(0.), run_ = vec3(1.);
++  float run = gNoise(vec2(p.x * 1.6, p.y * .13) + 19.) * .6 + gNoise(vec2(p.x * 4.7, p.y * .3) + 3.) * .4;
++  if (w > 0. && w < 1.) { float t = w * 1.5 - .25 + (rock.height - lime.height) * .55; w = smoothstep(-.03, .03 + px, t - .5); }        // l'enduit s'arrete au bord des pierres
++  vec3 lc = vec3(0.), rc = vec3(0.);
++  if (w < 1.) { lc = stone_tint * lime.color * (1. + .12 * broad) * mix(vec3(1.), vec3(.80, .74, .66), smoothstep(.10, .60, run) * .50) * mix(.62, 1.07, smoothstep(.2, .95, lime.hole)); }
++  if (w > 0.) { rc = (gk == 12 ? stone_tint * vec3(.700, .585, .440) : vec3(.690, .575, .430)) * rock.color * (1. + .10 * broad) * mix(.38, 1.14, smoothstep(.2, .95, rock.hole));
++    rc *= mix(vec3(1.), vec3(.78, .71, .66), smoothstep(.10, .60, gNoise(vec2(p.x * .7, p.y * .09) + 19.)) * .5); }
++  if (w <= 0.) { c = lc; slope = lime.slope * .75; } else if (w >= 1.) { c = rc; slope = rock.slope * .8; } else { c = mix(lc, rc, w); slope = mix(lime.slope * .75, rock.slope * .8, w); }
++  rmClose(p, px, c, slope);
++  return mix(c, vec3(.82, .66, .45), clamp(low, 0., 1.) * .16);
+ }
+ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   gk = sand_ground;
+@@ -140,13 +50,13 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   float low = 0.; st_xz = P.xz;
+   if (gk == 11) low = smoothstep(.32, .72, fract(v));
+   if (gk == 14) low = max(1. - smoothstep(.02, .14, fract(v)), smoothstep(.86, .98, fract(v)));
+-  vec3 a = abs(n0); vec3 c; vec2 s; vec3 g;
+-  if (a.y > .72 || gk == 13 && a.y > .45) { c = stonePlane(P.xz, px, 0., s); g = vec3(s.x, 0., s.y); }
++  vec3 a = abs(n0); vec3 c; vec2 s; vec3 g, ex = dFdx(eye_rel), ey = dFdy(eye_rel);
++  if (a.y > .72 || gk == 13 && a.y > .45) { rm_dx = ex.xz; rm_dy = ey.xz; c = stonePlane(P.xz, px, 0., s); g = vec3(s.x, 0., s.y); }
+   else {
+     // deux projections (face a x, face a z), melangees seulement dans l'angle
+     float w = smoothstep(.40, .60, a.x * a.x / (a.x * a.x + a.z * a.z)); c = vec3(0.); g = vec3(0.);
+-    if (w > 0.) { c += w * stonePlane(P.zy, px, low, s); g += w * vec3(0., s.y, s.x); }
+-    if (w < 1.) { c += (1. - w) * stonePlane(P.xy + vec2(37., 0.), px, low, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++    if (w > 0.) { rm_dx = ex.zy; rm_dy = ey.zy; c += w * stonePlane(P.zy, px, low, s); g += w * vec3(0., s.y, s.x); }
++    if (w < 1.) { rm_dx = ex.xy; rm_dy = ey.xy; c += (1. - w) * stonePlane(P.xy + vec2(37., 0.), px, low, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+   vec3 n = normalize(n0 - (g - n0 * dot(g, n0)));
+   vec3 L = normalize(weather_sun_dir); vec2 hd = normalize(L.xz + 1e-4);
+@@ -174,7 +84,7 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+ }
+ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up) {      // roche qui affleure au bord d'une terrasse
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel))); vec2 s;
+-  gk = 13; st_xz = P.xz; vec3 c = stonePlane(P.xz + 60., px, 0., s) * vec3(1.02, .86, .72);
++  gk = 13; st_xz = P.xz; rm_dx = dFdx(eye_rel).xz; rm_dy = dFdy(eye_rel).xz; vec3 c = stonePlane(P.xz + 60., px, 0., s) * vec3(1.02, .86, .72);
+   return sandLit(c, s, up, gl);
+ }
+ 
+@@ -191,27 +101,20 @@ vec2 metalPlates(vec2 p, float px) {
+   float rv = 1. - smoothstep(.010, .022 + px * .5, length(r));
+   return vec2(rv * .009 - groove * .006, groove) * k;
+ }
+-float metalHeight(vec2 p, float px, out float rust, out float edge) {
+-  float m = gNoise(p * .55 + 4.) * .50 + gNoise(p * 1.7 + 11.) * .32 + snz(p, 5.3, px) * .22 + snz(p, 14., px) * .13 + snz(p, 37., px) * .06;
+-  float th = mix(.62, .10, metal_rust);
+-  rust = smoothstep(th - .015 - px, th + .015 + px, m); edge = smoothstep(th - .16, th, m) * (1. - rust);
+-  vec2 pl = metalPlates(p, px); edge = max(edge, pl.y * .8);
+-  float dent = pl.x + gNoise(p * 1.3 + 21.) * .010 + snz(p, 3.7, px) * .0035;
+-  return dent + (1. - rust) * .0022 + rust * (snz(p, 19., px) * .0016 + snz(p, 45., px) * .0009);
+-}
++float metalDent(vec2 p, float px) { return metalPlates(p, px).x + gNoise(p * 1.3 + 21.) * .010; }
+ vec3 metalPlane(vec2 p, float px, vec3 paint, out vec2 slope, out float rust) {
+-  float r1, e1, edge, e = max(.006, px * .8), h = metalHeight(p, px, rust, edge), relief = 1. - smoothstep(.04, .20, px);
+-  slope = vec2(0.);
+-  if (relief > 0.) slope = clamp(vec2(metalHeight(p + vec2(e, 0.), px, r1, e1) - h, metalHeight(p + vec2(0., e), px, r1, e1) - h) / e, -.8, .8) * relief;
+-  float broad = gNoise(p * .4 + 2.);
+-  vec3 c = paint * (1. + .12 * broad + .05 * snz(p, 6., px) + .04 * snz(p, 60., px));
+-  float run = smoothstep(.15, .75, gNoise(vec2(p.x * 3.1, p.y * .35) + 7.) * .6 + snz(vec2(p.x, p.y * .08), 9., px) * .4);   // coulures
+-  c = mix(c, vec3(.42, .24, .14), run * .34 * (.4 + metal_rust));
+-  c = mix(c, vec3(.45, .27, .17), edge * .55);
+-  float scr = smoothstep(.55, .75, snz(vec2(p.x * .22 + p.y * .9, p.y * .22 - p.x * .9) * vec2(1., .12), 26., px));
+-  c = mix(c, c * 1.45 + .05, scr * .35 * (1. - rust));
+-  vec3 ox = mix(vec3(.30, .145, .085), vec3(.56, .29, .14), smoothstep(-.5, .6, snz(p, 7., px) * .6 + snz(p, 23., px) * .5 + broad * .4));
+-  return mix(c, ox, rust);
++  Matter m = rmTile(p, 3., 6.);                    // rayures, coups, ecailles et rouille de la vraie matiere
++  float e = max(.006, px * .8), h = metalDent(p, px), relief = 1. - smoothstep(.04, .20, px), broad = gNoise(p * .4 + 2.), tone = rmLuma(m.color);
++  slope = m.slope * 1.3;
++  if (relief > 0.) slope += clamp(vec2(metalDent(p + vec2(e, 0.), px) - h, metalDent(p + vec2(0., e), px) - h) / e, -.8, .8) * relief;
++  float warm = m.color.r / max(m.color.b, .05) - 1., th = mix(1.05, .28, metal_rust), where = gNoise(p * .55 + 4.) * .55 + gNoise(p * 1.7 + 11.) * .30;
++  rust = smoothstep(th - .12, th + .22, warm * .85 + where * .75 + (.5 - m.height) * .35);
++  vec3 c = paint * (1. + .12 * broad) * mix(vec3(tone), m.color, .45);
++  float run = smoothstep(.15, .75, gNoise(vec2(p.x * 3.1, p.y * .35) + 7.) * .6 + gNoise(vec2(p.x * 9., p.y * .7) + 2.) * .4);   // coulures
++  c = mix(c, vec3(.42, .24, .14) * tone, run * .30 * (.4 + metal_rust));
++  c = mix(c, vec3(.36, .22, .14), metalPlates(p, px).y * .55);
++  vec3 ox = mix(vec3(.30, .150, .090), vec3(.55, .30, .155), smoothstep(.55, 1.5, tone + broad * .3)) * mix(.75, 1.15, m.height);
++  return mix(c, ox, rust * .92) * mix(.60, 1.06, smoothstep(.45, .85, m.hole));
+ }
+ float woodHeight(vec2 p, float px, out float crack) {      // p.x : en travers, p.y : dans le fil
+   float w = p.x + gNoise(p * vec2(1.6, .55)) * .045;
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index b2589d7d..acabd75d 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1027,6 +1027,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
+ #include "sand_matter.glsl"
+ #include "sand_city.glsl"
++#include "rock_matter.glsl"
+ #include "stone_city.glsl"
+ #include "rock_desert.glsl"
+ #include "rock_world.glsl"
+-- 
+2.54.0.windows.1
+

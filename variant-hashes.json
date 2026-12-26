@@ -353,11 +353,13 @@
     "game/graphics/opengl_renderer/shaders/world_run.vert": "0b3a311652f6bb0cd0021c0585387d505dab703d3f0361de18dac90a01be054f",
     "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f",
     "custom_assets/jak3/sable/matiere.rgba": "ba07643cd61c249ed8bef2aaeafd73e1c976e21047f0c0d382b7177c3f021c6f",
-    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e"
+    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e",
+    "custom_assets/jak3/roche/matiere.rgba": "1bd6e911deba4860d6de5227093e28ccfc7bc6de9a361a5c75c6442e20598abd",
+    "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "ce7bcd64b1d8086072d074f87785aa02cb8b4013094d477a62f56ab2b79afe66"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "494f63338f7c89b08e3c007273d8f42c2a46260702f5ca229a29e62e167a5fc3",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "03c38117c09a1a9115e8ec6cf0338d23a55ff2d7bcd9529a73b4d88084640a56",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "3385ce0c033814bacfe86ee2a2555d3134ea25784d18d31202ca5cbf03bdf050",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
     "game/graphics/opengl_renderer/shaders/tie_wind.frag": "a4eb11239678e214610efcd045fc9e3d05dc2a2fe8d4780dd9b2a7ede75848a0",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "31735afb3aeca932aa346689031e3461f075c47df98a70283a59db64ba057609",
@@ -385,7 +387,7 @@
     "game/graphics/opengl_renderer/shaders/fire_embers.vert": "503e270a77de4af9c6f04f4ea6d95d9787ea3bb8c2d587dd91d61ea71220f445",
     "game/graphics/opengl_renderer/shaders/fire_embers.frag": "26413440dfffc4d7623c7cca911d8cb92947e3bd6a6f63550230f809b526c047",
     "game/graphics/opengl_renderer/shaders/shrub.vert": "69359db2ca2e4c4ea41c991de2d4126ca5e0289de57482f917a4aa403c673d71",
-    "game/graphics/opengl_renderer/shaders/shrub.frag": "97a6face3a387909b8a87a91c8dbcf0f9798a052beeb0d5da7199b575e7be782",
+    "game/graphics/opengl_renderer/shaders/shrub.frag": "dd576e56368a607b822ca9e50f03e740c49d5080e9d9e0cc8e106c2af4dd15e6",
     "game/graphics/opengl_renderer/shaders/ocean_common.frag": "ca7daf116835a7d6d672e4b855061e6b9dd43a304ab501a4835278d692afc6a6",
     "game/graphics/opengl_renderer/shaders/direct_basic_textured.frag": "65b9bd704200df99ea4b652754555f54e26a710dd6da3f273c8d7aa47811f4ae",
     "game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert": "65e929aaa6ade8fa935ca93fb8f51508e8ae11f357cd3a008dabb8e24c9bb1f4",
@@ -658,12 +660,12 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "95f7aa1a5a66a86d57f12e5ba66468d6dddf33297412b30d67826ca0688f7916",
     "game/graphics/opengl_renderer/shaders/sand_trail.vert": "5f510bb680f8d352a5966109303750ddcda4a62054f1ae47ee761de52895ddfd",
     "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fe5d8f6fbe3394d49fd04e8f3601dab3ca2c33e50b4da82d327307b2ceb5bc0f",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "8726c6715d2eeaacec4789be8dcfbd2ec8b76fb89c17a2615bbb6a980ed8f4f5",
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "5f3d076ba8f646084da2cc4c534bac56f2e6ed35b0873dd414222df29fa4b566",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
     "game/graphics/opengl_renderer/shaders/ground_city.glsl": "3f6e76c68d4911fab19b56551007beda6f35b2d4143827e1c7b93a08334226c5",
-    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "9ca81652521089c6dbd45bb54a51a8fd142b63de2df5b91b130a17428213df72",
+    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "857838e3d4156e5fa120d09759b40c759dbda895341083a78425348e4998cf5c",
     "game/graphics/opengl_renderer/shaders/vehicle.glsl": "c93ac9386d5a127c96502f091519415d8119324b3d2651489208f84ee9bcbce1",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.frag": "3c4fa61f5703db07dce5dbe487b46c62324afe36ae24c4ec5e29322bc68e5fd2",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.vert": "53407704d224c5d1809aaac63da569b46da47bb3e88243fb6039bf19bfd026f2",
@@ -709,7 +711,9 @@
     "game/graphics/opengl_renderer/shaders/world_run.frag": "1e3437ccc228e322d341ea56aa12963427318834659852a07e414e840bb5d5fd",
     "game/graphics/opengl_renderer/shaders/world_run.vert": "659ed5f25702c163401d89877eb06e2a392d210d45162dec88a274c8509bfe03",
     "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e",
-    "custom_assets/jak3/sable/matiere.rgba": "893fb56c5d8b527a76e40dcb20d3503d1b4812978e1cc441ce84401e401c8c54"
+    "custom_assets/jak3/sable/matiere.rgba": "893fb56c5d8b527a76e40dcb20d3503d1b4812978e1cc441ce84401e401c8c54",
+    "custom_assets/jak3/roche/matiere.rgba": "41bd3b7ade6dc3ffd5767a52eca22f760dbc27e86e2be9e996fa294156997391",
+    "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "54f816d83130bf00521d14fd3af6c0870447ba790f08c394ea3758867c6235e8"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -1065,6 +1069,8 @@
     "game/graphics/opengl_renderer/shaders/world_run.vert": "0b3a311652f6bb0cd0021c0585387d505dab703d3f0361de18dac90a01be054f",
     "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f",
     "custom_assets/jak3/sable/matiere.rgba": "ba07643cd61c249ed8bef2aaeafd73e1c976e21047f0c0d382b7177c3f021c6f",
-    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e"
+    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e",
+    "custom_assets/jak3/roche/matiere.rgba": "1bd6e911deba4860d6de5227093e28ccfc7bc6de9a361a5c75c6442e20598abd",
+    "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "ce7bcd64b1d8086072d074f87785aa02cb8b4013094d477a62f56ab2b79afe66"
   }
 }
