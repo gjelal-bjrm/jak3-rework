@@ -781,3 +781,11 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Lumière des feux** (`modern_fire_light.frag`) : elle respire doucement (±8 %) au lieu de vaciller vite (±24 %).
 - **Dalles au sol** : flancs moins étirés. **Regardé** : ville 14 h et 21 h, arène 21 h. Reste : fumées sombres devant la falaise, bords des dalles.
 - Correctifs moteur : 0089, 0090.
+
+## 51. Marché de Spargus : palmiers et fumées des cheminées (26/12/2026)
+
+- **Palmiers** (`plants-v4/palmiers.py`) : 27 palmes par arbre au lieu de 7, chacune avec 80 folioles pliées, et une jupe de palmes sèches. Le vent du jeu les anime toujours (exemplaires `tie_wind` conservés, doublons retirés). `build.py` transmet maintenant l'empreinte du fichier de départ, exigée pour les plantes au vent.
+- **Fumées** : les taches bleu-noir devant la falaise étaient la fumée des cheminées (`topglow`, teinte bleue). C'est une fumée grise et douce, plus sombre la nuit (`sprite3_3d.frag`, `chimney_smoke`).
+- **Outils** : `REMASTER_SPRITES=1` liste les petites images du jeu (particules) à l'écran ; `installer_moteur.py` prévient quand un shader modifié n'est pas inscrit (il restait alors l'ancien en jeu, sans message).
+- **Regardé** : marché 11 h et 21 h. Coût : 6,5 ms par image. Reste : rochers en planches à arêtes vives, étals.
+- Correctif moteur : 0091.

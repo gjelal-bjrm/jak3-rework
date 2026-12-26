@@ -357,5 +357,6 @@
   "game/graphics/opengl_renderer/shaders/room_clip.glsl",
   "custom_assets/jak3/feu/flammes.rgba",
   "custom_assets/jak3/palais/motifs.rgba",
-  "game/graphics/opengl_renderer/shaders/palace_room.glsl"
+  "game/graphics/opengl_renderer/shaders/palace_room.glsl",
+  "game/graphics/opengl_renderer/shaders/sprite3_3d.frag"
 ]

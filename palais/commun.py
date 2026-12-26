@@ -5,7 +5,7 @@ R = Path(__file__).resolve().parents[1]; G = R / 'palais/geo'; G.mkdir(exist_ok=
 BRIDGE = R / 'engine-build/bin/Release/palace_mesh_bridge.exe'
 SRC = (R / '../../active/jak3/data/out/jak3/fr3/waspala.fr3').resolve()
 def exporte(noms, types=('tfrag', 'tie', 'shrub'), pal=True, src=SRC):
-    b = src.read_bytes(); s = {'level': 'waspala', 'with_palettes': pal, 'source_fr3': {'path': str(src), 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}, 'materials': noms, 'tree_types': list(types)}
+    b = src.read_bytes(); s = {'level': src.name.split('-')[0].split('.')[0], 'with_palettes': pal, 'source_fr3': {'path': str(src), 'sha256': hashlib.sha256(b).hexdigest(), 'bytes': len(b)}, 'materials': noms, 'tree_types': list(types)}
     k = hashlib.md5(json.dumps(s).encode()).hexdigest()[:8]; c = G / f'cache-{k}.pkl'
     if c.exists(): return pickle.load(open(c, 'rb'))
     p = G / f'sel-{k}.json'; e = G / f'exp-{k}.json'; p.write_text(json.dumps(s))

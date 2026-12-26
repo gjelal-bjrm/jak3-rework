@@ -146,6 +146,8 @@ def geometry_stage(level, spec, base):
         if part.get('drop'): patch.setdefault('drop', []).extend(part['drop'])
         for t in part.get('new_textures', []):             # textures neuves (ex. folioles des palmiers)
             if all(x['name'] != t['name'] for x in patch.setdefault('new_textures', [])): patch['new_textures'].append(t)
+        if part.get('source_fr3'):                          # plantes au vent : l'outil exige l'empreinte du fichier dont vient la geometrie
+            assert part['source_fr3']['sha256'] == sha(base), ('le fichier de depart a change', level, p); patch['source_fr3'] = part['source_fr3']
         del part
     file = HERE / 'patches' / f'{level}-geo.json'; file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(patch, separators=(',', ':'))); del patch

@@ -1,0 +1,114 @@
+From 8c278bcfa8df5131a7c79f992e11e1451cf316da Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:13:11 +0100
+Subject: [PATCH] Market palms wind normals, soft chimney smoke, sprite listing
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../background/PalaceMaterials.h              |  4 ++--
+ .../opengl_renderer/shaders/sprite3_3d.frag   | 17 +++++++++++++
+ .../opengl_renderer/sprite/Sprite3.cpp        | 24 +++++++++++++++++++
+ 3 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index c0183907..1206d916 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -248,7 +248,7 @@ class PalaceMaterials {
+     const bool palm=kind && (m_names[texture]=="waspala-palmplant-leaf-02" || m_names[texture]=="waspala-shrub-plant" || m_names[texture]=="for-shrub-moss");
+     const bool market_shrub=texture>=0 && size_t(texture)<m_names.size() &&
+ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le desert
+-    const bool market_wind=kind && m_names[texture]=="market-palm-leaf-v1";
++    const bool market_wind=kind && (m_names[texture]=="market-palm-leaf-v1" || m_names[texture].rfind("city-palm-",0)==0);
+     glUniform1i(glGetUniformLocation(program,"market_wind_material"),market_wind);
+     glUniform1i(glGetUniformLocation(program,"palace_foliage"),market_shrub?2:(palm?1:0));
+     if(palm || market_shrub)glUniform1f(glGetUniformLocation(program,"palace_time"),LiquidSnapshot::seconds());
+@@ -387,7 +387,7 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+   static int classify_market(const std::string& name) {
+     if (name=="market-support-wood-v1" || name=="market-palm-trunk-v1") return 2;
+     if (name=="market-support-metal-v1") return 3;
+-    if (name=="market-palm-leaf-v1" || name=="market-shrub-orange-v1" ||
++    if (name=="market-palm-leaf-v1" || name.rfind("city-palm-",0)==0 || name=="market-shrub-orange-v1" ||
+         name=="city-cactus-green-v2" || name.rfind("city-cactus-",0)==0 || name=="city-grass-blade-v3") return 5;
+     if (name=="wascity-ocean-shore-rocks" ||
+         name=="wascity-ground2ocean-shore-rocks" ||
+diff --git a/game/graphics/opengl_renderer/shaders/sprite3_3d.frag b/game/graphics/opengl_renderer/shaders/sprite3_3d.frag
+index 4164bc1f..a7c31d95 100644
+--- a/game/graphics/opengl_renderer/shaders/sprite3_3d.frag
++++ b/game/graphics/opengl_renderer/shaders/sprite3_3d.frag
+@@ -10,12 +10,29 @@ uniform sampler2D tex_T0;
+ uniform float alpha_min;
+ uniform float alpha_max;
+ 
++uniform int chimney_smoke;
++uniform float smoke_day;
++
++float smokeHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
++float smokeNoise(vec2 p) {
++  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
++  return mix(mix(smokeHash(i), smokeHash(i + vec2(1, 0)), f.x), mix(smokeHash(i + vec2(0, 1)), smokeHash(i + vec2(1, 1)), f.x), f.y);
++}
++
+ void main() {
+   vec4 T0 = texture(tex_T0, tex_coord.xy);
+   if (tex_info.y == 0) {
+     T0.w = 1.0;
+   }
+   color = fragment_color * T0;
++  if (chimney_smoke == 1 && fragment_color.b > fragment_color.r * 1.2) {     // bleu natif : reserve aux cheminees
++    // Volute douce : bord fondu, creux et bosses a plusieurs echelles.
++    vec2 q = tex_coord.xy * 2.0 - 1.0; float r = length(q);
++    float n = smokeNoise(q * 2.3 + 7.1) * .5 + smokeNoise(q * 4.9 + 3.7) * .3 + smokeNoise(q * 10.3 + 1.9) * .2;
++    float body = smoothstep(1.0, .12, r + (n - .5) * .75);
++    vec3 smoke = mix(vec3(.115, .13, .18), vec3(.60, .60, .61), smoke_day) * (.80 + .40 * n);
++    color = vec4(smoke, fragment_color.a * body * .55);
++  }
+ 
+   if (color.a < alpha_min || color.a > alpha_max) {
+     discard;
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3.cpp b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+index 71b0998e..de370dba 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+@@ -746,6 +746,15 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+                  v0.xyz_sx.w() / 4096.f, v0.rgba.w(), v0.info[3]);
+       }
+     }
++    // REMASTER_SPRITES=1 : liste periodique des sprites (texture, nombre, position, taille, couleur, melange).
++    static const bool list_sprites = std::getenv("REMASTER_SPRITES") != nullptr;
++    if (list_sprites && render_state->frame_idx % 240 == 0 && !bucket->ids.empty()) {
++      for (u32 i = 0; i < bucket->ids.size() && i < 5 * 12; i += 5) {
++        const auto& v = m_vertices_3d[bucket->ids[i]];
++        lg::info("SPRITE {} n {} ({:.0f} {:.0f} {:.0f}) taille {:.1f} rgba {:.2f} {:.2f} {:.2f} {:.2f} mode {:x}", render_state->texture_pool->get_debug_texture_name_from_tbp(tbp),
++                 bucket->ids.size() / 5, v.xyz_sx.x() / 4096.f, v.xyz_sx.y() / 4096.f, v.xyz_sx.z() / 4096.f, v.xyz_sx.w() / 4096.f, v.rgba.x(), v.rgba.y(), v.rgba.z(), v.rgba.w(), mode.as_int());
++      }
++    }
+     std::optional<u64> tex;
+     tex = render_state->texture_pool->lookup(tbp);
+ 
+@@ -771,6 +780,21 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+                 10.f);
+     glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::SPRITE3].id(), "tex_T0"), 0);
+ 
++    // Cheminees de Spargus : la fumee native vire au noir ; elle devient une fumee grise et douce, eclairee selon l'heure.
++    bool chimney_smoke = false;
++    if (render_state->version == GameVersion::Jak3 && render_state->has_pc_data && SandDrift::in_city(render_state)) {
++      const auto smoke_name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
++      chimney_smoke = smoke_name.find("topglow") != std::string::npos;
++    }
++    {
++      const auto sprite_program = render_state->shaders[ShaderId::SPRITE3].id();
++      glUniform1i(glGetUniformLocation(sprite_program, "chimney_smoke"), chimney_smoke ? 1 : 0);
++      if (chimney_smoke) {
++        std::lock_guard<std::mutex> guard(WeatherLook::mutex);
++        glUniform1f(glGetUniformLocation(sprite_program, "smoke_day"), WeatherLook::day);
++      }
++    }
++
+     // Preserve the exact native path for every rejected source, including both
+     // alpha passes. No index buffer rewrite can disturb neighbouring buckets.
+     const auto draw_native_runs = [&]() {
+-- 
+2.54.0.windows.1
+

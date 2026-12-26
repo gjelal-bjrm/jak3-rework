@@ -11,6 +11,8 @@ src, dst = ROOT / 'engine-src' / S, ROOT / 'data' / S
 ref = ROOT / 'variants/remaster' / S     # data/ contient la derniere variante lancee (parfois l'original) : ne pas s'y fier
 names = [f.name for f in src.iterdir() if f.is_file() and not ((ref / f.name).exists() and filecmp.cmp(f, ref / f.name, shallow=False))]
 listed = (ROOT / 'variant-files.json').read_text(encoding='utf-8')
+oublies = [n for n in names if f'{S}/{n}' not in listed and (not (dst / n).exists() or (src / n).read_text(encoding='utf-8').split() != (dst / n).read_text(encoding='utf-8').split())]
+if oublies: print('ATTENTION, shaders modifies mais pas inscrits (copier dans data/ puis sync_variant.py) :', ', '.join(oublies))
 names = [n for n in names if f'{S}/{n}' in listed]
 for n in names: shutil.copy2(src / n, dst / n)          # tout copier d'abord : la synchronisation verifie l'ensemble
 if names: subprocess.run([sys.executable, 'sync_variant.py', *(f'{S}/{n}' for n in names)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)

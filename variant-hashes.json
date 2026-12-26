@@ -358,7 +358,8 @@
     "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "ce7bcd64b1d8086072d074f87785aa02cb8b4013094d477a62f56ab2b79afe66",
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e66d2085a9d0ef7db44d4e499dd1276fa00469ddbccad77ab71c740fbaad453",
-    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034"
+    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034",
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "eb019a86a76c8b8ea1f023f9b9ad7add9c0378c4802b759298d465c34e39d7f5",
@@ -404,7 +405,7 @@
     "game/graphics/opengl_renderer/shaders/market_fruit.vert": "dffcdea3c571b8a9dca6ddb6f59e4a934ac3668d9b30126c7c10ab9d38babc7e",
     "game/graphics/opengl_renderer/shaders/market_fruit.frag": "850b5a110927c1cfbfac75e491c693a46e2233182f56b7ee84060a858f53671c",
     "out/jak3/fr3/wascitya.fr3": "b4d86142790283243cac1b52de834ec5dd49fce5d0f1c4b097486e8dbc340118",
-    "out/jak3/fr3/wascityb.fr3": "0eb37b5b3cff6743583d85efb043a3d18bea509a9ee581ab10ccc4bc82b7d9ed",
+    "out/jak3/fr3/wascityb.fr3": "72ac8ded2b05689307cdc3036bc3d6109b1d8639d03705d22c5e47be3aa198a5",
     "out/jak3/iso/WWD.DGO": "d2e971d913d4f165b37b8f2838493d5f7dff6c1ea39c552ed8874e3b2c83ec60",
     "out/jak3/fr3/waswide.fr3": "6c338b93adb0ea419dc4991bdefc5cf5f7c395824f295f14ff8860ee3b07a4a4",
     "game/graphics/opengl_renderer/shaders/spargus_clouds.vert": "2251b30b504235511d135f15da95733d460c82ff38934611e113112f6b801564",
@@ -719,7 +720,8 @@
     "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "54f816d83130bf00521d14fd3af6c0870447ba790f08c394ea3758867c6235e8",
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e1f535f3eb8ea30479d4099ef6d7c8edad68228302123b1ee8ad4e13c860273",
-    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "84cbe764a3d393c3a4015456accd8704b40e591aebb441bef31b4798e21302e0"
+    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "84cbe764a3d393c3a4015456accd8704b40e591aebb441bef31b4798e21302e0",
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94b1061c2382547297f903ef970858e77302da507939b916d06c11cd0b2f72d1"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -1080,6 +1082,7 @@
     "game/graphics/opengl_renderer/shaders/rock_matter.glsl": "ce7bcd64b1d8086072d074f87785aa02cb8b4013094d477a62f56ab2b79afe66",
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e66d2085a9d0ef7db44d4e499dd1276fa00469ddbccad77ab71c740fbaad453",
-    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034"
+    "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034",
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504"
   }
 }
