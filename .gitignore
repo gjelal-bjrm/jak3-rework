@@ -183,3 +183,5 @@ fontaines/geo/
 fontaines/*.rgba
 jardins/geo/
 jardins/*.rgba
+
+sable/*.rgba

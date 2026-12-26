@@ -351,11 +351,13 @@
     "game/graphics/opengl_renderer/shaders/world_fall.frag": "d076fd2bdfcea794fc402436f7d06e7bcaa31c6a8051df50d765bed18f595f22",
     "game/graphics/opengl_renderer/shaders/foam_cells.glsl": "89f225be3ab17dc4d64259d393e7a773e8ee8cb858b07d2f81bbef7557016a76",
     "game/graphics/opengl_renderer/shaders/world_run.vert": "0b3a311652f6bb0cd0021c0585387d505dab703d3f0361de18dac90a01be054f",
-    "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f"
+    "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f",
+    "custom_assets/jak3/sable/matiere.rgba": "ba07643cd61c249ed8bef2aaeafd73e1c976e21047f0c0d382b7177c3f021c6f",
+    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "494f63338f7c89b08e3c007273d8f42c2a46260702f5ca229a29e62e167a5fc3",
-    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "ab2b2205c9b1cb44d0a66f7f24240f6a9744ba7d425a3a296341dc8674c02ffc",
+    "game/graphics/opengl_renderer/shaders/tfrag3.frag": "03c38117c09a1a9115e8ec6cf0338d23a55ff2d7bcd9529a73b4d88084640a56",
     "game/graphics/opengl_renderer/shaders/tie_wind.vert": "d0014420a8c797d402b68c6c6a7d679b6ac5fc1b30efac638fa5fd5446b12772",
     "game/graphics/opengl_renderer/shaders/tie_wind.frag": "a4eb11239678e214610efcd045fc9e3d05dc2a2fe8d4780dd9b2a7ede75848a0",
     "game/graphics/opengl_renderer/shaders/etie_base.vert": "31735afb3aeca932aa346689031e3461f075c47df98a70283a59db64ba057609",
@@ -469,9 +471,9 @@
     "game/graphics/opengl_renderer/shaders/sand_drift.frag": "52342579a859023ee5be7dc5e6ed637321676010bc7d09cb0c285d548193d3dd",
     "custom_assets/jak3/city-dust/dirtpuff01-hd.rgba": "c0ae51dfa302f30048bcbca9c8c26b0bc9126ce016378c3ddb0e3ee66bb7b5c3",
     "game/graphics/opengl_renderer/shaders/modern_sky.vert": "2cccc21cf925a9509348e7beb532c3aa2c19130bf9303f79a9e2bfe143c38b30",
-    "game/graphics/opengl_renderer/shaders/modern_sky.frag": "b5c71f1bfa34de07cb031e198daeb197d52c55156670bd3741041601d69d6cc5",
+    "game/graphics/opengl_renderer/shaders/modern_sky.frag": "ec1494fcf8dd0f4c851a037ac98b1957c023003da607e258ead36637c991c36f",
     "game/graphics/opengl_renderer/shaders/modern_clouds.vert": "96bb93d037c1ae704974140e27d39a6c9dff877224c8c4bb65c6956d25c4d3ad",
-    "game/graphics/opengl_renderer/shaders/modern_clouds.frag": "53c7092dd444107ce7fa72171f46eb277e75afd2e4924eba5f79a0b35ce7c661",
+    "game/graphics/opengl_renderer/shaders/modern_clouds.frag": "a44192e199fb559fc931ab41cd049c19fb79e843ea9fd853c9972f399e0d2275",
     "game/graphics/opengl_renderer/shaders/modern_weather_fog.vert": "488f0780da18b1b28c4725e7f2566d10ca036e3fd1da0f2bfb94616469bfbb1c",
     "game/graphics/opengl_renderer/shaders/modern_weather_fog.frag": "7b2e6e09b3ef49ac1bb6f36f54ffbc5a33f5578f00b9d5fcab9e22a6ba2aa9a8",
     "game/graphics/opengl_renderer/shaders/modern_weather_particles.vert": "c3599b566100f4d480e259149bf0c6292c469e65b626039e3d53f47acdd3c761",
@@ -531,7 +533,7 @@
     "out/jak3/fr3/intpfall.fr3": "3a4ad5a048027c3f136d47868c5683ac0b3b6971295eda9bc5dea4b8bcdcc3ed",
     "out/jak3/fr3/forestb.fr3": "7eaffac532d20f8874a13192f02c547d5fbbb987b00e1dd8025798045d7589ab",
     "game/graphics/opengl_renderer/shaders/hfrag.vert": "e022e5c1357c87abf1ebff1b778f3e286c303e55e90eba63adcb3c3c2a28f54e",
-    "game/graphics/opengl_renderer/shaders/hfrag.frag": "b51137c16decaf72ed83053e5cd493f580a3bc5ac10329ee1be22fec42b43d68",
+    "game/graphics/opengl_renderer/shaders/hfrag.frag": "c8d0e66e5bd20cf2c8db67384b5a244eec57902d3e72e09ed2981088fe1b8046",
     "out/jak3/fr3/combn.fr3": "5d522b69f206d88b27a97e377535b40c5af4919f3c196699be5382f1964aafbd",
     "out/jak3/fr3/combx.fr3": "fa21311b5d6260c3ef230ad29c41e47a3d2de3c1d8da515778e6f149ca7bfcbe",
     "out/jak3/fr3/ctyslumb.fr3": "02bc9bfea4f584a0c06700dd6d70454c385baa880b5d5b01f79e84c789132554",
@@ -655,8 +657,8 @@
     "game/graphics/opengl_renderer/shaders/sand_trail.frag": "9e26c325702714de74a0c04a1150f64b5cd25a796d54c3592ff53e517e1519ae",
     "game/graphics/opengl_renderer/shaders/sand_trail.glsl": "95f7aa1a5a66a86d57f12e5ba66468d6dddf33297412b30d67826ca0688f7916",
     "game/graphics/opengl_renderer/shaders/sand_trail.vert": "5f510bb680f8d352a5966109303750ddcda4a62054f1ae47ee761de52895ddfd",
-    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "7136b6d8535d520795c6655b2d430b1d782e548444b723059a089123308bf676",
-    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "d3e56be3f53d03b0c02e90695a6cd2545fd54d46948409fbbff6c472e7c6a5df",
+    "game/graphics/opengl_renderer/shaders/sand_city.glsl": "fe5d8f6fbe3394d49fd04e8f3601dab3ca2c33e50b4da82d327307b2ceb5bc0f",
+    "game/graphics/opengl_renderer/shaders/stone_city.glsl": "8726c6715d2eeaacec4789be8dcfbd2ec8b76fb89c17a2615bbb6a980ed8f4f5",
     "game/graphics/opengl_renderer/shaders/lava_v2.glsl": "296f2cd22868b275983f42829121cbd818a89213c62b3a21bb5edbf18fb8c9c6",
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "f7e0d65575f03e3145b2dedd107945b7a6bbbb123dccee24039d206e15b607f4",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
@@ -705,7 +707,9 @@
     "game/graphics/opengl_renderer/shaders/world_fall.frag": "d3a2b5b4d2ffbb567c0835f028f62a8e5fb7f7153fc9249e4dd42deb54104e19",
     "game/graphics/opengl_renderer/shaders/world_fall.vert": "7fd63ee6a52599ba7f502bf5522d36959cbae0af852e8ba0e1e4f873df43a31a",
     "game/graphics/opengl_renderer/shaders/world_run.frag": "1e3437ccc228e322d341ea56aa12963427318834659852a07e414e840bb5d5fd",
-    "game/graphics/opengl_renderer/shaders/world_run.vert": "659ed5f25702c163401d89877eb06e2a392d210d45162dec88a274c8509bfe03"
+    "game/graphics/opengl_renderer/shaders/world_run.vert": "659ed5f25702c163401d89877eb06e2a392d210d45162dec88a274c8509bfe03",
+    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e",
+    "custom_assets/jak3/sable/matiere.rgba": "893fb56c5d8b527a76e40dcb20d3503d1b4812978e1cc441ce84401e401c8c54"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -1059,6 +1063,8 @@
     "game/graphics/opengl_renderer/shaders/world_fall.frag": "d076fd2bdfcea794fc402436f7d06e7bcaa31c6a8051df50d765bed18f595f22",
     "game/graphics/opengl_renderer/shaders/foam_cells.glsl": "89f225be3ab17dc4d64259d393e7a773e8ee8cb858b07d2f81bbef7557016a76",
     "game/graphics/opengl_renderer/shaders/world_run.vert": "0b3a311652f6bb0cd0021c0585387d505dab703d3f0361de18dac90a01be054f",
-    "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f"
+    "game/graphics/opengl_renderer/shaders/world_run.frag": "87da8ddba4eafd9987355a82110350256d3f647cfc526251446a31550bec5d7f",
+    "custom_assets/jak3/sable/matiere.rgba": "ba07643cd61c249ed8bef2aaeafd73e1c976e21047f0c0d382b7177c3f021c6f",
+    "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e"
   }
 }

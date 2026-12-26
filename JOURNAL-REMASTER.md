@@ -730,3 +730,14 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Bug du moteur corrigé** : `interp_time_of_day` oubliait les 3 dernières couleurs de chaque palette ; des objets ajoutés sortaient noirs.
 - Vu au passage, pour la revue générale : bords de roche en dents de scie près de la cascade du désert.
 - Correctif moteur : 0084.
+
+## 47. Sable refait, ciel de l'intro (26/12/2026)
+
+- **Nouvelle matière de sable** (`sable/matiere.py` → `data/custom_assets/jak3/sable/matiere.rgba`) : rides de vent simulées, sable tassé, grandes vagues
+  (3 couches). Lue par `sand_matter.glsl` dans le désert (`hfrag.frag`), la ville et la plage (`sand_city.glsl`). Le fichier se régénère avec le script, il n'est pas sur GitHub.
+- **Désert** : rides, vagues de 19 m et dunes de 260 m ; versants raides sans étirement ; plus de taches brunes (l'éclairage ne bascule plus dans l'ombre sur un détail) ;
+  la nuit, les rides se lisent sous la lune et le sable est accordé aux rochers.
+- **Intro** : horizon noyé dans la brume, plus de trait noir pointillé ; nuages éclairés par le ciel bleu.
+- **Coût** : 0,7 ms par image pour tout le sable du désert (les roches : 6,7 ms, prochain chantier).
+- **Regardé** : intro 14 h, desd 15 h, porte de Spargus 15 h, desb 22 h, plage 16 h. Pas regardé : les autres zones du désert avec ce sable.
+- Correctif moteur : 0085.

@@ -1,0 +1,434 @@
+From db992a412634abcee2d9240903fe1f50c692ec17 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 02:32:38 +0100
+Subject: [PATCH] Simulated sand material, desert ripples and waves, intro sky
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundState.h   |  23 ++++
+ game/graphics/opengl_renderer/ModernSky.h     |   1 +
+ .../opengl_renderer/background/Hfrag.cpp      |  13 +-
+ .../opengl_renderer/shaders/hfrag.frag        | 125 +++---------------
+ .../shaders/modern_clouds.frag                |   2 +
+ .../opengl_renderer/shaders/modern_sky.frag   |  16 ++-
+ .../opengl_renderer/shaders/sand_city.glsl    |  32 +----
+ .../opengl_renderer/shaders/sand_matter.glsl  |  15 +++
+ .../opengl_renderer/shaders/stone_city.glsl   |   2 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   2 +
+ 10 files changed, 86 insertions(+), 145 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/sand_matter.glsl
+
+diff --git a/game/graphics/opengl_renderer/GroundState.h b/game/graphics/opengl_renderer/GroundState.h
+index 73644f51..5ef8b8ff 100644
+--- a/game/graphics/opengl_renderer/GroundState.h
++++ b/game/graphics/opengl_renderer/GroundState.h
+@@ -1,6 +1,9 @@
+ #pragma once
+ #include <random>
+ #include <vector>
++#include <cstring>
++#include "common/log/log.h"
++#include "common/util/FileUtil.h"
+ #include "third-party/glad/include/glad/glad.h"
+ // Carte de hauteur du sable (GroundMap.h), donnee aux shaders du decor par PalaceMaterials::bind.
+ namespace GroundState {
+@@ -8,7 +11,27 @@ inline float place[4] = {};      // coin x, z (m) ; 1 / cote ; hauteur du haut d
+ inline bool valid = false;
+ inline GLuint desert_height = 0;  // hauteurs du sable du desert (Hfrag.cpp), 512 x 512 sommets tous les 8 m
+ }  // namespace GroundState
++// Matiere du sable (sable/matiere.py) : deux couches 2048 x 2048, unite 21. Commune a la ville et aux dunes.
++inline void sand_matter_bind(GLuint program) {
++  const GLint where = glGetUniformLocation(program, "sand_matter"); if (where < 0) return;
++  static GLuint texture = 0;
++  GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE21);
++  if (!texture) {
++    glGenTextures(1, &texture); glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
++    u32 size[2] = {1, 2}; std::vector<u8> bytes(16, 128);
++    try {
++      bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", "sable", "matiere.rgba"}));
++      std::memcpy(size, bytes.data(), 8); if (bytes.size() != 8 + size_t(size[0]) * size[0] * 4 * size[1]) throw std::runtime_error("taille");
++    } catch (const std::exception& e) { lg::error("Matiere du sable illisible : {}", e.what()); size[0] = 1; size[1] = 2; bytes.assign(16, 128); }
++    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, size[0], size[0], size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data() + 8); glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
++    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
++    glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE, 8.f);       // filtrage anisotrope : net aussi en vue rasante
++  } else glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
++  glActiveTexture(active); glUniform1i(where, 21);
++}
+ inline void ground_bind(GLuint program) {
++  sand_matter_bind(program);
+   static GLuint noise = 0;
+   GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE18);
+   if (!noise) {
+diff --git a/game/graphics/opengl_renderer/ModernSky.h b/game/graphics/opengl_renderer/ModernSky.h
+index ea0de58d..b49f0f76 100644
+--- a/game/graphics/opengl_renderer/ModernSky.h
++++ b/game/graphics/opengl_renderer/ModernSky.h
+@@ -106,6 +106,7 @@ class ModernSky {
+       glUniform1f(glGetUniformLocation(id, "cloud_history_valid"), m_history_valid ? 1.f : 0.f);
+       glUniform1f(glGetUniformLocation(id, "sky_coverage"), coverage);
+       glUniform1f(glGetUniformLocation(id, "cloud_type"), type);
++      glUniform1f(glGetUniformLocation(id, "sky_intro"), ModernOcean::level_loaded(state, "wasintro") ? 1.f : 0.f);
+       glUniform1f(glGetUniformLocation(id, "cloud_density"), wx.density);
+       glUniform1f(glGetUniformLocation(id, "cloud_darkness"), wx.darkness);
+       glUniform2f(glGetUniformLocation(id, "cloud_wind"), wind_x, wind_z);
+diff --git a/game/graphics/opengl_renderer/background/Hfrag.cpp b/game/graphics/opengl_renderer/background/Hfrag.cpp
+index 0efe7497..65bb75d9 100644
+--- a/game/graphics/opengl_renderer/background/Hfrag.cpp
++++ b/game/graphics/opengl_renderer/background/Hfrag.cpp
+@@ -562,18 +562,7 @@ void Hfrag::render_hfrag_level(Hfrag::HfragLevel* lev,
+       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+       glActiveTexture(GL_TEXTURE0);
+     }
+-    // sable HD (texture ajoutee au niveau du desert) : unite 4, repetee, avec niveaux de mip
+-    glUniform1i(glGetUniformLocation(program, "sand_hd"), 4);
+-    glUniform1i(glGetUniformLocation(program, "sand_hd_on"), lev->sand_hd_texture ? 1 : 0);
+-    if (lev->sand_hd_texture) {
+-      glActiveTexture(GL_TEXTURE4);
+-      glBindTexture(GL_TEXTURE_2D, lev->sand_hd_texture);
+-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-      glActiveTexture(GL_TEXTURE0);
+-    }
++    sand_matter_bind(program);     // matiere simulee, la meme que dans la ville
+   }
+   setup_opengl_from_draw_mode(lev->hfrag->draw_mode, GL_TEXTURE0, false);
+ 
+diff --git a/game/graphics/opengl_renderer/shaders/hfrag.frag b/game/graphics/opengl_renderer/shaders/hfrag.frag
+index a45d020c..876f9ddb 100644
+--- a/game/graphics/opengl_renderer/shaders/hfrag.frag
++++ b/game/graphics/opengl_renderer/shaders/hfrag.frag
+@@ -117,69 +117,18 @@ vec3 duneNormalWide(vec2 q) {
+ 
+ // ---------------------------------------------------------------- rides de vent
+ const vec2 WIND = vec2(.83, .56);
+-// hauteur des rides (m) pour une longueur d'onde donnee : trains de rides courbes, profil dissymetrique (pente douce
+-// au vent, front raide sous le vent), interrompus par endroits
+-float ripple(vec2 q, float lambda, float amp, float seed) {
+-  vec2 d = normalize(WIND);
+-  float warp = sandNoise(q * (.21 * .31 / lambda) + seed) * 2.2 + sandNoise(q * (.9 * .31 / lambda) + seed * 1.7) * .45;
+-  float f = fract(dot(q, d) / lambda + warp);
+-  float h = f < .75 ? f / .75 : (1. - f) / .25;
+-  h = h * h * (3. - 2. * h);
+-  float patchy = smoothstep(-.45, .35, sandNoise(q * (.022 / lambda) + 3.1 + seed));
+-  return h * amp * patchy;
+-}
+-// ride de vent douce : la crete ondule, change de force le long de la ligne et se dedouble par endroits
+-float windRipple(vec2 q, float lambda, float amp, float seed) {
+-  vec2 d = normalize(WIND), a = vec2(-d.y, d.x);
+-  vec2 r = vec2(dot(q, d), dot(q, a)) / lambda;
+-  float warp = sandNoise(vec2(r.x * .16, r.y * .10) + seed) * 1.5 + sandNoise(vec2(r.x * .55, r.y * .24) + seed * 1.7) * .42;
+-  float f = fract(r.x + warp);
+-  float h = .5 - .5 * cos(6.2831853 * pow(f, 1.45));          // dos long au vent, front plus court, sans arete vive
+-  float strength = .35 + .65 * smoothstep(-.5, .5, sandNoise(vec2(r.x * .5, r.y * .16) + 9.4 + seed));
+-  float patchy = smoothstep(-.55, .25, sandNoise(r * .045 + 3.1 + seed));
+-  return h * amp * strength * patchy;
+-}
+-// pente (dh/dx, dh/dz) des rides, qui s'effacent quand le pixel couvre plus d'une demi-ride (pas de scintillement)
+-vec2 rippleSlope(vec2 q, float footprint) {
+-  vec2 s = vec2(0.);
+-  // vrai sable : rides basses (hauteur ~ 1/15 de la longueur), cretes arrondies qui se cassent et se rejoignent
+-  float v1 = 1. - smoothstep(.12, .45, footprint);
+-  if (v1 > 0. && (sand_detail & 2) != 0) {
+-    float e = .05, h0 = windRipple(q, 1.5, .060, 0.);
+-    s += v1 * vec2(windRipple(q + vec2(e, 0.), 1.5, .060, 0.) - h0, windRipple(q + vec2(0., e), 1.5, .060, 0.) - h0) / e;
+-  }
+-  float v2 = 1. - smoothstep(.012, .05, footprint);
+-  if (v2 > 0. && (sand_detail & 2) != 0) {
+-    float e = .012, h0 = windRipple(q, .17, .0085, 5.);
+-    s += v2 * vec2(windRipple(q + vec2(e, 0.), .17, .0085, 5.) - h0, windRipple(q + vec2(0., e), .17, .0085, 5.) - h0) / e;
+-  }
+-  return s;
+-}
+-
+-// grandes ondulations de vent (22 m et 47 m) : dessinees par le soleil, visibles jusqu'a l'horizon (les rides fines
+-// s'effacent au loin, celles-ci restent : de loin, le desert garde son dessin)
+-// ondulation continue (pas de zones vides : de petites taches d'ombre isolees ressemblaient a des trous)
+-float dune(vec2 q, float lambda, float amp, float seed) {
+-  vec2 d = normalize(WIND + vec2(.15, -.10));   // un peu tournees par rapport aux rides fines
+-  float warp = sandNoise(q * (.065 / lambda) + seed) * 2.2 + sandNoise(q * (.28 / lambda) + seed * 1.7) * .45;
+-  float f = fract(dot(q, d) / lambda + warp);
+-  float h = f < .72 ? f / .72 : (1. - f) / .28;
+-  h = h * h * (3. - 2. * h);
+-  float patchy = .55 + .45 * smoothstep(-.6, .4, sandNoise(q * (.03 / lambda) + 3.1 + seed));
+-  return h * amp * patchy;
+-}
+-vec2 macroSlope(vec2 q, float footprint) {
+-  float v1 = 1. - smoothstep(4., 9., footprint), v2 = 1. - smoothstep(8., 18., footprint);
+-  if (v2 <= 0. || (sand_detail & 2) == 0) return vec2(0.);
+-  float e = max(.8, footprint * .5);
+-  vec2 s = vec2(0.);
+-  if (v1 > 0.) {
+-    float h0 = dune(q, 22., .9, 31.);
+-    s += v1 * vec2(dune(q + vec2(e, 0.), 22., .9, 31.) - h0, dune(q + vec2(0., e), 22., .9, 31.) - h0) / e;
+-  }
+-  float g0 = dune(q, 47., 1.7, 57.);
+-  s += v2 * vec2(dune(q + vec2(e, 0.), 47., 1.7, 57.) - g0, dune(q + vec2(0., e), 47., 1.7, 57.) - g0) / e;
+-  return s;
++#include "sand_matter.glsl"
++// Le relief du sable a toutes les echelles, tire de la meme matiere simulee : rides de 20 cm, vagues de 1,3 m, dunes de 17 m.
++// Les cretes se dedoublent et se rejoignent comme sous le vrai vent ; loin, la texture se lisse toute seule (aucun gresillement).
++vec4 sandRelief(vec2 q, vec2 dx, vec2 dy, float footprint) {
++  float k = sandNoise(q * .16 + 51.), k2 = sandNoise(q * .021 + 7.), k3 = sandNoise(q * .0016 + 3.);
++  float calm = smoothstep(-1.05, -.35, sandNoise(q * .045 + 23.) + .35 * sandNoise(q * .17 + 2.));
++  vec4 m = mix(smScale(q, dx, dy, 4.2, 1., k), smScale(q, dx, dy, 4.2, 0., k), calm); vec2 slope = m.xy * .80;
++  vec4 wave = smScale(q + 11., dx, dy, 19., 2., k2), dune = smScale(q + 40., dx, dy, 260., 2., k3), lumps = smScale(q.yx, dx.yx, dy.yx, 23., 1., k2);
++  float strong = .35 + .65 * smoothstep(-.4, .4, sandNoise(q * .011 + 9.));
++  slope += wave.xy * .62 * strong + dune.xy * .80 + lumps.yx * .16; float grain = m.w;
++  if (footprint < .0022) { vec4 fine = smScale(q, dx, dy, .83, 1., k); float n = 1. - smoothstep(.0009, .0022, footprint); grain += fine.w * n; slope += fine.xy * .45 * n; }
++  return vec4(slope, m.z * .16 + wave.z * .14 * strong + dune.z * .10, grain);
+ }
+ 
+ // ombres des nuages qui glissent sur le desert (meme calcul dans tfrag3.frag : roches et sable ensemble) :
+@@ -192,22 +141,6 @@ float cloudShadow(vec2 q, float t) {
+   return smoothstep(threshold - .25, threshold + .25, n);
+ }
+ 
+-// ---------------------------------------------------------------- sable HD peint (texture Codex) en fin detail
+-uniform sampler2D sand_hd;
+-uniform int sand_hd_on;
+-vec3 sandHDRatio(vec2 q) {
+-  if (sand_hd_on == 0) return vec3(1.);
+-  mat2 rot = mat2(.8, -.6, .6, .8);
+-  vec2 ga = q / 7.0, gb = (rot * q) / 19.0;
+-  // coordonnees ramenees a un multiple entier de la repetition (precision a plusieurs km), derivees continues
+-  vec3 t1 = textureGrad(sand_hd, mod(ga, 64.), dFdx(ga), dFdy(ga)).rgb;
+-  vec3 t2 = textureGrad(sand_hd, mod(gb, 23.), dFdx(gb), dFdy(gb)).rgb;
+-  vec3 avg = textureLod(sand_hd, vec2(.5), 12.).rgb;
+-  vec3 r = mix(t1, t2, .4) / max(avg, vec3(.03));
+-  float l = luma(r);
+-  return mix(vec3(l), r, .5);
+-}
+-
+ // ---------------------------------------------------------------- eclairage facon dessin anime
+ // rampe douce entre ombre et lumiere (le « terminateur » des jeux en cel-shading peint)
+ vec3 toonLight(vec3 n, vec3 L, vec3 sunTint, vec3 shadeTint) {
+@@ -240,28 +173,25 @@ vec3 genshinSand(vec3 c0) {
+   // relief : dunes (carte des hauteurs) + rides
+   vec3 nT = duneNormal(q);
+   vec3 nW = duneNormalWide(q);
+-  vec2 slope = rippleSlope(q, footprint) + macroSlope(q, footprint);
++  vec4 relief = sandRelief(q, dxq, dyq, footprint);
++  float steep = 1. - smoothstep(.62, .80, duneNormal(q).y);        // versant raide : vu d'en haut, le sable s'etirait en rideaux
++  if (steep > 0.) { bool ax = abs(duneNormal(q).x) > abs(duneNormal(q).z); vec3 ax_ = dFdx(P), ay_ = dFdy(P);
++    vec4 side = sandRelief(ax ? P.zy : P.xy, ax ? ax_.zy : ax_.xy, ax ? ay_.zy : ay_.xy, footprint); relief = mix(relief, vec4(side.xy * .5, side.zw), steep); } vec2 slope = relief.xy;
+   // rampe ombre / lumiere : grandes dunes et rides ; le relief moyen (bosses de 15-40 m) est modele en douceur
+   // plus bas (sans basculer dans l'ombre : sinon des taches sombres isolees au loin)
+-  // sable tasse par endroits, grumeaux de 2 a 12 cm : de pres, la surface est faite de grains, pas de roche lisse
+-  float closeUp = 1. - smoothstep(.010, .035, footprint);
+-  if (closeUp > 0.) {
+-    vec2 w = mod(q, 64.); const float e = .012;
+-    float a0 = sandNoiseWrap(w * 9., 576.) * .6 + sandNoiseWrap(w * 27., 1728.) * .4;
+-    float ax = sandNoiseWrap((w + vec2(e, 0.)) * 9., 576.) * .6 + sandNoiseWrap((w + vec2(e, 0.)) * 27., 1728.) * .4;
+-    float az = sandNoiseWrap((w + vec2(0., e)) * 9., 576.) * .6 + sandNoiseWrap((w + vec2(0., e)) * 27., 1728.) * .4;
+-    slope += vec2(ax - a0, az - a0) / e * .011 * closeUp;
+-  }
+   vec4 trail = sandTrail(P);
+   slope = mix(slope, slope * .35, clamp(trail.z, 0., 1.)) + trail.xy;   // les rides disparaissent sous le pied
+   vec3 n = normalize(nW + vec3(-slope.x, 0., -slope.y));
+   vec3 sunTint = vec3(1.16, 1.04, .86);   // soleil de desert franc
+   vec3 shadeTint = vec3(.76, .685, .64);         // ombre chaude et claire (l'ancienne, rose, faisait des bandes mauves) (ciel et sable) : pas de taches sombres
+-  vec3 lit = toonLight(n, L, sunTint, shadeTint);
++  // grandes dunes : rampe franche ; vagues et rides : pente relative, douce, sans bascule (elle faisait des taches brunes)
++  vec3 lit = toonLight(nW, L, sunTint, shadeTint); float rel = clamp((.34 + max(dot(n, L), 0.)) / (.34 + max(dot(nW, L), .10)), .58, 1.42);
++  lit *= mix(vec3(shadeTint / luma(shadeTint)), vec3(1.), smoothstep(.55, .95, rel)) * rel;
+   lit *= 1. + .55 * clamp(dot(nT, L) - dot(nW, L), -.35, .35);
+   vec3 flat_ = toonLight(vec3(0., 1., 0.), L, sunTint, shadeTint);
+   vec3 relight = lit / max(luma(flat_), .05);
+-  vec3 c = base * mix(vec3(1.), relight, day);
++  // la nuit, la lune dessine les memes rides, plus doucement ; sable moins bleu, accorde aux rochers
++  vec3 c = mix(mix(base, vec3(luma(base)) * vec3(.93, .99, 1.12), .55 * (1. - weather_day)) * mix(1., rel, .75), base * relight, day);
+   // empreintes : le relief se lit aussi la nuit ; fond du creux dans l'ombre, bourrelet de sable sec plus clair
+   if (day < 1.) c *= mix(clamp(1. - dot(trail.xy, normalize(vec2(.6, .8))) * .5, .6, 1.35), 1., day);
+   c *= 1. - .20 * clamp(trail.z, 0., 1.) + .12 * trail.w;
+@@ -272,9 +202,6 @@ vec3 genshinSand(vec3 c0) {
+ 
+   // bandes de vent (7 m) et grandes traces claires / rousses : visibles de loin
+   if ((sand_detail & 8) != 0) {
+-    float band = ripple(q, 7.0, 1., 11.);
+-    float bandVis = 1. - smoothstep(1.2, 3.5, footprint);
+-    c *= 1. + (.18 * band - .09) * bandVis;
+     float broad = sandNoise(q * .012) * .6 + sandNoise(q * .045) * .4;
+     float streak = sandNoise(vec2(q.x * .03 + q.y * .02, q.y * .09 - q.x * .06));
+     c *= 1. + .07 * streak + .09 * broad;
+@@ -295,15 +222,7 @@ vec3 genshinSand(vec3 c0) {
+     c = mix(c, c * 1.16 + vec3(.05, .04, .03), wisp * .45);
+   }
+ 
+-  // sable HD peint (texture Codex) : fin detail tout pres et a moyenne distance
+-  c *= mix(vec3(1.), sandHDRatio(q), .55);
+-
+-  // grain tout pres
+-  float grain = (sand_detail & 4) != 0 ? 1. - smoothstep(.004, .016, footprint) : 0.;
+-  if (grain > 0.) {
+-    vec2 w = mod(q, 64.);
+-    c *= 1. + 1.3 * (.07 * grain * sandNoiseWrap(w * 38., 64. * 38.) + .04 * grain * sandNoiseWrap(w * 97., 64. * 97.));
+-  }
++  if ((sand_detail & 4) != 0) c *= 1. + relief.w * 1.15 + relief.z;      // grains, creux un peu plus sombres
+ 
+   // paillettes : petites facettes qui renvoient le soleil vers l'oeil (scintillent quand on bouge)
+   // de pres : grains fins ; plus loin : les cellules grossissent (paliers) pour que le desert scintille encore
+diff --git a/game/graphics/opengl_renderer/shaders/modern_clouds.frag b/game/graphics/opengl_renderer/shaders/modern_clouds.frag
+index 5cd23a60..19e78263 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_clouds.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_clouds.frag
+@@ -32,6 +32,7 @@ uniform float sky_coverage;         // 0..1 : part du ciel couverte
+ uniform float cloud_type;           // 0 = petits cumulus de beau temps, 1 = gros cumulus bourgeonnants
+ uniform float cloud_density;        // multiplicateur de densite
+ uniform float cloud_darkness;       // 0..1 : bases sombres (pluie, orage)
++uniform float sky_intro;            // premier desert : le fond natif est vert sombre, on prend le ciel d'azur
+ uniform vec2 cloud_wind;            // m/s (sens du vent)
+ uniform vec2 cloud_offset;          // deplacement cumule par le vent (m) : pas de saut quand le vent change
+ 
+@@ -125,6 +126,7 @@ void main(){
+   // Couleur du ciel natif juste derriere le nuage (le pixel lui-meme) : continue en azimut. Echantillonner
+   // l'horizon dans la meme direction faisait des bandes verticales la ou un rocher ou une ile le cachait.
+   vec3 own=nativeSky(ray,fallback);
++  own=mix(own,mix(mix(vec3(.88,.62,.42),vec3(.72,.80,.86),sunUp),mix(vec3(.20,.27,.46),vec3(.16,.34,.68),sunUp),smoothstep(0.,.55,pow(max(ray.y,0.),.75))),sky_intro*dayness);
+   vec3 haze=own;
+   vec3 zenith=own*vec3(.95,1.,1.08);
+   // Traversee de la couche
+diff --git a/game/graphics/opengl_renderer/shaders/modern_sky.frag b/game/graphics/opengl_renderer/shaders/modern_sky.frag
+index 63c1c238..25036510 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_sky.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_sky.frag
+@@ -75,7 +75,12 @@ float henyeyGreenstein(float mu,float g){
+ void main(){
+   vec2 screen=gl_FragCoord.xy/vec2(textureSize(tex_T25,0));
+   vec3 native=texture(tex_T25,screen).rgb;
+-  if(!skyDepth(texture(tex_T26,screen).r)){color=vec4(native,1.);return;}
++  if(!skyDepth(texture(tex_T26,screen).r)){
++    if(sky_intro>0.){    // bord des dunes : l'ancien fond, vert sombre, s'y melangeait et dessinait un trait noir
++      ivec2 at=ivec2(gl_FragCoord.xy);
++      for(int i=1;i<3;i++)if(skyDepth(texelFetch(tex_T26,at+ivec2(0,i),0).r)){native=texelFetch(tex_T25,at-ivec2(0,3-i),0).rgb;break;}
++    }
++    color=vec4(native,1.);return;}
+   vec3 ray=normalize(sky_ray);
+   vec3 sun=normalize(sky_sun),moon=normalize(sky_moon);
+   float sunUp=clamp(sun.y*2.5,0.,1.);
+@@ -108,9 +113,12 @@ void main(){
+   vec4 cl=texture(cloud_result,cuv);
+   if(sky_intro>0.&&ray.y<.002){
+     // au-dela du bord du terrain : le desert continue jusqu'a l'horizon, fondu dans la brume
+-    vec3 sand=mix(vec3(.10,.10,.14),vec3(.80,.57,.35)*mix(.62,1.,sunUp),dayness);
+-    float far=exp(ray.y*22.);
+-    result=mix(result,mix(sand,haze,far*.85),sky_intro);cl=vec4(0.,0.,0.,1.);
++    vec3 sand=mix(vec3(.10,.10,.14),vec3(.80,.61,.36)*mix(.62,1.,sunUp),dayness);
++    vec2 g=ray.xz/max(-ray.y,.004)*14.;float seen=smoothstep(-.012,-.07,ray.y);      // dunes lointaines, 14 m plus bas que l'oeil
++    vec2 wd=vec2(.829,.559);float across=dot(g,wd)/34.+noise(g*.012)*3.4+noise(g*.05)*.5,f=fract(across);
++    sand*=1.+(smoothstep(0.,.72,f)*(1.-smoothstep(.72,1.,f))-.38)*.30*seen+(noise(g*.021)-.5)*.16*seen;
++    float far=exp(ray.y*16.);
++    result=mix(result,mix(sand,haze,far),sky_intro);cl=vec4(0.,0.,0.,1.);
+   }
+   float cloudAlpha=1.-cl.a;
+   result=result*cl.a+cl.rgb;
+diff --git a/game/graphics/opengl_renderer/shaders/sand_city.glsl b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+index de2797cd..1e652cef 100644
+--- a/game/graphics/opengl_renderer/shaders/sand_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/sand_city.glsl
+@@ -1,22 +1,7 @@
+ // Sable de la ville, calcule dans le monde (metres) : aucune texture, aucune repetition. Le meme grain partout ; seuls changent
+ // lentement les rides de vent (coins calmes) et le sol pietine (petites bosses, gravillons). Empreintes : sand_trail.glsl.
+ uniform int sand_ground;     // 1 : sable ; 3 : sable humide du rivage ; 2 : sable melange de pierraille (bords des fosses)
+-float scRipple(vec2 q, out float along) {
+-  vec2 d = normalize(vec2(.83, .56)), a = vec2(-d.y, d.x), r = vec2(dot(q, d), dot(q, a)) / .17;
+-  float f = fract(r.x + gNoise(vec2(r.x * .11, r.y * .07)) * 1.7 + gNoise(vec2(r.x * .45, r.y * .20) + 3.) * .35);
+-  along = f;
+-  return smoothstep(0., .68, f) * (1. - smoothstep(.68, 1., f));     // pente douce au vent, abrupte sous le vent
+-}
+-// hauteur (m) : chaque echelle garde une pente comparable, donc le sable reste net de loin comme de pres
+-float scHeight(vec2 q, float calm, float px) {
+-  float al, h = snz(q, .55, px) * .050 + snz(q, 1.3, px) * .020;
+-  float walk = 1. - calm;
+-  h += (snz(q, 2.9, px) * .013 + snz(q, 5.3, px) * .0085) * (.35 + .65 * walk);
+-  h += (snz(q, 11., px) * .0034 + snz(q, 23., px) * .0017 + snz(q, 47., px) * .0008) * (.55 + .45 * walk);
+-  float rk = calm * (1. - smoothstep(.02, .055, px));
+-  if (rk > 0.) h += scRipple(q, al) * .0085 * rk;
+-  return h;
+-}
++vec2 sand_dx = vec2(0.), sand_dy = vec2(0.);      // derivees de la position au sol, prises au debut de main
+ // gravillons : deux tailles, par trainees. xyz : couleur ; a : couverture ; slope : pente ajoutee
+ vec4 pebbles(vec2 q, float amount, float px, inout vec2 slope) {
+   vec4 o = vec4(0.);
+@@ -40,15 +25,12 @@ vec3 sandAlbedo(vec2 q, float px, float near, out vec2 slope, out float calm) {
+   float broad = gNoise(q * .035) * .6 + gNoise(q * .11 + 4.) * .4;
+   calm = smoothstep(-.05, .55, gNoise(q * .07 + 23.) + .35 * gNoise(q * .21 + 2.)) * (1. - sand_steep);
+   vec3 c = mix(vec3(.79, .665, .490), vec3(.86, .745, .565), smoothstep(-.5, .5, broad));
+-  // grain : quartz clairs et grains bruns, a toutes les distances utiles
+-  float grain = snz(q, 9., px) * .035 + snz(q, 26., px) * .045 + snz(q, 70., px) * .060 + snz(q, 160., px) * .075 + snz(q, 390., px) * .085 + snz(q, 870., px) * .080;
+-  float seen = smoothstep(.0007, .0026, px);                      // vus de tres pres, ces grains devenaient des taches de camouflage
+-  c *= 1. + grain;
+-  c *= 1. - .16 * seen * smoothstep(.30, .62, snz(q, 95., px)) + .10 * seen * smoothstep(.38, .62, snz(q + 5., 120., px));
+-  if (seen < 1.) c *= 1. - (1. - seen) * (.13 * smoothstep(.34, .60, snz(q, 420., px)) - .10 * smoothstep(.40, .62, snz(q + 5., 610., px)));
+-  float e = max(.006, px * .8), h = scHeight(q, calm, px);
+-  slope = vec2(scHeight(q + vec2(e, 0.), calm, px) - h, scHeight(q + vec2(0., e), calm, px) - h) / e;
+-  c *= 1. + clamp(h * 2.2, -.07, .07);                              // creux un peu plus sombres
++  float k = gNoise(q * .16 + 51.), k2 = gNoise(q * .041 + 7.);
++  vec4 soft = smScale(q, sand_dx, sand_dy, 4.2, 1., k), mid = smScale(q.yx, sand_dx.yx, sand_dy.yx, 19., 1., k2); mid.xy = mid.yx; vec4 m = soft;
++  if (calm > .01) { vec4 wind = smScale(q, sand_dx, sand_dy, 4.2, 0., k); m = mix(soft, wind, smoothstep(.35, .65, calm + (wind.z - soft.z) * .5)); }
++  slope = m.xy * mix(.62, .95, calm) + mid.xy * .28; float grain = m.w;
++  if (px < .0022) { vec4 fine = smScale(q, sand_dx, sand_dy, .83, 1., k); float n = 1. - smoothstep(.0009, .0022, px); grain += fine.w * n; slope += fine.xy * .45 * n; }   // tout pres
++  c *= 1. + grain * .95 + (m.z * .12 + mid.z * .07);               // creux un peu plus sombres
+   float heap = smoothstep(.10, .70, gNoise(q * .42 + 31.) + .5 * gNoise(q * 1.3 + 8.));
+   vec4 p = pebbles(q, clamp((sand_ground == 2 ? .08 : .05) + heap * heap * (sand_ground == 2 ? .42 : .20) + near * .45, 0., .8), px, slope);
+   return mix(c, p.rgb, p.a);
+diff --git a/game/graphics/opengl_renderer/shaders/sand_matter.glsl b/game/graphics/opengl_renderer/shaders/sand_matter.glsl
+new file mode 100644
+index 00000000..3c904a81
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/sand_matter.glsl
+@@ -0,0 +1,15 @@
++// Matiere commune a tous les sables (sable/matiere.py) : couche 0 = rides de vent simulees, couche 1 = sable souple ou tasse.
++// RGBA : pente dans le sens du vent, pente en travers, hauteur, eclat des grains. Un carreau = 4,2 m, repetition cassee.
++uniform sampler2DArray sand_matter;
++const vec2 SM_WIND = vec2(.829, .559);
++vec4 smTile(vec2 uv, float layer, vec2 dx, vec2 dy, float k) {
++  float l = (k * .5 + .5) * 7., i = floor(l), f = l - i; vec2 a = sin(vec2(3.1, 7.7) * i), b = sin(vec2(3.1, 7.7) * (i + 1.));
++  vec4 ca = textureGrad(sand_matter, vec3(uv + a, layer), dx, dy), cb = textureGrad(sand_matter, vec3(uv + b, layer), dx, dy);
++  return mix(ca, cb, smoothstep(.25, .75, f + (cb.z - ca.z) * .35));
++}
++// une echelle : carreau de « side » metres ; rend pente (x, z du monde), hauteur, grain
++vec4 smScale(vec2 q, vec2 dx, vec2 dy, float side, float layer, float k) {
++  mat2 m = mat2(-SM_WIND.y, SM_WIND.x, SM_WIND.x, SM_WIND.y) / side;         // u : en travers du vent, v : dans le vent
++  vec4 t = smTile(m * q, layer, m * dx, m * dy, k); vec2 s = t.xy * 2. - 1.0039;
++  return vec4(s.x * SM_WIND + s.y * vec2(-SM_WIND.y, SM_WIND.x), t.z - .5, t.w * 2. - 1.0039);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 72ee0367..62e743fa 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -165,7 +165,7 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+     if (top > 0.) { vec3 sc = sandAlbedo(P.xz, px, .4, ss, calm); sand += top * sandLit(sc, ss, up, gl); }
+     if (top < 1.) {
+       bool ax = abs(n0.x) > abs(n0.z); sand_steep = 1.;     // axe fixe : une direction par pixel ferait gresiller (P vaut des centaines de m)
+-      vec3 sc = sandAlbedo(ax ? P.zy : P.xy, px, .1, ss, calm);
++      vec2 kx = sand_dx, ky = sand_dy; sand_dx = vec2(px, 0.); sand_dy = vec2(0., px); vec3 sc = sandAlbedo(ax ? P.zy : P.xy, px, .1, ss, calm); sand_dx = kx; sand_dy = ky;
+       sand += (1. - top) * sandLit(sc, (ax ? vec2(0., ss.x) : vec2(ss.x, 0.)) * .6, up, gl);
+     }
+     lit = mix(lit, sand, cov);
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index 33b04a67..b2589d7d 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1025,6 +1025,7 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ #include "sand_trail.glsl"
+ #include "ground_city.glsl"
+ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
++#include "sand_matter.glsl"
+ #include "sand_city.glsl"
+ #include "stone_city.glsl"
+ #include "rock_desert.glsl"
+@@ -1057,6 +1058,7 @@ vec3 interiorGrade(vec3 c) {
+ float texture_vivid = 1.;   // purete de la couleur de la texture (vitre, voyant = 1 ; pierre = faible)
+ #include "room_clip.glsl"
+ void main() {
++  sand_dx = dFdx(eye_rel).xz; sand_dy = dFdy(eye_rel).xz;
+   roomClip(arena_world);
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+   vec3 surface_normal = normalize(cross(dFdx(eye_rel),dFdy(eye_rel)));
+-- 
+2.54.0.windows.1
+
