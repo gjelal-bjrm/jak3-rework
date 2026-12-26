@@ -768,5 +768,7 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Coût** : 11 ms par image (90 images/s). Leçon : un tableau de constantes lu en boucle dans un shader coûtait 20 ms ; le passer en paramètre (`room_fires`).
   La profondeur est dessinée d'abord (`depth_only`), avec le même réglage de vent que la vraie passe (sinon les feuilles sont trouées).
 - **Données** : `palais/geo/` contient la géométrie du jeu, jamais sur GitHub.
-- **Regardé** : 14 h et 23 h, neuf points de vue. **Pas encore regardé** : nouvelle orbe de près ; nouveau feu en ville, à l'arène, au désert, au temple, à Haven.
-- Correctif moteur : 0087.
+- **Regardé** : 14 h et 23 h, neuf points de vue. Nouveau feu regardé aussi à l'arène (21 h) et au temple (puits, 14 h). **Pas encore regardé** : nouveau feu au désert et à Haven.
+- **Orbes** : œuf gravé (volutes, joncs, godrons), calculé dans `vehicle.glsl` (`orbRelief`) ; le halo rouge du jeu, qui en faisait une bulle, est devenu une lueur dorée discrète.
+- **Gouffres des chutes** : le jeu y posait un plan noir ; c'est une eau sombre qui remue (`palaceAbyss`).
+- Correctifs moteur : 0087, 0088.
