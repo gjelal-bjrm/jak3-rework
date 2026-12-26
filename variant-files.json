@@ -115,6 +115,7 @@
   "custom_assets/jak3/city-dust/dirtpuff01-hd.rgba",
   "custom_assets/jak3/sable/matiere.rgba",
   "custom_assets/jak3/roche/matiere.rgba",
+  "custom_assets/jak3/chute/matiere.rgba",
   "game/graphics/opengl_renderer/shaders/modern_sky.vert",
   "game/graphics/opengl_renderer/shaders/modern_sky.frag",
   "game/graphics/opengl_renderer/shaders/modern_clouds.vert",

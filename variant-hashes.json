@@ -359,7 +359,8 @@
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e66d2085a9d0ef7db44d4e499dd1276fa00469ddbccad77ab71c740fbaad453",
     "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034",
-    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504"
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504",
+    "custom_assets/jak3/chute/matiere.rgba": "be261afca0dfb1ad65c717a7d8570ce494921c3eb09aa981cdacf1a0dd15fb64"
   },
   "remaster": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "eb019a86a76c8b8ea1f023f9b9ad7add9c0378c4802b759298d465c34e39d7f5",
@@ -395,7 +396,7 @@
     "game/graphics/opengl_renderer/shaders/ocean_common.frag": "ca7daf116835a7d6d672e4b855061e6b9dd43a304ab501a4835278d692afc6a6",
     "game/graphics/opengl_renderer/shaders/direct_basic_textured.frag": "65b9bd704200df99ea4b652754555f54e26a710dd6da3f273c8d7aa47811f4ae",
     "game/graphics/opengl_renderer/shaders/modern_ocean_surface.vert": "65e929aaa6ade8fa935ca93fb8f51508e8ae11f357cd3a008dabb8e24c9bb1f4",
-    "game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag": "b8ce7c3bee60a02c5e424f214580592c019a1d676bc9046756e91189bca62187",
+    "game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag": "f197cf71b63ef2bbb07093be80c36c77f54c562009d28f1be0db4d086d5899a7",
     "game/graphics/opengl_renderer/shaders/ocean_underwater.vert": "88459cbc1824b6cf6a65dbc9fd8654122a92524a7c3bb099045971ad5bc15d2a",
     "game/graphics/opengl_renderer/shaders/ocean_underwater.frag": "368f500680b97d42083b06257fc180b46767dd08027d0820d3d685f59c4b6f0b",
     "game/graphics/opengl_renderer/shaders/coast_spray.vert": "703350e8da29ff342278ff14879033014920d7b19c8b5432d832b278efe1f971",
@@ -669,7 +670,7 @@
     "game/graphics/opengl_renderer/shaders/water_v2.glsl": "0ad9ff9ac2b8b19b233b77040cf5aa6739ff35c2b25d29023eb3a6e7578d7c66",
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
     "game/graphics/opengl_renderer/shaders/ground_city.glsl": "3f6e76c68d4911fab19b56551007beda6f35b2d4143827e1c7b93a08334226c5",
-    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "857838e3d4156e5fa120d09759b40c759dbda895341083a78425348e4998cf5c",
+    "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "ce2d2caf970cc1bb5e6bc4d3115161a4bb61bcb65ebca44628e39e0fc63494f0",
     "game/graphics/opengl_renderer/shaders/vehicle.glsl": "7dc1d766ae1f92fd28053f1a9a24adc9aa4804d0929c7f5d525ace6a38b0e013",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.frag": "3c4fa61f5703db07dce5dbe487b46c62324afe36ae24c4ec5e29322bc68e5fd2",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.vert": "53407704d224c5d1809aaac63da569b46da47bb3e88243fb6039bf19bfd026f2",
@@ -705,15 +706,15 @@
     "custom_assets/jak3/city-interiors/leaning-female.json": "d776a2c9c82b52af9d108906f1192841447c85f5e8ed4be966424835b2f779c6",
     "game/graphics/opengl_renderer/shaders/room_clip.glsl": "f2f5c1f68efa037f48204ae44a14b7cd5e9e85ca19a09baff1d63f053e9d81fb",
     "game/graphics/opengl_renderer/shaders/rock_world.glsl": "d364241e58f0a745012ee23f129c4fa8a5cf32dbaff7e93b3036165615010116",
-    "game/graphics/opengl_renderer/shaders/water_world.glsl": "d06e667bb595768ca0b6dc255dc79373d64208ad6499b39a19c8533bae273b5f",
+    "game/graphics/opengl_renderer/shaders/water_world.glsl": "62a40c4ff84d3e5494f1e37bf8b3b9b430fdbabb551771098011a68dae441eda",
     "game/graphics/opengl_renderer/shaders/water_fall.glsl": "454bbdd4690e98cf41b7c67d4d1c6987da785b3f505172877d5056b486cc7583",
     "game/graphics/opengl_renderer/shaders/city_fountain.frag": "ac66564e14150b17b01efa866ac5c8aa4fe9847f345f3c9b8df2a6ed6383a302",
     "game/graphics/opengl_renderer/shaders/city_fountain.vert": "e908456de213406962653a87605c9734d1154ae21533de52b4d1fc96131c67fa",
-    "game/graphics/opengl_renderer/shaders/foam_cells.glsl": "89f225be3ab17dc4d64259d393e7a773e8ee8cb858b07d2f81bbef7557016a76",
-    "game/graphics/opengl_renderer/shaders/world_fall.frag": "b4642fa2e3466521a34402c57c014697f1fc0be1c1aa6f8a2fa282a44a77d79b",
+    "game/graphics/opengl_renderer/shaders/foam_cells.glsl": "8e1f4ecf78b468095f32347df4adc8025e5c1852d3c9628f90b17ae5337d3c31",
+    "game/graphics/opengl_renderer/shaders/world_fall.frag": "2a1e1620954569c6694ef6e29c629186bc354545d07ed65667818cab2b238bc4",
     "game/graphics/opengl_renderer/shaders/world_fall.vert": "08720180271e0996946b1272b154ac9b2479f078407df62c50a1786831523d9e",
-    "game/graphics/opengl_renderer/shaders/world_run.frag": "36d16cdf620d74c73e27997e84f9aec68f18ad2e3e8e3566a98357dbed1edc55",
-    "game/graphics/opengl_renderer/shaders/world_run.vert": "659ed5f25702c163401d89877eb06e2a392d210d45162dec88a274c8509bfe03",
+    "game/graphics/opengl_renderer/shaders/world_run.frag": "7e735ec1eaed15bce5fe5dab0ba6ff561b3596ab4983f63baa789ef441eb27d0",
+    "game/graphics/opengl_renderer/shaders/world_run.vert": "6b85e7cba1b4437b15bf069d0ef71a0ba36ee412f32c36d9eaf51d89ea3ff4eb",
     "game/graphics/opengl_renderer/shaders/sand_matter.glsl": "618b398e96e975dddf3541d4812059cbdb0c0c7254a476adaa293fcc09622f6e",
     "custom_assets/jak3/sable/matiere.rgba": "893fb56c5d8b527a76e40dcb20d3503d1b4812978e1cc441ce84401e401c8c54",
     "custom_assets/jak3/roche/matiere.rgba": "41bd3b7ade6dc3ffd5767a52eca22f760dbc27e86e2be9e996fa294156997391",
@@ -721,7 +722,8 @@
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e1f535f3eb8ea30479d4099ef6d7c8edad68228302123b1ee8ad4e13c860273",
     "game/graphics/opengl_renderer/shaders/palace_room.glsl": "84cbe764a3d393c3a4015456accd8704b40e591aebb441bef31b4798e21302e0",
-    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94b1061c2382547297f903ef970858e77302da507939b916d06c11cd0b2f72d1"
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94b1061c2382547297f903ef970858e77302da507939b916d06c11cd0b2f72d1",
+    "custom_assets/jak3/chute/matiere.rgba": "be261afca0dfb1ad65c717a7d8570ce494921c3eb09aa981cdacf1a0dd15fb64"
   },
   "remaster-v1": {
     "game/graphics/opengl_renderer/shaders/tfrag3.vert": "c47e77781e3014e548fcb4d38bb344f4acc5c11c357d36beb4f64781ae1d2597",
@@ -1083,6 +1085,7 @@
     "custom_assets/jak3/feu/flammes.rgba": "90a49fe67a7795199c237724973b1deb7b2953ead9707ed47035dac8eaa066b8",
     "custom_assets/jak3/palais/motifs.rgba": "1e66d2085a9d0ef7db44d4e499dd1276fa00469ddbccad77ab71c740fbaad453",
     "game/graphics/opengl_renderer/shaders/palace_room.glsl": "f628d9be6f7868dd87b3c64f410b9ead7eca641ae78246e0831270c071ff0034",
-    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504"
+    "game/graphics/opengl_renderer/shaders/sprite3_3d.frag": "94a6b6eef4767075e16c34b817f0ad3f94b92d9662d36d6666cb42d2f3318504",
+    "custom_assets/jak3/chute/matiere.rgba": "be261afca0dfb1ad65c717a7d8570ce494921c3eb09aa981cdacf1a0dd15fb64"
   }
 }

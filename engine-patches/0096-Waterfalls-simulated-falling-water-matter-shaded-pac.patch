@@ -1,0 +1,280 @@
+From efb9265113aa4388e08cd0230fe45f65c9e5da24 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 08:12:13 +0100
+Subject: [PATCH] Waterfalls: simulated falling-water matter, shaded packets,
+ spray veil, plunge boil; calmer desert rock (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundState.h   |  1 +
+ game/graphics/opengl_renderer/WorldFalls.h    | 11 +++--
+ .../opengl_renderer/shaders/foam_cells.glsl   |  6 +++
+ .../shaders/modern_ocean_surface.frag         | 16 ++++--
+ .../opengl_renderer/shaders/rock_desert.glsl  |  7 ++-
+ .../opengl_renderer/shaders/water_world.glsl  |  6 ++-
+ .../opengl_renderer/shaders/world_fall.frag   |  7 ++-
+ .../opengl_renderer/shaders/world_run.frag    | 49 ++++++++++++-------
+ .../opengl_renderer/shaders/world_run.vert    |  6 +--
+ 9 files changed, 78 insertions(+), 31 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/GroundState.h b/game/graphics/opengl_renderer/GroundState.h
+index d33f42c7..ad51554c 100644
+--- a/game/graphics/opengl_renderer/GroundState.h
++++ b/game/graphics/opengl_renderer/GroundState.h
+@@ -33,6 +33,7 @@ inline void matter_bind(GLuint program, const char* name, const char* folder, in
+ inline void sand_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "sand_matter", "sable", 21, texture); }
+ inline void rock_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "rock_matter", "roche", 23, texture); }
+ inline void palace_motif_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "palace_motif", "palais", 12, texture, "motifs.rgba"); }
++inline void fall_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "fall_matter", "chute", 12, texture); }      // eau qui tombe (chute/matiere.py)
+ inline void ground_bind(GLuint program) {
+   sand_matter_bind(program); rock_matter_bind(program);
+   static GLuint noise = 0;
+diff --git a/game/graphics/opengl_renderer/WorldFalls.h b/game/graphics/opengl_renderer/WorldFalls.h
+index 269b2925..845e41a9 100644
+--- a/game/graphics/opengl_renderer/WorldFalls.h
++++ b/game/graphics/opengl_renderer/WorldFalls.h
+@@ -6,6 +6,7 @@
+ #include <unordered_map>
+ #include <vector>
+ #include "game/graphics/opengl_renderer/GrassContacts.h"
++#include "game/graphics/opengl_renderer/GroundState.h"
+ #include "game/graphics/opengl_renderer/InteriorLights.h"
+ #include "game/graphics/opengl_renderer/WeatherWorld.h"
+ #include "game/graphics/opengl_renderer/background/LiquidSnapshot.h"
+@@ -78,9 +79,9 @@ class WorldFalls {
+     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_GEQUAL); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD);
+     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+     if (!lit.empty()) {
+-      const auto run_id = use(*m_run_shader); GLint bound; glActiveTexture(GL_TEXTURE24); glGetIntegerv(GL_TEXTURE_BINDING_1D, &bound);
++      const auto run_id = use(*m_run_shader); GLint bound, matter; glActiveTexture(GL_TEXTURE12); glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &matter); fall_matter_bind(run_id); glActiveTexture(GL_TEXTURE24); glGetIntegerv(GL_TEXTURE_BINDING_1D, &bound);
+       for (auto* falls : lit) draw_runs(*falls, run_id, ex, ey, ez);
+-      glActiveTexture(GL_TEXTURE24); glBindTexture(GL_TEXTURE_1D, bound);
++      glActiveTexture(GL_TEXTURE24); glBindTexture(GL_TEXTURE_1D, bound); glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D_ARRAY, matter);
+     }
+     const auto id = use(*m_shader);
+     std::vector<float> packed; packed.reserve(m_near.size() * 8);
+@@ -120,7 +121,8 @@ class WorldFalls {
+     std::vector<std::pair<float, size_t>> order;
+     for (size_t i = 0; i < f.runs.size(); i++) { const auto& m = f.runs[i].middle; const float d = std::hypot(m[0] - ex, m[1] - ey, m[2] - ez); if (d < 700.f) order.push_back({-d, i}); }
+     std::sort(order.begin(), order.end()); glBindVertexArray(f.vao);
+-    for (const auto& [d, i] : order) glDrawArrays(GL_TRIANGLE_STRIP, f.runs[i].first, f.runs[i].count);
++    const GLint mist = glGetUniformLocation(id, "mist");      // d'abord le voile d'embruns, large et doux, puis l'eau
++    for (int k = 1; k >= 0; k--) { glUniform1i(mist, k); for (const auto& [d, i] : order) if (!k || d > -160.f) glDrawArrays(GL_TRIANGLE_STRIP, f.runs[i].first, f.runs[i].count); }
+   }
+ 
+   // Coulees : on part du point le plus haut pas encore couvert, on descend la nappe pas a pas, on lisse, on recommence.
+@@ -247,6 +249,9 @@ class WorldFalls {
+     }
+     std::map<int, float> tops; for (const auto& [k, c] : cells) { const auto it = tops.emplace(k[0], c.top).first; it->second = std::max(it->second, c.top); }
+     { std::vector<int> sheet(steep.size()); for (size_t i = 0; i < steep.size(); i++) sheet[i] = root(steep[i].sheet); trace(steep, sheet, tops, falls); }
++    { const auto old = falls.runs;      // deux bandes voisines recoivent presque la meme lumiere : pas de raie sombre au milieu de la nappe
++      for (auto& r : falls.runs) { float sum[8][3] = {}, n = 0; for (const auto& q : old) { const float d = std::hypot(r.middle[0] - q.middle[0], (r.middle[1] - q.middle[1]) * .3f, r.middle[2] - q.middle[2]), w = std::max(0.f, 1.f - d / 7.f); if (w <= 0.f) continue; n += w; for (int i = 0; i < 8; i++) for (int c = 0; c < 3; c++) sum[i][c] += q.light[i][c] * w; }
++        if (n > 0) for (int i = 0; i < 8; i++) for (int c = 0; c < 3; c++) r.light[i][c] = sum[i][c] / n; } }
+     for (const auto& [k, c] : cells) {
+       const float height = tops[k[0]] - c.y; if (height < 1.6f) continue;
+       bool lowest = true;
+diff --git a/game/graphics/opengl_renderer/shaders/foam_cells.glsl b/game/graphics/opengl_renderer/shaders/foam_cells.glsl
+index 869e18b1..37560f43 100644
+--- a/game/graphics/opengl_renderer/shaders/foam_cells.glsl
++++ b/game/graphics/opengl_renderer/shaders/foam_cells.glsl
+@@ -1,4 +1,10 @@
+ vec2 foamCell(vec2 i) { return vec2(fluidHash(i), fluidHash(i + 37.7)); }
++// bouillon d'eau battue : bosses de trois tailles qui montent et derivent (0..1)
++float boil(vec2 p, float t, float foot) {
++  vec2 w = vec2(fluidNoise(p * .9 + t * .21), fluidNoise(p * .9 - t * .17 + 7.)) - .5; p += w * .8;
++  float h = fluidNoise(p * 1.5 + t * vec2(.3, -.5)) * .42 + fluidNoise(p * 3.4 + 4. - t * vec2(.7, .2)) * .28 + mix(fluidNoise(p * 8.1 + 9. + w * 3. + t * .5), .5, smoothstep(.05, .20, foot)) * .18 + mix(fluidNoise(p * 19. + 2. - t * .8), .5, smoothstep(.02, .09, foot)) * .12;
++  return mix(h, .5, smoothstep(.15, .6, foot));
++}
+ float lace(vec2 p) {   // mousse : taches de bulles serrees, trouees de cellules rondes de toutes tailles, jamais des fils
+   p += (vec2(fluidNoise(p * 1.3), fluidNoise(p * 1.3 + 9.)) - .5) * .9; float o = 0.;
+   for (int k = 0; k < 2; k++) {
+diff --git a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+index 6fc9c4ff..12b933c7 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_ocean_surface.frag
+@@ -428,6 +428,12 @@ float plungeAmount(vec2 xz) {
+           min(segmentDistance(xz,vec2(2125.,1593.),vec2(2133.,1588.)),segmentDistance(xz,vec2(2138.,1586.),vec2(2141.,1579.))));
+   return 1.-smoothstep(2.,22.,d);
+ }
++// eau battue au pied des chutes : bosses de quatre tailles qui montent, derivent et se dechirent (0..1)
++float plungeBoil(vec2 p,float foot) {
++  float t=ocean_time;vec2 w=vec2(oceanNoise(p*.45+t*.21),oceanNoise(p*.45-t*.17+7.))-.5;p+=w*2.2;
++  float h=oceanNoise(p*.75+t*vec2(.3,-.4))*.36+oceanNoise(p*1.8+4.-t*vec2(.6,.2))*.28+mix(oceanNoise(p*4.6+9.+w*3.+t*.6),.5,smoothstep(.08,.30,foot))*.21+mix(oceanNoise(p*11.7+2.-t*.9),.5,smoothstep(.03,.13,foot))*.15;
++  return clamp((mix(h,.5,smoothstep(.3,1.,foot))-.5)*1.5+.5,0.,1.);
++}
+ // ---- Eau vue de loin ou de haut : les vaguelettes plus petites qu'un pixel ne se voient plus une a une, mais elles
+ // continuent de renvoyer la lumiere. Leur rugosite moyenne (Cox et Munk) elargit le reflet du soleil en trainee miroitante.
+ // Risees : grandes plages ou le vent fronce plus ou moins la surface (0 lisse et sombre .. 1 froncee et claire).
+@@ -637,8 +643,12 @@ vec3 shadeModernOcean() {
+   }
+   float plunge=plungeAmount(p.xz);
+   if(plunge>.01) {
+-    vec2 q=p.xz+vec2(oceanNoise(p.xz*.23+ocean_time*.35),oceanNoise(p.xz*.23+vec2(8.,3.)-ocean_time*.31))*4.;
+-    foam=max(foam,clamp(foamLace(q*.55,smoothstep(.15,1.,plunge),footMean*.6)*.9+smoothstep(.60,.95,plunge)*.7,0.,.95));
++    // plein bouillon sous la chute, puis plaques trouees, puis filaments ; blanc sur les bosses, bleute dans les creux
++    float h=plungeBoil(p.xz,footMean),bank=1.-plunge,l=foamLace(p.xz*.55,smoothstep(.15,.9,plunge),footMean*.6);
++    float churned=smoothstep(bank*1.15-.16,bank*1.15+.10,h*.78+l*.22+.10)*smoothstep(.05,.35,plunge);
++    vec3 white=vec3(1.02,1.03,1.02)*mix(1.,.55,ocean_gloom)*mix(vec3(.20,.25,.36),vec3(1.),ocean_day);
++    result=mix(result,white*mix(vec3(.36,.60,.66),vec3(1.),smoothstep(.22,.74,h+plunge*.10)),churned*.93);
++    foam*=1.-churned;
+   }
+   // L'ecume du sillage eclaircit l'eau (eau aeree) au lieu de poser du blanc pur dessus.
+   result=mix(result,mix(result,vec3(.88,.91,.90)*mix(.3,1.,ocean_day),.55),wakeFoam);
+@@ -647,7 +657,7 @@ vec3 shadeModernOcean() {
+   if(plunge>.01) {
+     float puff=oceanNoise(p.xz*.060+ocean_time*vec2(.09,.05))*.62+oceanNoise(p.xz*.17-ocean_time*vec2(.11,.16))*.38;
+     float cloud=smoothstep(.30,.95,plunge+(puff-.5)*.55)*.92;
+-    result=mix(result,vec3(.86,.93,.97)*mix(.84,1.04,puff)*mix(vec3(.15,.19,.27),vec3(.92),ocean_day),cloud*.75);
++    result=mix(result,vec3(.86,.93,.97)*mix(.84,1.04,puff)*mix(vec3(.15,.19,.27),vec3(.92),ocean_day),cloud*.22);      // les vraies boules de brume (WorldFalls) font le reste
+   }
+   // ---- Brume vers le vrai ciel de l'horizon, puis extinction au tres loin
+   vec3 horizonSky=oceanHorizonSky(-v);
+diff --git a/game/graphics/opengl_renderer/shaders/rock_desert.glsl b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+index 9387cd1a..d13402fb 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_desert.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+@@ -3,6 +3,9 @@
+ vec3 drPlane(vec2 p, float px, out vec2 slope) {
+   float bend = gNoise(p * vec2(.021, .05)) * 1.6; vec2 q = p + vec2(0., bend);        // bancs ondules
+   Matter m = rmTile(q, 7., 0.), wide = rmTile(q + 53., 39., 0.);
++  // grandes zones calmes (paroi lissee par le vent) entre les zones cassees : le meme contraste partout fatigue et gresille
++  float calm = smoothstep(-.22, .30, gNoise(p * vec2(.075, .11) + 17.) * .65 + gNoise(p * vec2(.21, .33) + 5.) * .35 + (m.height - .5) * .22);
++  m.slope *= mix(1., .38, calm); m.hole = mix(m.hole, max(m.hole, .80), calm * .75); m.color = mix(m.color, mix(vec3(rmLuma(m.color)), vec3(1.), .55) * mix(vec3(1.), m.color / max(rmLuma(m.color), .05), .6), calm * .75);
+   float nearby = 1. - smoothstep(.10, .60, px); slope = m.slope * .66 + wide.slope * mix(.70, .50, nearby);
+   vec3 c = vec3(.690, .520, .345) * m.color * mix(1., rmLuma(wide.color), mix(.70, .40, nearby)) * mix(1., wide.hole / .72, mix(.75, .45, nearby));
+   // couches du pays : lits plus creme ou plus roux, epais de plusieurs metres
+@@ -28,7 +31,9 @@ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
+   vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N, a = abs(n0), c = vec3(0.), g = vec3(0.); vec2 s;
+   vec3 ex = dFdx(eye_rel), ey = dFdy(eye_rel);
+-  float flat_ = smoothstep(.66, .86, n0.y);
++  // projection choisie surtout d'apres la vraie face : la normale lissee seule etirait la matiere sur les pans inclines
++  vec3 fn = cross(ex, ey); fn /= max(length(fn), 1e-12); fn = normalize(n0 + (dot(fn, n0) < 0. ? -fn : fn) * 1.5); a = abs(fn);
++  float flat_ = smoothstep(.62, .80, fn.y);
+   if (flat_ < 1.) {
+     float w = smoothstep(.35, .65, a.x * a.x / (a.x * a.x + a.z * a.z + 1e-5));
+     if (w > 0.) { rm_dx = ex.zy; rm_dy = ey.zy; c += w * drPlane(P.zy, px, s); g += w * vec3(0., s.y, s.x); }
+diff --git a/game/graphics/opengl_renderer/shaders/water_world.glsl b/game/graphics/opengl_renderer/shaders/water_world.glsl
+index 4a6e80a6..1515b58d 100644
+--- a/game/graphics/opengl_renderer/shaders/water_world.glsl
++++ b/game/graphics/opengl_renderer/shaders/water_world.glsl
+@@ -88,8 +88,12 @@ vec3 bigFall(vec3 P, vec3 n, vec4 legacy, vec3 light) {
+   FallWater f = fallShade(across * .55, tau, foot * .55, vec3(.09, .33, .40), clamp(light, vec3(.05), vec3(1.3)), behind, ground, 1.);
+   float cover = smoothstep(.01, .10, legacy.a) * body;
+   cover *= smoothstep(.82, .90, abs(normalize(cross(dFdx(P), dFdy(P))).y));      // parois raides : WorldFalls
++  cover *= smoothstep(.03, .16, normalize(cam_trans.xyz / 4096. - P).y);      // vu d'en dessous, un replat n'est qu'un disque plat : cache
+   // replats des rebords : eau peu profonde qui file, couverte de bulles qui derivent
+   float f1 = fract(fluid_time * .45), f2 = fract(f1 + .5), l = mix(lace(P.xz * 1.1 - f1 * vec2(.9, .7)), lace(P.xz * 1.1 - f2 * vec2(.9, .7) + 5.3), abs(f1 * 2. - 1.)); l = mix(l, .42, smoothstep(.08, .35, foot));
+-  vec3 lit = clamp(light, vec3(.05), vec3(1.1)), shallow = mix(mix(behind * vec3(.55, .80, .86), vec3(.09, .33, .40) * lit, .45), vec3(.92, .98, 1.) * lit, smoothstep(.14, .50, l) * .85);
++  vec3 lit = clamp(light, vec3(.05), vec3(1.1)); float h = boil(P.xz - vec2(.4, .3) * fluid_time, fluid_time, foot);
++  // jamais une plaque unie : bosses blanches, creux bleutes, trouees ou l'on voit l'eau
++  vec3 pure = mix(lit, vec3(dot(lit, vec3(.2126, .7152, .0722))) * vec3(1.02, 1., .97), .6), froth = min(pure * 1.40, vec3(1.2)) * mix(vec3(.38, .58, .67), vec3(1.), smoothstep(.26, .68, h * .75 + l * .35));
++  vec3 shallow = mix(mix(behind * vec3(.55, .80, .86), vec3(.09, .33, .40) * lit, .45), froth, smoothstep(.36, .62, h * .75 + l * .42) * .92);
+   return mix(clear, shallow, cover);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/world_fall.frag b/game/graphics/opengl_renderer/shaders/world_fall.frag
+index df217464..db7306bc 100644
+--- a/game/graphics/opengl_renderer/shaders/world_fall.frag
++++ b/game/graphics/opengl_renderer/shaders/world_fall.frag
+@@ -24,5 +24,10 @@ void main() {
+   float foam = clamp(smoothstep(.55, .0, r) * smoothstep(.20, .60, churn) * .95 + smoothstep(.14, .52, l * spread * 1.35 + (churn - .5) * .22 * spread) * .72, 0., 1.);
+   // l'ecume n'existe que posee sur l'eau : elle ne deborde pas dans le vide au bord d'une vasque
+   float under = (gl_FragCoord.z - z) / max(z, 1e-7) * dist * abs(normalize(eye - world).y); foam *= 1. - smoothstep(.10, .30, under);
+-  float a = foam * near * mix(.55, .92, power); if (a < .004) discard; color = vec4(light * mix(vec3(.74, .87, .92), vec3(1.), smoothstep(.25, .8, churn + foam * .3)), a);
++  // jamais une plaque unie : bouillons bombes (blancs sur le dessus, bleutes dans les creux), trouees d'eau qui grandissent en s'eloignant
++  float heave = boil(world.xz - d * fluid_time * .5, fluid_time, footprint);
++  float holes = smoothstep(.05, .75, r) * .62; foam *= mix(1., smoothstep(holes - .12, holes + .12, heave * .6 + l * .4), .88);
++  float a = foam * near * mix(.55, .90, power); if (a < .004) discard;
++  vec3 pure = mix(light, vec3(dot(light, vec3(.2126, .7152, .0722))) * vec3(1.02, 1., .97), .6), white = min(pure * 1.45, vec3(1.2));
++  color = vec4(white * mix(vec3(.40, .60, .68), vec3(1.), smoothstep(.22, .66, heave * .65 + l * .45 + (1. - r) * .10)), a);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/world_run.frag b/game/graphics/opengl_renderer/shaders/world_run.frag
+index 5a7e6a34..8765d22f 100644
+--- a/game/graphics/opengl_renderer/shaders/world_run.frag
++++ b/game/graphics/opengl_renderer/shaders/world_run.frag
+@@ -6,32 +6,43 @@ uniform vec3 weather_sky, weather_sun_color, weather_sun_dir; uniform float weat
+ float fluidHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+ float fluidNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(fluidHash(i), fluidHash(i+vec2(1,0)), f.x), mix(fluidHash(i+vec2(0,1)), fluidHash(i+vec2(1,1)), f.x), f.y); }
+ #include "water_fall.glsl"
+-// paquets d'eau qui tombent : larges masses, gerbes en forme de cometes, dechirures fines. p en metres (travers, chute), jamais des cheveux
+-float plume(vec2 p, float foot) {
+-  float w = (fluidNoise(p * vec2(.45, .13)) - .5) * 1.7, big = fluidNoise(vec2(p.x * .8 + w, p.y * .17)), x = p.x + w * .55;
+-  float mid = fluidNoise(vec2(x * 2.1 + 7., p.y * .46 + big * 1.6)), fine = fluidNoise(vec2(x * 5.1 + mid * 1.2, p.y * 1.25 + mid * 2.)), dust = fluidNoise(vec2(x * 11.3 + fine, p.y * 3.1));
+-  return big * .40 + mid * .32 + mix(fine, .5, smoothstep(.06, .25, foot)) * .19 + mix(dust, .5, smoothstep(.03, .12, foot)) * .09;
++uniform sampler2DArray fall_matter; uniform int mist;
++// paquets d'eau en comete (chute/matiere.py), carreau de 6 m x 14 m ; deux tirages glissent l'un sur l'autre : les paquets se
++// depassent et se recouvrent, le dessin ne se repete jamais tel quel. x masse, y gouttes, zw pente
++vec4 packets(vec2 p, float t) {
++  vec4 a = texture(fall_matter, vec3(p / vec2(6., 14.), 0.)), b = texture(fall_matter, vec3((p + vec2(2.3, 5.1 - t * 2.1)) * vec2(1.23, 1.12) / vec2(6., 14.), 1.));
++  float k = smoothstep(-.16, .16, b.x - a.x); vec4 r = mix(a, b, k); r.x = max(a.x, b.x) * .62 + (a.x + b.x) * .19; return r;
+ }
+ void main() {
+   float outdoor = weather_outdoor * (1. - run_inside);
+   vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - world); float dist = length(eye - world), foot = max(length(dFdx(world)), length(dFdy(world))), big = smoothstep(3., 14., total);
+   vec3 open = mix(vec3(dot(weather_sky, vec3(.33))), weather_sky, mix(.45, 1., weather_day)) * .85 + weather_sun_color * .42 * weather_day * (1. - .6 * weather_cloud) + mix(vec3(.28, .335, .42), vec3(.055, .070, .10), weather_day); float y = dot(native_light, vec3(.2126, .7152, .0722));
+   vec3 inside = mix(vec3(y) * vec3(.88, 1.02, 1.08), native_light, .45) * 1.25 * mix(1., mix(.24, .84, weather_day), run_inside) + vec3(.05, .06, .065), light = clamp(mix(inside, open * mix(.55, 1., smoothstep(.10, .60, y)), outdoor), .02, 1.1);
+-  vec2 p = vec2(across * mix(1.6, 1., big) + seed * 3.7, (fallTime(drop) - fluid_time * .80) * mix(9., 12., big));
+-  float m = plume(p, foot), e = max(.09, foot), mx = plume(p + vec2(e, 0.), foot), my = plume(p + vec2(0., .35), foot);
++  float r = abs(side), body = 1. - r;
++  if (mist == 1) {        // embruns : voile tres doux qui deborde de la chute et l'attache a la roche
++    float z = texelFetch(tex_T26, ivec2(gl_FragCoord.xy), 0).r, gap = z > 0. ? max((gl_FragCoord.z - z) / max(z, 1e-7) * dist, 0.) : 9.;
++    float n = fluidNoise(vec2(across * .8 + seed, drop * .35 - fluid_time * 1.7)) * .6 + fluidNoise(vec2(across * 1.9 + seed * 2., drop * .8 - fluid_time * 3.1)) * .4;
++    float a = (1. - r * r) * (1. - r * r) * smoothstep(.15, .85, n + .12) * smoothstep(.6, 7., drop) * smoothstep(0., 1.2, gap) * smoothstep(0., 1.5, start) * smoothstep(2., 6., dist) * .17 * big;
++    if (a < .003) discard; color = vec4(min(light * 1.05, vec3(1.)), a); return;
++  }
++  vec2 p = vec2(across + seed * 3.7, (fallTime(drop) - fluid_time * .80) * mix(8., 11., big));
++  vec4 w = packets(p, fluid_time); float m = w.x; vec2 slope = atanh(clamp(w.zw * 2. - 1., -.97, .97));
+   vec2 px = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / px;
+   float z = texelFetch(tex_T26, ivec2(gl_FragCoord.xy), 0).r, gap = z > 0. ? max((gl_FragCoord.z - z) / max(z, 1e-7) * dist, 0.) : 9.;
+-  vec3 behind = texture(tex_T25, clamp(screen + vec2(m - mx, m - my) * 60. / px * clamp(8. / dist, .2, 1.), .001, .999)).rgb;
+-  // l'eau blanchit en tombant ; les masses gardent du relief (cote soleil clair, cote oppose bleute)
+-  float age = smoothstep(0., mix(4.5, 3., big), drop), line = mix(.68, .44, age), white = smoothstep(line - .13, line + .13, m), veil = smoothstep(line - .30, line, m);
+-  vec3 L = normalize(weather_sun_dir), N = normalize(normal + sideways * (m - mx) / e * .9 + vec3(0., (my - m) * 1.6, 0.)); float turn = clamp(dot(N, normalize(L + V)) * .5 + .5, 0., 1.), shade = clamp(turn * 1.15 - .15 + (m - .5) * 1.1, 0., 1.);
+-  vec3 water = mix(behind * mix(vec3(1.), tint * 2.2, .45), tint * light * 1.45, mix(.35, .60, big)), pale = mix(tint * 1.9, vec3(.60, .80, .88), .55) * light * .85, snow = mix(vec3(.47, .67, .80), vec3(1.), smoothstep(.20, .85, shade)) * min(light * 1.20, vec3(1.08));
+-  vec3 c = mix(mix(water, pale, veil * .7), snow, white);
+-  c += (weather_sky * outdoor + light * (1. - outdoor) * .6) * pow(1. - abs(dot(normalize(normal), V)), 3.) * .25 * (1. - white) + weather_sun_color * outdoor * weather_day * (1. - weather_cloud) * pow(max(dot(N, normalize(V + L)), 0.), 60.) * .30 * (1. - white * .6);
+-  // bords et naissance : l'eau s'ouvre en meches qui tombent, jamais une ligne droite ni un sommet carre
+-  float r = abs(side), body = 1. - r, tear = (m - .5) * 2.1 + (fluidNoise(vec2(p.x * 1.3 + 31., p.y * .24)) - .5) * .7, wide = mix(.22, .42, age);
+-  float cover = smoothstep(wide - .20, wide + .20, body + tear * .55) * smoothstep(0., .16, body);
+-  cover *= smoothstep(.0, 1., (start + .15) / 1.1 + tear * .5 - .1) * smoothstep(0., .30, gap) * smoothstep(-.42, .25, total - start);
+-  float alpha = mix(mix(.45, .74, big) + veil * .16, .97, white) * cover * smoothstep(.4, 1.6, dist); if (alpha < .004) discard;
++  vec3 behind = texture(tex_T25, clamp(screen + slope * vec2(-7., 5.) / px * clamp(8. / dist, .2, 1.), .001, .999)).rgb;
++  // l'eau blanchit en tombant : claire et teintee a la naissance, presque toute en ecume apres quelques metres
++  float age = smoothstep(0., mix(4.5, 3.5, big), drop), line = mix(.66, .33, age), soft = .11 + min(foot, .3) * .25, white = smoothstep(line - soft, line + soft, m), veil = smoothstep(line - .34, line, m);
++  vec3 L = normalize(mix(normalize(vec3(.35, .80, .30) + V * .5), normalize(weather_sun_dir), weather_day * outdoor)), N = normalize(normal - sideways * slope.x * .62 + vec3(0., 1., 0.) * (slope.y * .8 + .10));
++  // relief : flanc au soleil blanc, flanc oppose bleu ; creux entre les paquets plus sombres
++  float sun = (dot(N, L) - dot(normalize(normal + vec3(0., .1, 0.)), L)) * .75, depth_ = smoothstep(line - .10, line + .42, m), shade = clamp(.25 + sun + depth_ * .50 + (w.y - .5) * .30 + age * .10, 0., 1.);
++  vec3 water = mix(behind * mix(vec3(1.), tint * 2.2, .45), tint * light * 1.35, mix(.35, .62, big)), pale = mix(tint * 1.7, vec3(.56, .77, .84), .55) * light * .85;
++  vec3 pure = mix(light, vec3(dot(light, vec3(.2126, .7152, .0722))) * vec3(1.03, 1., .97), .65), snow = mix(mix(vec3(.24, .34, .42), vec3(.40, .58, .67), mix(1., weather_day, outdoor)), vec3(1.), shade) * min(pure * 1.62 * mix(mix(.78, .46, run_inside), 1., outdoor), vec3(1.30));
++  vec3 c = mix(mix(water, pale, veil * .75), snow, white);
++  c += (weather_sky * outdoor + light * (1. - outdoor) * .6) * pow(1. - abs(dot(normalize(normal), V)), 3.) * .20 * (1. - white) + weather_sun_color * outdoor * weather_day * (1. - weather_cloud) * pow(max(dot(N, normalize(V + L)), 0.), 40.) * .30 * (1. - white * .5);
++  // silhouette : pres du bord, seuls les paquets les plus epais restent ; le bord avance et recule tout au long de la chute
++  float sway = fluidNoise(vec2(drop * .33 + seed * 5. + sign(side) * 17., fluid_time * .21 + seed)) * .30 + fluidNoise(vec2(p.y * .55, seed + side * 3.)) * .16;
++  float keep = body - .06 - sway * mix(.55, 1.25, age), cover = smoothstep(-.10, .26, keep + (m - .5) * mix(.45, .95, age)) * smoothstep(0., .10, body);
++  cover *= smoothstep(.0, 1., (start + .15) / 1.1 + (m - .5) * 1.1 - .1) * smoothstep(0., .45 + .5 * age, gap) * smoothstep(-.42, .25, total - start);
++  float alpha = mix(mix(.40, .70, big) + veil * .18, .98, white) * cover * smoothstep(.4, 1.6, dist); if (alpha < .004) discard;
+   color = vec4(c, alpha);
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/world_run.vert b/game/graphics/opengl_renderer/shaders/world_run.vert
+index 17969fab..b8c77fa2 100644
+--- a/game/graphics/opengl_renderer/shaders/world_run.vert
++++ b/game/graphics/opengl_renderer/shaders/world_run.vert
+@@ -1,12 +1,12 @@
+ #version 410 core
+ layout(location=0) in vec3 position_in; layout(location=1) in vec3 along_in; layout(location=2) in vec4 shape_in; layout(location=3) in vec3 id_in;
+-uniform mat4 pc_camera; uniform vec4 cam_trans; uniform float fluid_time; uniform sampler1D run_light;
++uniform mat4 pc_camera; uniform vec4 cam_trans; uniform float fluid_time; uniform sampler1D run_light; uniform int mist;
+ out vec3 world, normal, sideways; out float side, across, drop, start; flat out float seed, total; flat out vec3 native_light;
+ vec4 project(vec3 p) { vec4 r = -pc_camera * vec4(p * 4096. - cam_trans.xyz, 1.); r.y *= (512. / 416.) * .5; return r; }
+ void main() {
+   vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - position_in), s = cross(along_in, V); float l = length(s); s = l > .05 ? s / l : normalize(cross(along_in, vec3(.3, 1., .2)));
+   side = shape_in.x; drop = shape_in.z; total = shape_in.w; seed = id_in.x; start = id_in.z; native_light = texelFetch(run_light, int(id_in.y + .5), 0).rgb;
+-  float t = fluid_time, k = smoothstep(0., 3., drop), half_ = shape_in.y * mix(1.15, 1.45, smoothstep(2., 20., drop)), wave = sin(drop * 1.3 - t * 5.1 + seed) * .06 + sin(drop * 3.1 - t * 9.3 + seed * 2.) * .03;
++  float t = fluid_time, k = smoothstep(0., 3., drop), half_ = shape_in.y * mix(1.15, 1.45, smoothstep(2., 20., drop)) * (mist == 1 ? 1.5 + .9 * smoothstep(2., 18., drop) : 1.18), wave = sin(drop * 1.3 - t * 5.1 + seed) * .06 + sin(drop * 3.1 - t * 9.3 + seed * 2.) * .03;
+   // la nappe du decor est plaquee sur la roche : l'eau s'en ecarte, vers la camera
+-  world = position_in + s * (side * half_ + wave * k) + V * min(.55, .25 + .03 * drop); across = side * half_; sideways = s; normal = normalize(V + s * side * .8); gl_Position = project(world);
++  world = position_in + s * (side * half_ + wave * k) + V * (min(.55, .25 + .03 * drop) + (mist == 1 ? .25 : 0.)); across = side * half_; sideways = s; normal = normalize(V + s * side * .8); gl_Position = project(world);
+ }
+-- 
+2.54.0.windows.1
+

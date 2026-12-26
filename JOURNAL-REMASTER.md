@@ -819,3 +819,17 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
   teinte propre à chaque tôle, rouille qui coule sous les joints ; motif en croix gardé (`cityMetal`, réglage 15 + 48).
 - **Regardé** : porte à 14 h et 21 h, vue du désert à 14 h. Nouveaux feux du désert vus de jour : bons.
 - Correctif moteur : 0095.
+
+## 55. Désert : grande cascade et roche (26/12/2026)
+
+- **Pourquoi** : revue au critère « jeu d'aujourd'hui ». La cascade avait des traits de pinceau tous pareils, des bords droits, une plaque d'écume
+  grise et des disques plats sur les rebords ; la roche était aussi cassée partout, donc grésillante.
+- **Matière de l'eau** (`chute/matiere.py`, nouvelle) : des milliers de paquets d'eau en forme de comètes, de cinq tailles, rangés dans une image
+  de 6 m x 14 m sans couture (`chute/matiere.rgba`, non versionnée, à recalculer avec le script ; unité 12 pendant le dessin des chutes).
+- **Coulées** (`world_run.*`) : deux tirages qui se dépassent, relief éclairé (blanc au soleil, bleu à l'ombre), bords effilochés qui avancent et
+  reculent, voile d'embruns autour. Commun à toutes les cascades du jeu : désert, forêt, égouts, palais (jets de la coupe compris).
+- **Pied** : la mer dessine un vrai bouillon troué (`plungeBoil`, `modern_ocean_surface.frag`) ; même idée pour les autres bassins (`boil`, `foam_cells.glsl`).
+- **Roche du désert** (`rock_desert.glsl`) : zones lissées par le vent entre les zones cassées ; projection choisie d'après la vraie face (plus de matière étirée).
+- **Regardé** : cascade du désert 14 h et 21 h, palais 14 h et 22 h, égouts sewj, petite chute de la forêt. 0 erreur de shader, 11,5 ms par image à la cascade.
+- **Reste** : morceaux de coulées courts en haut de la petite chute de la forêt, grande chute de la forêt (caméra dans le mur), templea, foretb.
+- Correctif moteur : 0096.
