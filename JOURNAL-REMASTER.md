@@ -772,3 +772,12 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Orbes** : œuf gravé (volutes, joncs, godrons), calculé dans `vehicle.glsl` (`orbRelief`) ; le halo rouge du jeu, qui en faisait une bulle, est devenu une lueur dorée discrète.
 - **Gouffres des chutes** : le jeu y posait un plan noir ; c'est une eau sombre qui remue (`palaceAbyss`).
 - Correctifs moteur : 0087, 0088.
+
+## 50. Revue générale, Spargus : métal qui grésillait, taches de la nuit (26/12/2026)
+
+- **Métal de la ville** (volets, portes, poutres, tôles) : points blancs et noirs de loin. `cityMetal` lisait la matière sans la taille du pixel
+  (`rm_dx`, `rm_dy` non donnés). **Règle** : toujours les donner avant `rmTile`.
+- **Nuit, partout** (`modern_tone.frag`) : le passage du clair de lune à la lumière chaude avait un seuil net, chaque caillou basculait du bleu à l'orange. Il est progressif et jugé sur une zone plus large.
+- **Lumière des feux** (`modern_fire_light.frag`) : elle respire doucement (±8 %) au lieu de vaciller vite (±24 %).
+- **Dalles au sol** : flancs moins étirés. **Regardé** : ville 14 h et 21 h, arène 21 h. Reste : fumées sombres devant la falaise, bords des dalles.
+- Correctifs moteur : 0089, 0090.
