@@ -858,3 +858,29 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - Matière : `plantV4` (`vehicle.glsl`). Pieds prolongés sous le sable (le modèle est plat, le terrain en pente).
 - Outil : `REMASTER_DUMP_MERC=<début du nom>` écrit un modèle mobile dans `qa/merc-<nom>.txt` (non versionné).
 - Contrôlé à 14 h et 22 h, de près et de loin ; 7,3 ms de carte graphique. **Pas encore essayé** : écraser un paquet en voiture.
+
+## 58. Désert : palmiers, ruines, cailloux, dalles, pont (26/12)
+
+- **Palmiers entiers** (zones B, E, H ; `desert-remaster/palms/troncs.py`, `shaders/palm_bark.glsl`) : troncs à texture étirée, pieds
+  déchirés et racines de dessin animé remplacés. Bases de palmes coupées qui se recouvrent en spirale, tête renflée hérissée de
+  moignons, 26 à 60 vraies racines par arbre qui suivent l'envergure d'origine et plongent dans le sable, tiges de palmes fibreuses.
+  Même axe, même grosseur, même hauteur. Les anciennes racines sont retirées face par face : l'option `drop` de l'outil ne
+  marche que pour les buissons.
+- **Ruines** : fronton de béton gris de la zone H → **pierre de taille** (`ashlar`, `stone_city.glsl`, matière 12 + 48) : gros blocs,
+  joints creusés, arêtes ébréchées. Aussi sur `des-totem-stone-trim` (encadrements, tours).
+- **Dessus des rochers plats** (`slabTop`, `rock_desert.glsl`) : l'image tachée étirée devient une dalle de grès fracturée, sable dans les creux.
+- **Cailloux** (`ShrubSmooth.h`) : les coquilles de 3 triangles deviennent de vraies pierres taillées, à moitié enfoncées (31 000 pour la
+  zone E). Rangées par cases de 40 m : seules les cases visibles sont dessinées (3 ms → 0,4 ms).
+- **Bug corrigé** : `palace_eye` (position de la caméra) n'était donné qu'aux plantes ; les pierres des buissons étaient éclairées à
+  l'envers une fois sur deux (d'où les cailloux noirs, en ville aussi).
+- **Pont de la zone F** : parquet neuf → gros madriers grisés, sable entre les planches ; nappes de sable aux bords minces et
+  irréguliers (`desert-remaster/sand/bords.py`).
+- **Construction** : une géométrie écrite en texte ne doit pas dépasser 2 Go (échec de la zone B) ; format compact `add_bin` utilisé.
+- **Mesuré** à 14 h, 0 erreur de shader : zone H 12,0 ms puis zone B 7,7 ms de carte graphique (une vue chacune). Zone F : 17,1 ms avant
+  l'allègement de la pierre de taille, **pas remesurée depuis**.
+- **Reste à faire** :
+  - grand palmier penché de la zone H : posé au sol maintenant, mais ses racines sont presque toutes enterrées (`floor`, troncs.py) ;
+  - village de la zone G : la pierre des piliers est bonne, mais les murs sont coupés en grands carreaux gris-bleu et ocre aux bords nets ;
+  - oasis : les vues du circuit tombent contre une paroi noire veinée (objet du jeu ou caméra mal placée : pas encore cherché) ;
+  - pas revus : cailloux de la ville après ces changements, palmiers de la zone B de près, ruine de nuit, cactus écrasés en voiture.
+- Correctif moteur : 0099. Arrêt demandé par l'utilisateur après ce test.

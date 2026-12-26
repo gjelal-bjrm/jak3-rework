@@ -204,7 +204,7 @@ def roots():
 
 
 frond_protos = {f['proto'] for f in faces if f['material'] == 'des-palm-leaf-01'}
-fans(); reeds(); roots()
+fans(); reeds()      # roots() : remplace par palms/troncs.py (troncs entiers)
 patch = {'description': f'{LEVEL} : palmiers eventail et roseaux refaits', 'remove': remove, 'add': add,
          'new_textures': [{'name': n, 'page': 'remaster-desert-plants-v3', 'width': w, 'height': h, 'rgba_file': str(HERE / f'{f}.rgba')} for n, (f, w, h) in FILES.items() if n in used]}
 if any(f['material'] == 'des-shrub-cattail' for f in faces): patch['drop'] = [{'tree_type': 'shrub', 'materials': ['des-shrub-cattail']}]

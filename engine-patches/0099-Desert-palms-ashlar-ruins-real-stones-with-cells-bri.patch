@@ -1,0 +1,581 @@
+From e9cea1144ee99750924fb29048ff40184d72cbcd Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:12:07 +0100
+Subject: [PATCH] Desert palms, ashlar ruins, real stones with cells, bridge
+ deck and sand edges (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/custom_data/Tfrag3Data.h               |   7 +
+ game/graphics/opengl_renderer/ShrubNormals.h  |   3 +-
+ .../background/PalaceMaterials.h              |  15 +-
+ .../opengl_renderer/background/Shrub.cpp      |  12 ++
+ .../opengl_renderer/loader/ShrubSmooth.h      | 160 ++++++++++--------
+ .../opengl_renderer/shaders/palm_bark.glsl    |  50 ++++++
+ .../opengl_renderer/shaders/rock_desert.glsl  |  30 +++-
+ .../opengl_renderer/shaders/shrub.frag        |  10 +-
+ .../opengl_renderer/shaders/stone_city.glsl   |  33 +++-
+ .../opengl_renderer/shaders/tfrag3.frag       |   8 +
+ 10 files changed, 237 insertions(+), 91 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/palm_bark.glsl
+
+diff --git a/common/custom_data/Tfrag3Data.h b/common/custom_data/Tfrag3Data.h
+index c3fdc024..3d45d14a 100644
+--- a/common/custom_data/Tfrag3Data.h
++++ b/common/custom_data/Tfrag3Data.h
+@@ -236,6 +236,13 @@ struct ShrubDraw {
+   u32 num_triangles = 0;
+ 
+   u16 proto_idx = 0;
++
++  // remaster : cailloux refaits au chargement, ranges par cases (grosses pierres d'abord) ; non enregistre dans le fichier
++  struct Cell {
++    float x, y, z, r;            // sphere englobante (unites du jeu)
++    u32 first, count, big;       // tranche d'indices ; big : la part a garder au loin
++  };
++  std::vector<Cell> cells;
+   void serialize(Serializer& ser);
+ };
+ 
+diff --git a/game/graphics/opengl_renderer/ShrubNormals.h b/game/graphics/opengl_renderer/ShrubNormals.h
+index 8e52dbee..394f6ed1 100644
+--- a/game/graphics/opengl_renderer/ShrubNormals.h
++++ b/game/graphics/opengl_renderer/ShrubNormals.h
+@@ -21,7 +21,8 @@ std::vector<N> build(const Tree& tree, const Textures& textures) {
+   };
+   for (size_t t = 0; t < textures.size(); t++) {
+     if (textures[t].debug_name != "city-cactus-skin-v3" && textures[t].debug_name != "city-cactus-bloom-v3" &&
+-        textures[t].debug_name.rfind("plant-smooth-", 0) != 0) continue;
++        textures[t].debug_name != "des-shrub-pebbles" && textures[t].debug_name != "des-rock-shrub-01" &&
++        textures[t].debug_name != "wascity-ditch-wall-top-to-ground" && textures[t].debug_name.rfind("plant-smooth-", 0) != 0) continue;
+     std::unordered_map<u64, N> sum;
+     for (int pass = 0; pass < 2; pass++) {
+       for (const auto& draw : tree.static_draws) {
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 0908eaaa..7cdbacba 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -226,8 +226,8 @@ class PalaceMaterials {
+         glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, tint[look]);
+         glUniform1f(glGetUniformLocation(program, "stone_peel"), peel[look]);
+         // maconnerie nue (12) : 0 moellons de la ville, 1 et 2 pierres de taille du desert (temple, totems)
+-        static const float size[3] = {1.f, 1.7f, 2.9f}, hue[3][3] = {{1.f, 1.f, 1.f}, {1.02f, .93f, .80f}, {1.04f, .93f, .77f}};
+-        const int block = (sand & 15) == 12 ? std::min(sand >> 4, 2) : 0;
++        static const float size[4] = {1.f, 1.7f, 2.9f, 4.f}, hue[4][3] = {{1.f, 1.f, 1.f}, {1.02f, .93f, .80f}, {1.04f, .93f, .77f}, {1.10f, 1.f, .84f}};   // 3 : gros blocs tailles
++        const int block = (sand & 15) == 12 ? std::min(sand >> 4, 3) : 0;
+         glUniform1f(glGetUniformLocation(program, "stone_size"), size[block]);
+         if ((sand & 15) == 12) glUniform3fv(glGetUniformLocation(program, "stone_tint"), 1, hue[block]);
+       }
+@@ -238,7 +238,7 @@ class PalaceMaterials {
+         glUniform1f(glGetUniformLocation(program, "stone_size"), rampart ? 2.4f : 1.f);
+         static const float keep[3] = {.12f, .72f, .50f}, rust[3] = {.38f, .30f, .45f};
+         glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && ((sand >> 4) & 1) ? 1.f : 0.f, k == 1 || rampart ? 1.f : 0.f,
+-                    wood && sand >= 9 + 32 ? .72f : 0.f);   // bois +32 : bardage ou plancher en planches (largeur en m)
++                    wood && sand >= 9 + 48 ? 1.35f : wood && sand >= 9 + 32 ? .72f : 0.f);   // bois +32 : bardage ou plancher en planches (largeur en m)
+         glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? (sand >= 9 + 32 ? 0.f : .25f) : rampart ? .66f : keep[k]);
+         glUniform1f(glGetUniformLocation(program, "metal_rust"), rust[k]);
+       }
+@@ -270,7 +270,7 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+       glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+       glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+     }
+-    if (kind) glUniform3f(glGetUniformLocation(program,"palace_eye"),
++    glUniform3f(glGetUniformLocation(program,"palace_eye"),
+         state->camera_pos[0]/4096.f,state->camera_pos[1]/4096.f,state->camera_pos[2]/4096.f);
+     // Roches de l'arene : texture plaquee selon le monde (strates horizontales, ni etirement ni torsion).
+     // Le plaquage natif etire ces textures de 2 a 9 fois ; invisible en 2004, flagrant avec les textures HD.
+@@ -345,15 +345,15 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         {"wascitya-airlock-door", 15 + 16}, {"wascitya-airlock-metal-bits", 15 + 16}, {"wascity-steel-bar-HI", 15 + 16},
+         {"des-wascity-cement-road", 13}, {"des-wascity-outerwall-metal-b", 15 + 48}, {"des-wascity-outerwall-metal-d", 15 + 48},
+         {"des-corral-metal-01", 15 + 16}, {"des-corral-plate-02", 15 + 16},
+-        {"des-beach-01", 4},
++        {"des-beach-01", 4}, {"des-sable-bord-v4", 4},
+         {"des-rock-01", 5}, {"des-mount-01", 5}, {"des-mount-02", 5}, {"des-mount-bottom-01", 5}, {"des-cliff-trans-01", 5},   // roche du desert
+         {"des-cliff-01", 5}, {"des-cliff-top-01", 5}, {"des-cliff-top-02", 5}, {"des-cliff-top-03", 5}, {"des-cliff-top-04", 5},
+         {"des-cliff-top-05", 5}, {"des-red-rock-01", 5 + 16}, {"des-wascity-outerwall-rock", 5 + 32},
+         // grottes, ruines, temple, totems, corral, ponts et toles du desert
+         {"des-cave-rock", 5}, {"des-cave-wall-01", 5}, {"des-cave-floor-01", 5}, {"des-mount-sand-trans", 5}, {"des-mud", 6},
+         {"des-ruins-bottom-01", 12}, {"des-ruins-bottom-02", 11 + 48}, {"des-ruins-top-01", 10 + 48}, {"des-ruins-top-02", 10 + 48},
+-        {"des-ruins-top-03", 10 + 64}, {"des-ruins-roof-01", 10 + 64}, {"des-ruins-wall-01", 10 + 64},
+-        {"des-temple-brick-01", 12 + 16}, {"des-temple-stone-01", 12 + 32}, {"des-totem-stone-01", 12 + 32}, {"des-totem-stone-trim", 12 + 16},
++        {"des-ruins-top-03", 10 + 64}, {"des-ruins-roof-01", 10 + 64}, {"des-ruins-wall-01", 12 + 48},
++        {"des-temple-brick-01", 12 + 16}, {"des-temple-stone-01", 12 + 32}, {"des-totem-stone-01", 12 + 32}, {"des-totem-stone-trim", 12 + 48},
+         {"des-wasmetal01", 15 + 16}, {"des-wasmetal02", 15 + 16}, {"des-wasmetal04", 15 + 16}, {"des-wasmetal06", 15 + 16}, {"des-wasmetal07", 15 + 16},
+         {"des-wasmetal12", 15 + 16}, {"des-wasmetal19", 15 + 16}, {"des-wasmetal20", 15 + 32}, {"des-wasmetal22", 15 + 16}, {"des-wasmetal25", 15 + 16},
+         {"des-wasmetal26", 15 + 16}, {"des-corral-metal-02", 15 + 16}, {"des-corral-metal-03", 15 + 16}, {"des-corral-metal-04", 15 + 32},
+@@ -365,6 +365,7 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         {"waspala-cliff-rock-01", 256 + 7 + 48}, {"waspala-cliff-rock-02", 256 + 7 + 48}, {"waspala-cliff-rock-top", 256 + 7 + 48},
+         {"waspala-small-rocks", 256 + 7 + 48}, {"wstd-rockwall-01", 256 + 7 + 48}, {"wstd-small-rockwall-01", 256 + 7 + 48},
+         {"wstd-interior-rock01", 256 + 7 + 48},
++        {"des-palm-bark-v4", 8},      // troncs et racines de palmier (palm_bark.glsl)
+         {"des-shrub-pebbles", 8}, {"des-rock-shrub-01", 8},      // cailloux du desert (shrub.frag)
+         {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
+         {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 48}, {"wascitya-airlock-metal", 15 + 16},
+diff --git a/game/graphics/opengl_renderer/background/Shrub.cpp b/game/graphics/opengl_renderer/background/Shrub.cpp
+index 80ad549a..55d423ea 100644
+--- a/game/graphics/opengl_renderer/background/Shrub.cpp
++++ b/game/graphics/opengl_renderer/background/Shrub.cpp
+@@ -415,6 +415,18 @@ void Shrub::render_tree(int idx,
+     if (render_state->no_multidraw) {
+       glDrawElements(GL_TRIANGLE_STRIP, singledraw_indices.second, GL_UNSIGNED_INT,
+                      (void*)(singledraw_indices.first * sizeof(u32)));
++    } else if (!draw.cells.empty()) {      // remaster : cailloux, seulement les cases visibles ; au loin, les grosses pierres
++      static std::vector<GLsizei> counts; static std::vector<const void*> offsets; counts.clear(); offsets.clear();
++      for (const auto& cell : draw.cells) {
++        const math::Vector4f sphere(cell.x, cell.y, cell.z, cell.r);
++        if (!sphere_in_view_ref(sphere, settings.camera.planes)) continue;
++        const float dx = cell.x - render_state->camera_pos[0], dy = cell.y - render_state->camera_pos[1], dz = cell.z - render_state->camera_pos[2];
++        const float away = std::sqrt(dx * dx + dy * dy + dz * dz) - cell.r;
++        const u32 n = away > 4096.f * 130.f ? cell.big : cell.count;
++        if (!n || away > 4096.f * 420.f) continue;
++        counts.push_back(n); offsets.push_back((const void*)(size_t(cell.first) * sizeof(u32)));
++      }
++      if (!counts.empty()) glMultiDrawElements(GL_TRIANGLE_STRIP, counts.data(), GL_UNSIGNED_INT, offsets.data(), (GLsizei)counts.size());
+     } else {
+       glMultiDrawElements(GL_TRIANGLE_STRIP,
+                           &m_cache.multidraw_count_buffer[multidraw_indices.first], GL_UNSIGNED_INT,
+diff --git a/game/graphics/opengl_renderer/loader/ShrubSmooth.h b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+index 4fee0d4c..1f3d5381 100644
+--- a/game/graphics/opengl_renderer/loader/ShrubSmooth.h
++++ b/game/graphics/opengl_renderer/loader/ShrubSmooth.h
+@@ -1,6 +1,10 @@
+ #pragma once
+-// Cailloux du desert : les pyramides a 4 faces d'origine sont retaillees au chargement. Pointe rabattue et decalee, aretes
+-// bombees et irregulieres : une pierre erodee, au meme endroit et de meme taille. Les grosses pierres sont redecoupees deux fois.
++#include <algorithm>
++#include <array>
++#include <functional>
++#include <map>
++// Cailloux du desert et de la ville : chaque pyramide creuse d'origine (3 ou 4 triangles) devient, au chargement, une vraie pierre
++// taillee et usee, a moitie enfoncee dans le sable : meme place, meme orientation, meme grandeur.
+ #include "game/graphics/opengl_renderer/loader/MercSmooth.h"
+ 
+ namespace shrub_smooth {
+@@ -16,86 +20,100 @@ inline V3 cross(const V3& a, const V3& b) { return V3(a.y() * b.z() - a.z() * b.
+ 
+ inline bool stone(const std::string& n) { return n == "des-shrub-pebbles" || n == "des-rock-shrub-01" || n == "wascity-ditch-wall-top-to-ground"; }
+ 
++// Pierre taillee : boule redecoupee, coupee par des plans au hasard (facettes et aretes), usee en lits. Unite : rayon 1.
++struct Ball { std::vector<V3> v; std::vector<std::array<u32, 3>> t; };
++inline const Ball& ball(int level) {                                  // 0 : octaedre coupe une fois ; 1, 2 : icosaedre coupe une, deux fois
++  static const std::array<Ball, 3> all = [] {
++    std::array<Ball, 3> out;
++    const auto split = [](const Ball& in) {
++      Ball o; o.v = in.v; std::unordered_map<u64, u32> mid;
++      const auto m = [&](u32 a, u32 b) { const u64 k = ((u64)std::min(a, b) << 32) | std::max(a, b); auto [it, fresh] = mid.try_emplace(k, (u32)o.v.size()); if (fresh) o.v.push_back(unit(in.v[a] + in.v[b])); return it->second; };
++      for (const auto& t : in.t) { const u32 a = m(t[0], t[1]), b = m(t[1], t[2]), c = m(t[2], t[0]); o.t.push_back({t[0], a, c}); o.t.push_back({a, t[1], b}); o.t.push_back({c, b, t[2]}); o.t.push_back({a, b, c}); }
++      return o;
++    };
++    Ball oct; oct.v = {V3(1, 0, 0), V3(-1, 0, 0), V3(0, 1, 0), V3(0, -1, 0), V3(0, 0, 1), V3(0, 0, -1)};
++    oct.t = {{0, 2, 4}, {4, 2, 1}, {1, 2, 5}, {5, 2, 0}, {4, 3, 0}, {1, 3, 4}, {5, 3, 1}, {0, 3, 5}};
++    Ball ico; const float g = 1.618034f;
++    for (const V3& p : {V3(-1, g, 0), V3(1, g, 0), V3(-1, -g, 0), V3(1, -g, 0), V3(0, -1, g), V3(0, 1, g), V3(0, -1, -g), V3(0, 1, -g), V3(g, 0, -1), V3(g, 0, 1), V3(-g, 0, -1), V3(-g, 0, 1)}) ico.v.push_back(unit(p));
++    ico.t = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8}, {3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9}, {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}};
++    out[0] = split(oct); out[1] = split(ico); out[2] = split(out[1]); return out;
++  }();
++  return all[level];
++}
++
+ inline void smooth(tfrag3::Level& level) {
+-  size_t before = 0, after = 0;
++  size_t before = 0, after = 0, stones = 0;
+   for (auto& tree : level.shrub_trees) {
+-    auto& V = tree.unpacked.vertices;
+-    std::vector<u32> tris; std::vector<std::pair<tfrag3::ShrubDraw*, size_t>> ends;
++    auto& V = tree.unpacked.vertices; const size_t old_vertices = V.size();
+     for (auto& d : tree.static_draws) {
+       if (d.tree_tex_id >= level.textures.size() || !stone(level.textures[d.tree_tex_id].debug_name)) continue;
+-      int run = 0; const u32* ix = tree.indices.data() + d.first_index_index;
++      std::vector<std::array<u32, 3>> tris; int run = 0; const u32* ix = tree.indices.data() + d.first_index_index;
+       for (u32 i = 0; i < d.num_indices; i++) {
+         if (ix[i] == UINT32_MAX) { run = 0; continue; }
+-        if (++run >= 3) {
+-          const u32 a = ix[i - 2], b = ix[i - 1], c = ix[i];
+-          if (a != b && b != c && a != c) { if (run & 1) tris.insert(tris.end(), {a, b, c}); else tris.insert(tris.end(), {b, a, c}); }
++        if (++run >= 3 && ix[i - 2] != ix[i - 1] && ix[i - 1] != ix[i] && ix[i - 2] != ix[i]) tris.push_back({ix[i - 2], ix[i - 1], ix[i]});
++      }
++      if (tris.empty()) continue;
++      before += tris.size();
++      // une pierre = un morceau de triangles relies
++      std::unordered_map<u64, u32> weld; std::vector<u32> up; std::vector<V3> P; std::vector<u32> from; std::vector<std::array<u32, 3>> W;
++      const std::function<u32(u32)> root = [&](u32 a) { while (up[a] != a) a = up[a] = up[up[a]]; return a; };
++      for (const auto& t : tris) {
++        std::array<u32, 3> w;
++        for (int k = 0; k < 3; k++) {
++          const V3 p(V[t[k]].x, V[t[k]].y, V[t[k]].z); auto [it, fresh] = weld.try_emplace(key_of(p), (u32)P.size());
++          if (fresh) { P.push_back(p); from.push_back(t[k]); up.push_back(it->second); }
++          w[k] = it->second;
+         }
++        W.push_back(w); up[root(w[0])] = root(w[1]); up[root(w[1])] = root(w[2]);
+       }
+-      ends.push_back({&d, tris.size()});
+-    }
+-    if (tris.empty()) continue;
+-    before += tris.size() / 3;
+-    // soudure des sommets de meme position, voisins et normales
+-    std::unordered_map<u64, u32> weld; std::vector<V3> P, N, sum; std::vector<int> count; std::unordered_map<u32, u32> of;
+-    const auto at = [&](u32 v) -> u32 {
+-      if (auto it = of.find(v); it != of.end()) return it->second;
+-      const V3 p(V[v].x, V[v].y, V[v].z); auto [it, fresh] = weld.try_emplace(key_of(p), (u32)P.size());
+-      if (fresh) { P.push_back(p); N.push_back(V3(0, 0, 0)); sum.push_back(V3(0, 0, 0)); count.push_back(0); }
+-      return of[v] = it->second;
+-    };
+-    for (size_t i = 0; i < tris.size(); i += 3) {
+-      const u32 w[3] = {at(tris[i]), at(tris[i + 1]), at(tris[i + 2])};
+-      V3 n = cross(P[w[1]] - P[w[0]], P[w[2]] - P[w[0]]);
+-      if (n.y() < 0) n = n * -1.f;                                  // pierres posees : toujours vers le haut
+-      for (int k = 0; k < 3; k++) { N[w[k]] = N[w[k]] + n; for (int j = 1; j < 3; j++) { sum[w[k]] = sum[w[k]] + P[w[(k + j) % 3]]; count[w[k]]++; } }
+-    }
+-    std::vector<V3> Q = P;
+-    for (size_t i = 0; i < P.size(); i++) {
+-      N[i] = unit(N[i]);
+-      const V3 mean = sum[i] * (1.f / std::max(count[i], 1)), d = P[i] - mean;
+-      const float r = std::sqrt(d.x() * d.x() + d.z() * d.z()), h = d.y();
+-      const u64 k = key_of(P[i]);
+-      if (h > 0.f && r < h * 2.5f + 200.f) {                         // pointe : rabattue et decalee, jamais deux fois pareil
+-        const float a = 6.2832f * hash(k, 1), s = h * (.35f + .55f * hash(k, 2)), drop = h * (.10f + .24f * hash(k, 3));
+-        Q[i] = P[i] + V3(std::cos(a) * s, -drop, std::sin(a) * s);
++      std::unordered_map<u64, int> edge;
++      for (const auto& w : W) for (int k = 0; k < 3; k++) edge[((u64)std::min(w[k], w[(k + 1) % 3]) << 32) | std::max(w[k], w[(k + 1) % 3])]++;
++      std::vector<bool> rim(P.size(), false);
++      for (const auto& [k, n] : edge) if (n == 1) rim[k >> 32] = rim[k & 0xffffffff] = true;
++      std::map<u32, std::vector<u32>> group; for (u32 i = 0; i < P.size(); i++) group[root(i)].push_back(i);
++      const u32 first = (u32)tree.indices.size(); u32 made = 0;
++      struct Piece { V3 at; float size; std::vector<u32> ix; }; std::map<std::pair<int, int>, std::vector<Piece>> cells;
++      for (const auto& [r_, ids] : group) {
++        V3 c(0, 0, 0); for (u32 i : ids) c = c + P[i]; c = c * (1.f / ids.size());
++        float xx = 0, xz = 0, zz = 0; for (u32 i : ids) { const V3 q = P[i] - c; xx += q.x() * q.x(); xz += q.x() * q.z(); zz += q.z() * q.z(); }
++        const float ang = .5f * std::atan2(2.f * xz, xx - zz), ca = std::cos(ang), sa = std::sin(ang);
++        float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
++        for (u32 i : ids) { const V3 q = P[i] - c; const float u[2] = {q.x() * ca + q.z() * sa, -q.x() * sa + q.z() * ca}; for (int k = 0; k < 2; k++) { lo[k] = std::min(lo[k], u[k]); hi[k] = std::max(hi[k], u[k]); } }
++        const float A = (hi[0] - lo[0]) * .5f, B = std::max((hi[1] - lo[1]) * .5f, A * .35f); if (A < 40.f) continue;
++        const float mu = (hi[0] + lo[0]) * .5f, mv = (hi[1] + lo[1]) * .5f; const V3 mid(c.x() + mu * ca - mv * sa, c.y(), c.z() + mu * sa + mv * ca);
++        // sol sous la pierre : hauteurs du bord d'origine
++        const auto ground = [&](float x, float z) { float s = 0, w = 0; for (u32 i : ids) if (rim[i]) { const float dx = P[i].x() - x, dz = P[i].z() - z, q = 1.f / (dx * dx + dz * dz + A * A * .05f); s += q * P[i].y(); w += q; } return w > 0 ? s / w : c.y(); };
++        u32 top = ids[0]; float H = 0; for (u32 i : ids) { const float h = P[i].y() - ground(P[i].x(), P[i].z()); if (h > H) { H = h; top = i; } }
++        const u64 k0 = key_of(P[top]); H = std::clamp(H * 1.15f, B * (.42f + .30f * hash(k0, 9)), B * 1.5f);
++        // plans de taille
++        V3 pn[11]; float pd[11];
++        for (int k = 0; k < 11; k++) { const float a = 6.2832f * (k + .8f * hash(k0, 20 + k)) / (k < 7 ? 7.f : 4.f), y = k < 7 ? -.15f + .55f * hash(k0, 40 + k) : .75f + .25f * hash(k0, 40 + k), h = std::sqrt(1.f - y * y); pn[k] = V3(std::cos(a) * h, y, std::sin(a) * h); pd[k] = k < 7 ? .66f + .24f * hash(k0, 60 + k) : .60f + .28f * hash(k0, 60 + k); }
++        const float size = A / 4096.f; const Ball& b = ball(size > 1.15f ? 2 : size > .60f ? 1 : 0); const u32 base = (u32)V.size(); Piece piece{mid, size, {}};
++        std::vector<float> high(b.v.size());
++        for (size_t i = 0; i < b.v.size(); i++) {
++          const V3& n = b.v[i]; float r = 1.f; for (int k = 0; k < 11; k++) { const float q = dot(n, pn[k]); if (q > .05f) r = std::min(r, pd[k] / q); }
++          r = r * .88f + .12f * .8f; r *= 1.f + .05f * std::sin(n.y() * 9.f + 6.2832f * hash(k0, 3) + n.x() * 2.f) * (1.f - std::abs(n.y()));   // lits
++          r *= 1.f + .07f * (hash(k0, 100 + (int)i) - .5f);
++          const float x = n.x() * r * A * 1.22f, z = n.z() * r * B * 1.22f, y = n.y() * r; auto v = V[from[top]];
++          v.x = mid.x() + x * ca - z * sa; v.z = mid.z() + x * sa + z * ca; const float g = ground(v.x, v.z); high[i] = y * 1.18f + .10f; v.y = g + high[i] * H;
++          v.s = hash(k0, 77) * 4096.f; v.t = high[i] * H;          // au shader : pierre au hasard, hauteur au-dessus du sable (m)
++          V.push_back(v);
++        }
++        for (const auto& t : b.t) if (std::max({high[t[0]], high[t[1]], high[t[2]]}) > -.12f) { piece.ix.insert(piece.ix.end(), {base + t[0], base + t[1], base + t[2], UINT32_MAX}); made++; }
++        cells[{(int)std::floor(mid.x() / (4096.f * 40.f)), (int)std::floor(mid.z() / (4096.f * 40.f))}].push_back(std::move(piece)); stones++;
+       }
+-    }
+-    for (auto& [v, w] : of) { V[v].x = Q[w].x(); V[v].y = Q[w].y(); V[v].z = Q[w].z(); }
+-    P = std::move(Q);
+-    std::unordered_map<u64, u32> mids;                              // milieu soude : une seule position par arete
+-    std::unordered_map<u64, u32> made;                              // sommet du milieu, par arete de sommets d'origine
+-    const auto mid = [&](u32 a, u32 b) -> u32 {
+-      const u64 key = ((u64)std::min(a, b) << 32) | std::max(a, b);
+-      if (auto it = made.find(key); it != made.end()) return it->second;
+-      const u32 wa = at(a), wb = at(b); const u64 wkey = ((u64)std::min(wa, wb) << 32) | std::max(wa, wb);
+-      auto it = mids.find(wkey);
+-      if (it == mids.end()) {
+-        const V3 half = (P[wb] - P[wa]) * .5f, n = unit(N[wa] + N[wb]); const float len = std::sqrt(dot(half, half)) * 2.f;
+-        const float rise = std::clamp(.5f * (dot(half, N[wb]) - dot(half, N[wa])), -.05f * len, .20f * len);
+-        const u64 k = key_of((P[wa] + P[wb]) * .5f);
+-        V3 p = (P[wa] + P[wb]) * .5f + n * (rise + len * .10f * (hash(k, 5) - .5f)) + half * (.35f * (hash(k, 6) - .5f) * (wa < wb ? 1.f : -1.f));
+-        P.push_back(p); N.push_back(n); it = mids.emplace(wkey, (u32)P.size() - 1).first;
++      d.cells.clear();
++      for (auto& [k, pieces] : cells) {                                // cases de 40 m : le jeu ne dessine que celles qu'on voit
++        std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.size > b.size; });
++        V3 lo = pieces[0].at, hi = lo; for (const auto& p : pieces) for (int i = 0; i < 3; i++) { lo[i] = std::min(lo[i], p.at[i]); hi[i] = std::max(hi[i], p.at[i]); }
++        const V3 c = (lo + hi) * .5f, half = (hi - lo) * .5f; tfrag3::ShrubDraw::Cell cell{c.x(), c.y(), c.z(), std::sqrt(dot(half, half)) + 4096.f * 4.f, (u32)tree.indices.size(), 0, 0};
++        for (const auto& p : pieces) { tree.indices.insert(tree.indices.end(), p.ix.begin(), p.ix.end()); cell.count += (u32)p.ix.size(); if (p.size > .55f) cell.big += (u32)p.ix.size(); }
++        d.cells.push_back(cell);
+       }
+-      auto v = V[a]; const auto& o = V[b]; const V3& p = P[it->second];
+-      v.x = p.x(); v.y = p.y(); v.z = p.z(); v.s = (v.s + o.s) * .5f; v.t = (v.t + o.t) * .5f;
+-      for (int i = 0; i < 3; i++) v.rgba_base[i] = (u8)((v.rgba_base[i] + o.rgba_base[i] + 1) / 2);
+-      V.push_back(v); const u32 id = (u32)V.size() - 1; of[id] = it->second; made[key] = id;
+-      return id;
+-    };
+-    size_t begin = 0;
+-    for (auto& [d, end] : ends) {
+-      const u32 first = (u32)tree.indices.size(); u32 n = 0;
+-      const auto put = [&](u32 a, u32 b, u32 c) { tree.indices.insert(tree.indices.end(), {a, b, c, UINT32_MAX}); n++; };
+-      const std::function<void(u32, u32, u32, int)> cut = [&](u32 a, u32 b, u32 c, int left) {
+-        const u32 ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+-        if (left > 0) { cut(a, ab, ca, left - 1); cut(ab, b, bc, left - 1); cut(ca, bc, c, left - 1); cut(ab, bc, ca, left - 1); }
+-        else { put(a, ab, ca); put(ab, b, bc); put(ca, bc, c); put(ab, bc, ca); }
+-      };
+-      for (size_t i = begin; i < end; i += 3) cut(tris[i], tris[i + 1], tris[i + 2], 0);
+-      d->first_index_index = first; d->num_indices = (u32)tree.indices.size() - first; d->num_triangles = n; after += n; begin = end;
++      d.first_index_index = first; d.num_indices = (u32)tree.indices.size() - first; d.num_triangles = made; after += made;
+     }
+-    tree.packed_vertices.total_vertex_count = (u32)V.size();
++    if (V.size() != old_vertices) tree.packed_vertices.total_vertex_count = (u32)V.size();
+   }
+-  if (before) lg::info("cailloux {} : {} -> {} triangles", level.level_name, before, after);
++  if (before) lg::info("cailloux {} : {} pierres, {} -> {} triangles", level.level_name, stones, before, after);
+ }
+ }  // namespace shrub_smooth
+diff --git a/game/graphics/opengl_renderer/shaders/palm_bark.glsl b/game/graphics/opengl_renderer/shaders/palm_bark.glsl
+new file mode 100644
+index 00000000..29f4c607
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/palm_bark.glsl
+@@ -0,0 +1,50 @@
++// Ecorce de palmier (matiere 8, desert-remaster/palms/troncs.py) : bases de palmes coupees en quinconce, fibreuses, qui se
++// recouvrent ; creux sombres garnis de bourre. Racines (u >= 200) : grosses cordes fibreuses.
++vec3 pbBoot(vec2 q, float n, out vec2 id, out vec2 grad) {   // grad : pente du relief, calculee (pas de relecture)
++             // x : hauteur 0..1 ; y : position dans la base ; z : 1 = bout coupe. Spirale : un tour = deux rangees
++  vec3 o = vec3(0.); id = vec2(0.); grad = vec2(0.);
++  for (int k = 0; k < 3; k++) {
++    float r = floor(q.y) - float(k), y = q.y - r, ux = q.x + .5 * mod(r, 2.), c = floor(ux), x = ux - c - .5, t = floor(c / n); c -= t * n; r -= 2. * t;
++    float j = gHash(vec2(c * 3. + 1., r * 5. + 7.)), j2 = gHash(vec2(c + 31., r + 3.)), j3 = gHash(vec2(c + 71., r + 13.));
++    x += (j3 - .5) * .22 * (y - .3) + .018 * gNoise(vec2(y * 4. + j * 30., x * 3.)); float w = .53 - .07 * y + (j2 - .5) * .06, e = 1.18 + .42 * j - 1.1 * x * x + .045 * gNoise(vec2(x * 13. + j * 50., j2 * 40.)) + .022 * gNoise(vec2(x * 41. + j2 * 50., j * 40.));
++    if (y < e && abs(x) < w) { float A = (.72 + .40 * j2) * (j3 < .12 ? .55 : 1.), sy = clamp((y + .1) / 1.45, 0., 1.), S = sy * sy * (3. - 2. * sy), xr = abs(x) / w, X = sqrt(xr), h = A * S * (1. - .42 * xr * xr * X);
++      if (h > o.x) { grad = A * vec2(-S * 1.05 * xr * X * sign(x) / w, 6. * sy * (1. - sy) / 1.45 * (1. - .42 * xr * xr * X)); o = vec3(h, y / e, smoothstep(e - .16, e - .05, y)); id = vec2(c, r); } }
++  }
++  return o;
++}
++vec3 palmBark(vec3 light, vec3 P, vec3 N, vec2 uv) {
++  vec3 ex = dFdx(eye_rel), ey = dFdy(eye_rel), n0 = dot(N, shadow_eye - P) < 0. ? -N : N; float px = max(length(ex), length(ey));
++  vec2 d1_ = dFdx(uv), d2_ = dFdy(uv); vec3 r1 = cross(ey, n0), r2 = cross(n0, ex); float det = dot(ex, r1); det = abs(det) < 1e-12 ? 1e-12 : det;
++  vec3 gu = (r1 * d1_.x + r2 * d2_.x) / det, gv = (r1 * d1_.y + r2 * d2_.y) / det, c, g; float ao;
++  if (uv.x >= 299.) {                                        // tige de palme et moignon ; 400 : bout coupe, fibres en points
++    bool cut = uv.x > 399.; float a = (uv.x - 300.) * 6.2832, v = uv.y, fine = 1. - smoothstep(.004, .02, px); vec2 q = cut ? vec2(uv.x - 400., uv.y) * 14. : vec2(sin(a) * 6. + cos(a) * 3., v * 1.7);
++    float f = gNoise(q) * .6 + gNoise(q * vec2(3.1, cut ? 3.1 : 1.3) + 9.) * .4 * fine; g = vec3(0.); ao = cut ? .95 : mix(.72, 1.05, .5 + .5 * f);
++    if (!cut) g = gu * clamp((gNoise(q + vec2(.12, 0.)) - gNoise(q)) * 5., -1., 1.) * .02;
++    c = cut ? mix(vec3(.60, .47, .31), vec3(.78, .66, .48), .5 + .5 * f) : mix(mix(vec3(.46, .335, .205), vec3(.63, .49, .31), .5 + .5 * f), mix(vec3(.36, .37, .155), vec3(.50, .49, .235), .5 + .5 * f), smoothstep(.55, 2.6, v));
++  } else if (uv.x >= 199.) {
++    float a = (uv.x - 200.) * 6.2832, v = uv.y; vec2 q = vec2(a * 2.2, v * .6);
++    float f0 = gNoise(q) * .7, e = .05, fu = gNoise(q + vec2(e * 2.2 * 6.28, 0.)) * .7, fv = gNoise(q + vec2(0., e * .9)) * .7;
++    float strands = (gNoise(vec2(a * 9. + gNoise(vec2(v * 1.3, 3.)), v * .9)) * .55 + gNoise(vec2(a * 23., v * 1.7)) * .45 + gNoise(vec2(a * 52., v * 3.)) * .35 * (1. - smoothstep(.002, .010, px))) * (1. - smoothstep(.012, .05, px)); f0 += strands * .25;
++    g = clamp(gu * (fu - f0 + strands * .25) / e * .05 + gv * (fv - f0 + strands * .25) / e * .06, -1.2, 1.2); ao = mix(.62, 1.05, smoothstep(-.45, .35, f0));
++    c = mix(vec3(.50, .395, .285), vec3(.655, .54, .40), smoothstep(-.4, .6, f0 + gNoise(vec2(v * .7, floor(v / 3.7))) * .4)) * (1. + .34 * strands);
++  } else {
++    bool crown = uv.x > 99.; float n = crown ? 18. : uv.x > 49. ? 32. : 14.; vec2 q = vec2(crown ? uv.x - 100. : uv.x > 49. ? uv.x - 50. : uv.x, uv.y), id, slope; float cell = 1. / max(length(gu - gv * dot(gu, gv) / max(dot(gv, gv), 1e-6)), 1e-4), far = smoothstep(.12, .45, px / cell);
++    vec3 b = pbBoot(q, n, id, slope); float j = gHash(id * 3.7 + 11.);
++    float fine = 1. - smoothstep(.10, .5, px / cell * 9.), fib = gNoise(vec2(q.x * 17. + j * 40., q.y * 1.2)) * .45 + (gNoise(vec2(q.x * 43., q.y * 2.3)) * .45 + gNoise(vec2(q.x * 110. + q.y * 3., q.y * 4.5)) * .5 * (1. - smoothstep(.002, .010, px))) * fine;
++    float fibu = (gNoise(vec2((q.x + .012) * 17. + j * 40., q.y * 1.6)) - gNoise(vec2(q.x * 17. + j * 40., q.y * 1.6))) * .6 / .012;
++    g = (gu * slope.x + gv * slope.y) * cell * .30 * (1. - far) + gu * clamp(fibu, -12., 12.) * cell * .012 * (1. - far);
++    g *= min(1., 2.2 / max(length(g), 1e-4));
++    ao = mix(mix(.50, 1.10, smoothstep(.05, .75, b.x)), .82, far);
++    vec3 side = mix(vec3(.475, .385, .285), vec3(.665, .555, .415), smoothstep(-.4, .5, fib)), end = mix(vec3(.58, .49, .375), vec3(.74, .645, .505), .5 + .5 * fib);
++    float web = gNoise(vec2(q.x * 21. + q.y * 13., q.y * 19. - q.x * 11.)) * .5 + gNoise(vec2(q.x * 23. - q.y * 15., q.y * 17. + q.x * 9.)) * .5; vec3 gap = mix(vec3(.30, .225, .155), vec3(.50, .385, .26), smoothstep(-.25, .45, web * fine));   // bourre
++    side = mix(side, side * vec3(.80, .74, .68), smoothstep(.1, .5, gNoise(id * 1.7 + q * vec2(1.3, .5))));
++    c = mix(side, end, b.z * (1. - far)); c = mix(gap, c, smoothstep(.04, .24, b.x)); c = mix(c, vec3(.545, .445, .325), far * .8); if (crown) c = mix(c, c * vec3(1.02, .90, .72), .7);
++    c *= mix(vec3(.93, .935, .95), vec3(1.07, 1.03, .985), j) * (1. + .10 * gNoise(P.xz * .5 + P.y * .3));
++    c = mix(c, vec3(rmLuma(c)) * vec3(1.06, 1., .92), .35 * smoothstep(12., 2., q.y));      // pied : gris, use par le sable
++  }
++  vec3 n = normalize(n0 - (g - n0 * dot(g, n0))), L = normalize(weather_sun_dir), F = normalize(n0 * .5 + vec3(0., .85, 0.));
++  float d0 = .30 + .75 * max(dot(n0, L), 0.) * weather_day + .50 * max(dot(n0, F), 0.), d1 = .30 + .75 * max(dot(n, L), 0.) * weather_day + .50 * max(dot(n, F), 0.);
++  vec3 gl = groundLight(light), lit = c * ao * clamp(d1 / d0, .62, 1.35) * gl; float cov = max(desertDrift(P, n0, px), .45 * smoothstep(.55, .95, n.y) * smoothstep(-.2, .4, gNoise(P.xz * 2.)));
++  if (cov > 0.) { sand_steep = 1.; lit = mix(lit, driftSand(P, n0, px, gl), cov); }
++  return lit;
++}
+diff --git a/game/graphics/opengl_renderer/shaders/rock_desert.glsl b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+index 8dfca98a..7bc60b8d 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_desert.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_desert.glsl
+@@ -40,13 +40,33 @@ vec3 driftSand(vec3 P, vec3 n0, float px, vec3 gl) {
+   vec3 L = normalize(weather_sun_dir); vec2 hd = normalize(L.xz + 1e-4); ly = clamp(L.y, .20, .42); L = vec3(hd * sqrt(1. - ly * ly), ly).xzy;
+   vec3 base = mix(g.gba, vec3(1.0, .80, .53) / .8230 * l0 * 1.06, .62 * day); base = mix(base, vec3(rmLuma(base)) * vec3(.93, .99, 1.12), .55 * (1. - weather_day)) * duneKnee(l0);
+   // au ras du sol la butte a la pente de la dune ; plus haut, la sienne
+-  vec3 n = normalize(mix(nd, normalize(n0 + vec3(0., .35, 0.)), .75 * smoothstep(.05, .9, P.y - g.r / 4096.)));
++  vec3 n = normalize(mix(nd, normalize(n0 + vec3(0., .35, 0.)), .45 * smoothstep(.05, .9, P.y - g.r / 4096.)));
+   vec3 lit = base * mix(vec3(.80 + .20 * n.y), driftToon(n, L) / rmLuma(driftToon(vec3(0., 1., 0.), L)) * vec3(1.10, 1.075, 1.12), day) * mix(vec3(1.), vec3(.88, .945, 1.16), day);
+   return mix(near_gate, sandLit(sc / vec3(.825, .705, .5275), ss, up, lit), away);
+ }
++// Dessus de rocher : dalle de gres fracturee en grands blocs, chacun un peu penche et d'un autre ton ; pierre massive en relief,
++// aretes usees, sable souffle dans les creux et les fentes. sand : part de sable (0..1)
++vec2 mudCell(vec2 p);
++vec4 slabFrac(vec2 p) {          // x : relief (m), y : ouverture de la fente, zw : bloc
++  vec2 q = p + vec2(gNoise(p * .55), gNoise(p * .55 + 9.)) * .55 + vec2(gNoise(p * 2.3 + 4.), gNoise(p * 2.3 + 13.)) * .10;
++  vec2 b = mudCell(q * vec2(.30, .46)), f = mudCell(q * .95 + 7.); float d = b.x * 2.6, d2 = f.x * 1.05, on = step(.55, gHash(vec2(b.y * 91., 3.)));
++  float o = .015 + .06 * smoothstep(-.2, .5, gNoise(p * .4 + 5.)), wear = smoothstep(0., .22, d), h = b.y * .10 + wear * .07 + on * smoothstep(0., .10, d2) * .030;
++  return vec4(h, max(1. - smoothstep(o * .4, o, d), on * .6 * (1. - smoothstep(.006, .022, d2))), b.y, f.y);
++}
++vec3 slabTop(vec2 p, float px, vec3 n0, out vec2 slope, out float sand) {
++  Matter m = rmTile(p, 5.5, 1.), w = rmTile(p + 31., 23., 0.); vec4 k = slabFrac(p); float close_ = 1. - smoothstep(.06, .30, px), e = max(.02, px);
++  slope = m.slope * .85 + w.slope * .30;
++  if (close_ > 0.) slope += clamp(vec2(slabFrac(p + vec2(e, 0.)).x - k.x, slabFrac(p + vec2(0., e)).x - k.x) / e, -.9, .9) * close_;
++  float lum_ = rmLuma(m.color); vec3 c = vec3(.690, .545, .385) * mix(vec3(mix(1., lum_, .52)), m.color, .10) * mix(1., rmLuma(w.color), .40);
++  c *= mix(vec3(.88, .82, .77), vec3(1.10, 1.09, 1.08), mix(.5, fract(k.z * 7.3) * .7 + k.w * .3, close_)) * mix(.80, 1.05, smoothstep(.15, .90, m.hole)) * (1. + .10 * gNoise(p * .13 + 7.));
++  c *= 1. - .62 * k.y * close_; rmClose(p, px, c, slope);
++  float low = (1. - m.height) * .55 + k.y * .35 - k.x * 1.6, n = gNoise(p * .19 + 11.) * .60 + gNoise(p * .71 + 2.) * .28;
++  sand = smoothstep(.02, .16 + px, n + low - .10 + (n0.y - .92) * 1.6 + snz(p, 7., px) * .04);
++  slope *= 1. - .85 * sand; return c;
++}
+ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
+-  vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N, a = abs(n0), c = vec3(0.), g = vec3(0.); vec2 s;
++  vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N, a = abs(n0), c = vec3(0.), g = vec3(0.); vec2 s; float dust = 0.;
+   vec3 ex = dFdx(eye_rel), ey = dFdy(eye_rel);
+   // projection choisie surtout d'apres la vraie face : la normale lissee seule etirait la matiere sur les pans inclines
+   vec3 fn = cross(ex, ey); fn /= max(length(fn), 1e-12); fn = normalize(n0 + (dot(fn, n0) < 0. ? -fn : fn) * 1.5); a = abs(fn);
+@@ -57,9 +77,7 @@ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+     if (w < 1.) { rm_dx = ex.xy; rm_dy = ey.xy; c += (1. - w) * drPlane(P.xy + vec2(37., 0.), px, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+   if (flat_ > 0.) {      // dessus : dalle usee par le vent, fissuree, sable dans les creux
+-    gk = 13; rm_dx = ex.xz; rm_dy = ey.xz; vec3 t = stonePlane(P.xz, px, 0., s) * vec3(1.0, .92, .80);
+-    float d = smoothstep(.02, .30 + px, gNoise(P.xz * .23 + 11.) * .6 + snz(P.xz, 1.1, px) * .35 + snz(P.xz, 6., px) * .12 + (n0.y - .86) * 1.6);
+-    t = mix(t, vec3(.77, .625, .43) * (1. + .05 * snz(P.xz, 30., px)), d * .9); s *= 1. - .8 * d;
++    rm_dx = ex.xz; rm_dy = ey.xz; vec3 t = slabTop(P.xz, px, n0, s, dust);
+     c = mix(c, t, flat_); g = mix(g, vec3(s.x, 0., s.y), flat_);
+   }
+   c *= stone_tint;
+@@ -70,7 +88,7 @@ vec3 desertRock(vec3 light, vec3 P, vec3 N) {
+   float d0 = .24 + .75 * max(dot(n0, L), 0.) * weather_day + .55 * max(dot(n0, F), 0.);
+   float d1 = .24 + .75 * max(dot(n, L), 0.) * weather_day + .55 * max(dot(n, F), 0.);
+   vec3 gl = groundLight(light), lit = c * (d1 > d0 ? 1. + (1. - exp(-(d1 / d0 - 1.) * 1.6)) * .32 : clamp(d1 / d0, .55, 1.)) * gl;
+-  float cov = max(sandCover(P, n0, px), desertDrift(P, n0, px));
++  float cov = max(max(sandCover(P, n0, px), desertDrift(P, n0, px)), dust * flat_ * .92);
+   if (cov > 0.) { sand_steep = 1. - flat_; lit = mix(lit, driftSand(P, n0, px, gl), cov); }
+   return lit;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 3e04ae6a..fad9d435 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -159,11 +159,13 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   vec3 c = mix(vec3(.60, .455, .33), vec3(.74, .60, .45), a);                              // gres de la ville
+   if (sand_ground == 8) c = mix(vec3(.60, .465, .315), vec3(.72, .575, .40), a) * mix(1., .82, smoothstep(.45, .75, palaceNoiseGradient(P * .55 + 17.).x));   // desert
+   if (sand_ground == 10) c = mix(vec3(.62, .50, .37), vec3(.80, .71, .56), smoothstep(.45, .70, N.y + (a - .5) * .5));     // gravats d'enduit
++  if (sand_ground == 8) c *= mix(vec3(.80, .75, .71), vec3(1.10, 1.08, 1.05), tex_coord.x);        // chaque pierre a son ton
+   c *= mix(vec3(rmLuma(t)), t, .55) * mix(.50, 1.12, smoothstep(.15, .92, hole));
+   c = mix(c, sand_ground == 8 ? vec3(.70, .55, .35) : vec3(.80, .68, .51), .55 * smoothstep(.62, .95, N.y) * smoothstep(.62, .40, hole + (a - .5) * .4));       // sable pose dans les creux
++  float bury = 1. - smoothstep(.0, .05 + .10 * a, tex_coord.y + (hole - .6) * .05); if (sand_ground == 8) c = mix(c, vec3(.86, .68, .44), bury * .9);   // pied ensable
+   vec3 L = normalize(weather_sun_dir); L = normalize(vec3(L.x, clamp(L.y, .3, .6), L.z));
+   float y = max(dot(light, vec3(.2126, .7152, .0722)), 1e-3);
+-  y = max(min(mix(mix(.34, .92, weather_day), y, .62), y * 1.6), .56 * (1. - weather_day));      // la nuit, lumiere d'origine presque nulle : pierres noires sur sable clair
++  y = max(min(mix(mix(.34, .92, weather_day), y, .45), y * 2.2), .56 * (1. - weather_day));      // la nuit, lumiere d'origine presque nulle : pierres noires sur sable clair
+   float d1 = .50 + .62 * max(dot(n, L), 0.) * weather_day + .22 * max(n.y, 0.);
+   return c * y * d1 * mix(clamp(light / max(dot(light, vec3(.2126, .7152, .0722)), 1e-3), vec3(.6), vec3(1.5)), vec3(1.065, .993, .90), .80 * weather_day + .35 * (1. - weather_day));
+ }
+@@ -198,7 +200,11 @@ void main() {
+     color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+     if (genshin_look > 0.) color.rgb = genshinGrade(color.rgb);
+     { vec3 fn = normalize(cross(dFdx(arena_world), dFdy(arena_world)));
+-      if (sand_ground == 14 || sand_ground == 10 || sand_ground == 8) color.rgb = cityPebble(fragment_color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn);
++      if (sand_ground == 14 || sand_ground == 10 || sand_ground == 8) {
++        if (dot(fn, palace_eye - arena_world) < 0.) fn = -fn;
++        float l = length(palace_smooth_normal); vec3 sn = l > .1 ? palace_smooth_normal / l : fn; if (dot(sn, fn) < 0.) { if (l > .1) fn = -fn; else sn = -sn; }
++        color.rgb = cityPebble(fragment_color.rgb, arena_world, normalize(mix(fn, sn, .72)));      // aretes usees, pas des facettes nettes
++      }
+       color.rgb = lavaRock(color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn); }
+     if (palace_foliage == 2) color.rgb = bladeLight(color.rgb, arena_world);
+     if (weather_wet > .003) {
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 2b9a5e4f..b71956b9 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -8,6 +8,15 @@ uniform float stone_size;    // taille des pierres (1 : moellons de la ville ; 2
+ float desertDrift(vec3 P, vec3 N, float px);   // rock_desert.glsl : sable amoncele
+ int gk = 0;                     // matiere en cours
+ vec2 st_xz;                       // position au sol
++// pierre de taille (stone_size > 3,5) : assises de 1,15 m, blocs inegaux aux aretes usees. x : relief (m), y : joint, z : bloc
++vec3 ashlar(vec2 p, float px, float wear) {      // p deja ondule (les bruits ne sont lus qu'une fois)
++  const float H = 1.15;
++  float r = floor(p.y / H), len = 1.7 + 1.1 * gHash(vec2(r, 4.)), u = p.x / len + gHash(vec2(r, 9.)) * 7., i = floor(u), id = gHash(vec2(i, r + 17.));
++  vec2 q = vec2(fract(u) * len, p.y - r * H), e = min(q, vec2(len, H) - q);
++  float d = -log(exp(-e.x * 14.) + exp(-e.y * 14.)) / 14.;                                                       // coins arrondis
++  float face = smoothstep(.0, wear + px, d);
++  return vec3(face * .075 + (id - .5) * .02, 1. - smoothstep(.004, .022 + px * .7, d), id);
++}
+ // couleur (rvb) et pente (sortie) dans le plan p ; rm_dx, rm_dy deja donnes pour ce plan
+ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   float broad = gNoise(p * .16 + 5.) * .6 + gNoise(p * .47 + 1.) * .4; vec3 c; Matter m;
+@@ -25,6 +34,15 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+     float e = smoothstep(-.02, .10, gNoise(p * .23 + 5.) * .5 + (earth.height - m.height) * .35 - .06); m = rmMix(m, earth, e);
+     slope = m.slope * .9; c = vec3(.735, .625, .480) * m.color * (1. + .14 * broad) * mix(.50, 1.10, smoothstep(.2, .95, m.hole)); rmClose(p, px, c, slope); return c;
+   }
++  if (gk == 12 && stone_size > 3.5) {
++    vec2 q = p + (px < .10 ? vec2(gNoise(p * .9 + 3.), gNoise(p * .9 + 8.)) * .035 : vec2(0.));
++    float wear = .035 + .060 * smoothstep(.0, .6, gNoise(p * 1.7 + 9.) * .7 + (px < .05 ? gNoise(p * 5.1) * .3 : 0.));      // aretes ebrechees par endroits
++    vec3 b = ashlar(q, px, wear); float e = max(.012, px * .8), k = 1. - smoothstep(.10, .45, px); m = rmTile(p + floor(b.z * 97.) * 1.37, 5., 1.);
++    slope = m.slope * .55 + (k > 0. ? clamp(vec2(ashlar(q + vec2(e, 0.), px, wear).x - b.x, ashlar(q + vec2(0., e), px, wear).x - b.x) / e, -1.1, 1.1) * k : vec2(0.));
++    c = stone_tint * vec3(.700, .585, .440) * mix(vec3(rmLuma(m.color)), m.color, .6) * (1. + .12 * broad) * mix(.60, 1.10, smoothstep(.2, .95, m.hole)) * mix(1., .80 + .36 * b.z, k * .7 + .3);
++    c *= mix(1., .40, b.y * k); c = mix(c, c * vec3(.74, .67, .62), smoothstep(.10, .60, gNoise(vec2(p.x * 1.3, p.y * .12) + 19.)) * .55);   // coulures
++    rmClose(p, px, c, slope); return mix(c, vec3(.82, .66, .45), clamp(low, 0., 1.) * .16);
++  }
+   float size = max(stone_size, 1.);
+   float w = gk == 12 ? 1. : 0.;
+   if (gk == 11) w = low;
+@@ -146,13 +164,14 @@ float woodHeight(vec2 p, float px, out float crack) {      // p.x : en travers,
+ // plancher et bardage : planches de largeur inegale, bouts decales, jours entre elles, deux clous a chaque bout
+ vec4 plank(vec2 p, float px) {           // x : planche au hasard, y : jour (0) / bois (1), z : clou, w : relief
+   float W = stone_tint.z, u = p.x / W + .16 * sin(p.x / W * 2.1), i = floor(u), f = fract(u), id = gHash(vec2(i, 11.));
+-  float len = 3.2 + 2.2 * gHash(vec2(i, 5.)), v = p.y / len + id * 7., j = floor(v), g = fract(v), n = gHash(vec2(i * 3.1, j + 2.));
+-  float side = min(f, 1. - f) * W, end = min(g, 1. - g) * len, gap = .006 + .010 * gHash(vec2(i + step(.5, f), 23.));
++  float big = W / .72, len = (3.2 + 2.2 * gHash(vec2(i, 5.))) * big * big, v = p.y / len + id * 7., j = floor(v), g = fract(v), n = gHash(vec2(i * 3.1, j + 2.));
++  float side = min(f, 1. - f) * W, end = min(g, 1. - g) * len, gap = (.006 + .010 * gHash(vec2(i + step(.5, f), 23.))) * big * big;
+   float wood = smoothstep(gap * .5, gap + px, side + snz(vec2(p.x * .2, p.y), 5., px) * .004) * smoothstep(.003, .009 + px, end);
+   wood = 1. - (1. - wood) * min(1., gap * 1.6 / max(px, 1e-4));      // plus fin qu'un pixel : le jour garde sa vraie part de noir
+   vec2 q = vec2(abs(f - .5) * W - W * .27, end - .07);
+   return vec4(n, wood, (1. - smoothstep(.007, .010 + px, length(q))) * step(px, .03), (n - .5) * .012 + smoothstep(0., .02, side) * .004);
+ }
++float wood_gap = 0.;       // jour entre deux planches (le sable s'y depose)
+ vec3 cityWood(vec3 paint, vec2 p, float px, out vec2 slope) {
+   vec4 b = vec4(.5, 1., 0., 0.);
+   if (stone_tint.z > 0.) { b = plank(p, px); p += vec2(b.x * 9., b.x * 31.); }
+@@ -163,7 +182,8 @@ vec3 cityWood(vec3 paint, vec2 p, float px, out vec2 slope) {
+   vec3 c = mix(paint, vec3(dot(paint, vec3(.33))) * vec3(1.12, 1., .86), .35) * (1.12 + .30 * tone);      // bois sec, grise par le soleil
+   if (stone_tint.z > 0.) {
+     c *= mix(vec3(.90, .90, .91), vec3(1.10, 1.05, 1.), b.x) * mix(.30, 1., b.y);
+-    c = mix(c, vec3(.20, .16, .14), b.z);
++    c = mix(c, vec3(.20, .16, .14), b.z); wood_gap = 1. - b.y;
++    if (stone_tint.z > 1.) c = mix(c, vec3(rmLuma(c)) * vec3(1.42, 1.24, 1.04), .62) * (1. + .16 * gNoise(vec2(p.x * 2.1, p.y * .16) + 40.));     // tablier de pont : gris argente par le soleil et le sel
+     slope *= b.y; crack *= .55;
+   }
+   return c * mix(1., .48, crack);
+@@ -212,9 +232,14 @@ vec3 cityMetal(vec3 light, vec3 P, vec3 N, vec2 uv, vec3 T0) {
+   float d0 = .22 + .75 * max(dot(n0, L), 0.) * weather_day + .55 * max(dot(n0, F), 0.);
+   float d1 = .22 + .75 * max(dot(n, L), 0.) * weather_day + .55 * max(dot(n, F), 0.);
+   vec3 lit = c * clamp(d1 / d0, .40, 1.7) * light;
++  if (sand_ground == 9 && stone_tint.z > 1. && n0.y > .7) {      // sable souffle par le vent : voiles, creux des planches
++    vec2 q = P.xz, ss; float calm, v = gNoise(q * .075 + 9.) * .55 + gNoise(q * .27) * .30 + gNoise(q * 1.1 + 4.) * .15 + snz(q, 5., px) * .06;
++    float cov = max(smoothstep(.10, .38, v + wood_gap * .25 - (rmLuma(c) - .25) * .3), wood_gap * smoothstep(-.35, .05, v));
++    if (cov > 0.) { sand_steep = 1.; vec3 gl = groundLight(light), sc = sandAlbedo(q, px, 0., ss, calm) * vec3(.90, .87, .80); lit = mix(lit, sandLit(sc, ss * .7, n0, gl), cov * .94); }
++  }
+   // peinture satinee : un peu de ciel aux angles rasants et un reflet large du soleil, jamais eblouissant
+   float lum = dot(light, vec3(.33)), fr = pow(1. - max(dot(n, V), 0.), 4.);
+   vec3 R = reflect(-V, n);
+-  lit += shine * lum * (.16 * fr * mix(vec3(.55, .40, .28), vec3(.75, .85, 1.), smoothstep(-.2, .5, R.y)) + vec3(1., .88, .70) * .22 * pow(max(dot(R, L), 0.), 18.) * weather_day);
++  if (sand_ground != 9) lit += shine * lum * (.16 * fr * mix(vec3(.55, .40, .28), vec3(.75, .85, 1.), smoothstep(-.2, .5, R.y)) + vec3(1., .88, .70) * .22 * pow(max(dot(R, L), 0.), 18.) * weather_day);
+   return lit;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index cc1656a4..88fa5121 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1031,6 +1031,7 @@ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
+ #include "rock_matter.glsl"
+ #include "stone_city.glsl"
+ #include "rock_desert.glsl"
++#include "palm_bark.glsl"
+ #include "rock_world.glsl"
+ #include "palace_room.glsl"
+ 
+@@ -1117,8 +1118,15 @@ void main() {
+     if (sand_ground == 15 || sand_ground == 9) color.rgb = cityMetal(base_light, arena_world, world_uv_normal, tex_coord.xy, T0.rgb);
+     else if (sand_ground == 5) color.rgb = desertRock(base_light, arena_world, world_uv_normal);
+     else if (sand_ground == 6) color.rgb = desertMud(base_light, arena_world, world_uv_normal);
++    else if (sand_ground == 8) color.rgb = palmBark(base_light, arena_world, world_uv_normal, tex_coord.xy);
+     else if (sand_ground == 7) color.rgb = worldRock(base_light, arena_world, world_uv_normal, tex_coord.xy);
+     else if (sand_ground >= 10) color.rgb = cityStone(base_light, arena_world, world_uv_normal, tex_coord.y);
++    else if (sand_ground == 4 && tex_coord.y > 99.) {      // nappe de sable au bord mince (desert-remaster/sand/bords.py) : v = 100 + distance au bord (m)
++      float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel))), d = tex_coord.y - 100.; vec2 q = arena_world.xz;
++      float n = gNoise(q * .33 + 3.) * .55 + gNoise(q * .95) * .30 + gNoise(q * 3.1 + 5.) * .12 + gNoise(q * 9.) * .05 * (1. - smoothstep(.02, .10, px)), rim = d - .75 - n * 1.15;
++      color.rgb = citySand(base_light, arena_world, world_uv_normal) * mix(.90, 1., smoothstep(0., .5, rim));
++      if (rim < 0.) color.a = -1.;                         // retire plus bas
++    }
+     else if (sand_ground != 0) color.rgb = citySand(base_light, arena_world, world_uv_normal);
+     else color.rgb = shadePalaceMaterial(color.rgb,T0.rgb,arena_world);
+     { vec3 rn = world_uv_normal; if (dot(rn, cam_trans.xyz / 4096. - arena_world) < 0.) rn = -rn;
+-- 
+2.54.0.windows.1
+

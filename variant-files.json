@@ -357,6 +357,7 @@
   "custom_assets/jak3/city-interiors/leaning-female.json",
   "game/graphics/opengl_renderer/shaders/room_clip.glsl",
   "game/graphics/opengl_renderer/shaders/grass_field.vert",
+  "game/graphics/opengl_renderer/shaders/palm_bark.glsl",
   "game/graphics/opengl_renderer/shaders/blade_motion.glsl",
   "custom_assets/jak3/feu/flammes.rgba",
   "custom_assets/jak3/palais/motifs.rgba",
