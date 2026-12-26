@@ -175,5 +175,11 @@
   "patches": [
    "plants-v4/geo/minec-herbe-mine-patch.json"
   ]
+ },
+ "waspala": {
+  "base": "../../active/jak3/data/out/jak3/fr3/waspala.fr3",
+  "patches": [
+   "palais/geo/palais-patch.json"
+  ]
  }
 }

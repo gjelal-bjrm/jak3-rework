@@ -753,3 +753,20 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Installation** : un fichier de données nouveau doit être dans `data/` AVANT l'installateur, sinon l'exécutable n'est pas copié.
 - **Regardé** : Spargus 14 h et 22 h, marché 11 h, côte 15 h, desb 15 h et 23 h. **À refaire, vu au passage** : palmiers du marché (7 palmes, vert fluo).
 - Correctif moteur : 0086.
+
+## 49. Palais de Spargus : salle du trône entièrement refaite (26/12/2026)
+
+- **Pourquoi** : « tout est à refaire » (travail de ChatGPT). Le niveau repart de la géométrie du jeu, puis tout est remodelé en mieux.
+- **Formes** (`palais/remodeler.py`, Blender, ~6 min) : arêtes biseautées partout (tôles, colonnes, arcs, marches, plafond), rochers sculptés, chaînes à vrais
+  maillons, braseros sur pied (cannelures, pattes de lion), vasques murales et suspendues, trône à couronne solaire, statue lissée, jarres et pots tournés.
+- **Plantes** : palmiers éventail, fougères, grandes feuilles et lianes modelés feuille par feuille ; la lumière traverse les feuilles.
+- **Matières et lumière** (`palace_room.glsl`) : 12 matières vraies, 10 motifs sculptés et dorés (`palais/motifs.py`), vitrail au plomb, braises ;
+  les 24 feux et les deux verrières éclairent réellement la salle, jour et nuit.
+- **Feu** (`feu/simuler.py`, `feu/atlas.py`) : vraie simulation de combustion dans Blender, rejouée en boucle dans tout le jeu. Au palais il est dessiné avant l'eau : on le voit à travers les jets.
+- **Eau** : les quatre jets utilisent les coulées des cascades (`WorldFalls.h`, `palace_jets`) ; plus de tirets blancs au bord des bassins.
+- **Objets** : roue, ascenseur et jarres accordés à la pénombre ; **orbes précurseurs** en bronze doré gravé, partout dans le jeu.
+- **Coût** : 11 ms par image (90 images/s). Leçon : un tableau de constantes lu en boucle dans un shader coûtait 20 ms ; le passer en paramètre (`room_fires`).
+  La profondeur est dessinée d'abord (`depth_only`), avec le même réglage de vent que la vraie passe (sinon les feuilles sont trouées).
+- **Données** : `palais/geo/` contient la géométrie du jeu, jamais sur GitHub.
+- **Regardé** : 14 h et 23 h, neuf points de vue. **Pas encore regardé** : nouvelle orbe de près ; nouveau feu en ville, à l'arène, au désert, au temple, à Haven.
+- Correctif moteur : 0087.

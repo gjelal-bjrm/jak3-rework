@@ -354,5 +354,8 @@
   "custom_assets/jak3/city-interiors/leaning-male.json",
   "custom_assets/jak3/city-interiors/leaning-female.bin",
   "custom_assets/jak3/city-interiors/leaning-female.json",
-  "game/graphics/opengl_renderer/shaders/room_clip.glsl"
+  "game/graphics/opengl_renderer/shaders/room_clip.glsl",
+  "custom_assets/jak3/feu/flammes.rgba",
+  "custom_assets/jak3/palais/motifs.rgba",
+  "game/graphics/opengl_renderer/shaders/palace_room.glsl"
 ]

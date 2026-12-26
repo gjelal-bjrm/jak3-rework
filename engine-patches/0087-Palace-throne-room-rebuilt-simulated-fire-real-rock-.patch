@@ -1,0 +1,1009 @@
+From 84db8e7cc767269fa4a1fbb57fd47b40c1167c4f Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:06:18 +0100
+Subject: [PATCH] Palace throne room rebuilt, simulated fire, real rock on
+ world walls (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/GroundState.h   |   5 +-
+ game/graphics/opengl_renderer/ModernFire.h    |  33 +++-
+ .../opengl_renderer/OpenGLRenderer.cpp        |   1 +
+ .../graphics/opengl_renderer/WaterFountains.h |   1 +
+ game/graphics/opengl_renderer/WorldFalls.h    |  33 +++-
+ .../background/PalaceMaterials.h              |  42 ++++-
+ .../opengl_renderer/background/Tie3.cpp       |  16 ++
+ .../opengl_renderer/foreground/Merc2.cpp      |   3 +
+ .../opengl_renderer/shaders/modern_fire.frag  |  91 +++++------
+ .../opengl_renderer/shaders/modern_fire.vert  |  29 ++--
+ .../opengl_renderer/shaders/palace_room.glsl  | 144 ++++++++++++++++++
+ .../opengl_renderer/shaders/rock_world.glsl   |  98 ++++--------
+ .../opengl_renderer/shaders/tfrag3.frag       |  14 +-
+ .../opengl_renderer/shaders/tfrag3.vert       |   1 +
+ .../opengl_renderer/shaders/vehicle.glsl      |  24 +++
+ .../opengl_renderer/shaders/water_v2.glsl     |   3 +-
+ .../opengl_renderer/shaders/world_fall.vert   |   2 +-
+ .../opengl_renderer/shaders/world_run.frag    |   7 +-
+ tools/palace_mesh_bridge.cpp                  |   8 +
+ 19 files changed, 399 insertions(+), 156 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/shaders/palace_room.glsl
+
+diff --git a/game/graphics/opengl_renderer/GroundState.h b/game/graphics/opengl_renderer/GroundState.h
+index 00ae6653..d33f42c7 100644
+--- a/game/graphics/opengl_renderer/GroundState.h
++++ b/game/graphics/opengl_renderer/GroundState.h
+@@ -13,14 +13,14 @@ inline GLuint desert_height = 0;  // hauteurs du sable du desert (Hfrag.cpp), 51
+ }  // namespace GroundState
+ // Matiere du sable (sable/matiere.py) : deux couches 2048 x 2048, unite 21. Commune a la ville et aux dunes.
+ // matieres tirees d'un fichier (carreaux carres RGBA8 : cote, couches, octets) : sable sur l'unite 21, pierre et metal sur la 23
+-inline void matter_bind(GLuint program, const char* name, const char* folder, int unit, GLuint& texture) {
++inline void matter_bind(GLuint program, const char* name, const char* folder, int unit, GLuint& texture, const char* file = "matiere.rgba") {
+   const GLint where = glGetUniformLocation(program, name); if (where < 0) return;
+   GLint active; glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE0 + unit);
+   if (!texture) {
+     glGenTextures(1, &texture); glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+     u32 size[2] = {1, 2}; std::vector<u8> bytes(16, 128);
+     try {
+-      bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", folder, "matiere.rgba"}));
++      bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", folder, file}));
+       std::memcpy(size, bytes.data(), 8); if (bytes.size() != 8 + size_t(size[0]) * size[0] * 4 * size[1]) throw std::runtime_error("taille");
+     } catch (const std::exception& e) { lg::error("Matiere {} illisible : {}", folder, e.what()); size[0] = 1; size[1] = 2; bytes.assign(16, 128); }
+     glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, size[0], size[0], size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data() + 8); glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+@@ -32,6 +32,7 @@ inline void matter_bind(GLuint program, const char* name, const char* folder, in
+ }
+ inline void sand_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "sand_matter", "sable", 21, texture); }
+ inline void rock_matter_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "rock_matter", "roche", 23, texture); }
++inline void palace_motif_bind(GLuint program) { static GLuint texture = 0; matter_bind(program, "palace_motif", "palais", 12, texture, "motifs.rgba"); }
+ inline void ground_bind(GLuint program) {
+   sand_matter_bind(program); rock_matter_bind(program);
+   static GLuint noise = 0;
+diff --git a/game/graphics/opengl_renderer/ModernFire.h b/game/graphics/opengl_renderer/ModernFire.h
+index 376bb258..47c88acb 100644
+--- a/game/graphics/opengl_renderer/ModernFire.h
++++ b/game/graphics/opengl_renderer/ModernFire.h
+@@ -8,7 +8,9 @@
+ #include <memory>
+ #include <unordered_map>
+ #include <vector>
++#include <cstring>
+ #include "common/log/log.h"
++#include "common/util/FileUtil.h"
+ #include "game/graphics/opengl_renderer/Shader.h"
+ #include "game/graphics/opengl_renderer/BucketRenderer.h"
+ #include "game/graphics/opengl_renderer/CityFireSources.h"
+@@ -30,8 +32,7 @@ namespace ArenaFireTable {
+ // flammes natives « flame01 » reperees par Sprite3, regroupees en foyers suivis d'une image a l'autre.
+ // Rendu (avant l'eau, pour que les reflets et la refraction les voient) :
+ //   1. lumiere vacillante sur le decor proche et air qui tremble au-dessus des flammes (image entiere) ;
+-//   2. flammes : trois nappes par foyer tournees vers la camera, langues decoupees par une turbulence qui monte,
+-//      coeur jaune-blanc, bords orange puis rouges, bouts qui se detachent en haut (style peint, bords nets) ;
++//   2. flammes : trois nappes par foyer, images d'une vraie simulation de combustion (feu/simuler.py) ;
+ //   3. etincelles qui s'envolent en tournoyant.
+ class ModernFire {
+  public:
+@@ -44,7 +45,17 @@ class ModernFire {
+ 
+   bool enabled() const { return LightingState::flags.load() & 4; }
+ 
+-  void render(SharedRenderState* state) {
++  // Dans la salle du trone, le feu est dessine AVANT l'eau (before_water) : bassins, jets et chutes le voient, le refletent et
++  // le laissent paraitre au travers. Dessine apres, il etait cache par l'eau et semblait eteint.
++  static bool in_palace(const SharedRenderState* state) {
++    if (!state->loader) return false;
++    const float dx = state->camera_pos[0] / 4096.f - 2009.f, dz = state->camera_pos[2] / 4096.f + 461.f, y = state->camera_pos[1] / 4096.f;
++    if (dx * dx + dz * dz > 78.f * 78.f || y < 225.f || y > 320.f) return false;
++    for (auto* level : state->loader->get_in_use_levels()) if (level->level->level_name == "waspala") return true;
++    return false;
++  }
++  void render(SharedRenderState* state, bool before_water = false) {
++    if (before_water && !in_palace(state)) return;
+     FireField::enabled = enabled();
+     if (!FireField::enabled || !state->has_pc_data || state->version != GameVersion::Jak3) return;
+     if (m_render_frame == state->frame_idx) return;
+@@ -98,6 +109,8 @@ class ModernFire {
+       glUniformMatrix4fv(glGetUniformLocation(id, "fire_inv_camera"), 1, GL_FALSE, inv_camera);
+       { std::lock_guard<std::mutex> guard(WeatherLook::mutex); glUniform1f(glGetUniformLocation(id, "fire_day"), WeatherLook::day); }
+       m_scene.bind(state, id);
++      glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D_ARRAY, m_frames); glUniform1i(glGetUniformLocation(id, "fire_frames"), 11);
++      glUniform1f(glGetUniformLocation(id, "fire_loop"), m_loop); glActiveTexture(GL_TEXTURE0);
+     };
+     // 1. lumiere et air chaud (remplace l'image : lit la copie de la scene)
+     bind(*m_light, std::min(n, 12));
+@@ -133,6 +146,17 @@ class ModernFire {
+     m_light = std::make_unique<Shader>("modern_fire_light", state->version);
+     m_sparks = std::make_unique<Shader>("modern_fire_sparks", state->version);
+     glGenVertexArrays(1, &m_vao);
++    // images de la simulation (feu/atlas.py) : largeur, hauteur, images, longueur de la boucle
++    glGenTextures(1, &m_frames); glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D_ARRAY, m_frames);
++    try {
++      const auto bytes = file_util::read_binary_file(file_util::get_file_path({"custom_assets", "jak3", "feu", "flammes.rgba"}));
++      u32 h[4]; std::memcpy(h, bytes.data(), 16); if (bytes.size() != 16 + size_t(h[0]) * h[1] * h[2] * 4) throw std::runtime_error("taille");
++      glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, h[0], h[1], h[2], 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data() + 16); m_loop = float(h[3]);
++      glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
++    } catch (const std::exception& e) { lg::error("Flammes simulees illisibles : {}", e.what()); }
++    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    glActiveTexture(GL_TEXTURE0);
+     CityFireSources::ready();          // les feux ajustes de la ville ne dessinent plus leurs flammes natives
+     lg::info("Feu du remaster : palais, ville et flammes natives remplacees partout");
+   }
+@@ -321,7 +345,8 @@ class ModernFire {
+ 
+   std::unique_ptr<Shader> m_flames, m_light, m_sparks;
+   LiquidSnapshot m_scene;
+-  GLuint m_vao = 0;
++  GLuint m_vao = 0, m_frames = 0;
++  float m_loop = 84.f;
+   u64 m_render_frame = UINT64_MAX;
+   std::vector<Tracked> m_tracked;
+   struct WorldFire { float seen = -100.f, last = 0.f, strength = 0.f; };
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.cpp b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+index 8912a2e5..0220f98b 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.cpp
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+@@ -1487,6 +1487,7 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       m_city_interiors.render(&m_render_state);
+       GpuClock::get().mark("appartements");
+       if (!m_modern_fire.enabled()) m_palace_fire.render(&m_render_state);  // ancien prototype (comparaison)
++      else m_modern_fire.render(&m_render_state, true);   // salle du trone : avant l'eau
+     }
+     if (bucket_id == (int)jak3::BucketId::BUCKET567) {
+       m_modern_weather.update(&m_render_state);   // meteo : nuages, couleurs du moment
+diff --git a/game/graphics/opengl_renderer/WaterFountains.h b/game/graphics/opengl_renderer/WaterFountains.h
+index 10b9e315..5248285c 100644
+--- a/game/graphics/opengl_renderer/WaterFountains.h
++++ b/game/graphics/opengl_renderer/WaterFountains.h
+@@ -10,6 +10,7 @@ class WaterFountains {
+     // bassin anime est a l'ecran : elles disparaissaient dans la vue d'arrivee).
+     if(state->has_pc_data && !state->prototype_water_visible && palace_near(state))state->prototype_water_visible=true;
+     if(!state->prototype_water_visible || !state->has_pc_data)return;
++    if(!(LightingState::flags.load()&65536))return;   // anciens jets (comparaison) ; les nouveaux sont dans WorldFalls.h
+     GLint program,vao,depth_func,active;
+     GLboolean depth_write,color_mask[4];
+     glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+diff --git a/game/graphics/opengl_renderer/WorldFalls.h b/game/graphics/opengl_renderer/WorldFalls.h
+index 6b1f0df9..55737049 100644
+--- a/game/graphics/opengl_renderer/WorldFalls.h
++++ b/game/graphics/opengl_renderer/WorldFalls.h
+@@ -98,7 +98,7 @@ class WorldFalls {
+   struct Run { float middle[3], light[8][3]; GLint first; GLsizei count; };
+   struct RunVertex { float p[3], along[3], side, half, drop, total, seed, run, start; };
+   struct Falls {
+-    std::vector<Foot> feet; std::vector<Run> runs; std::vector<RunVertex> vertices; GLuint vao = 0, buffer = 0, light = 0; float tint[3]; u64 used = 0;
++    std::vector<Foot> feet; std::vector<Run> runs; std::vector<RunVertex> vertices; bool inside = false; GLuint vao = 0, buffer = 0, light = 0; float tint[3]; u64 used = 0;
+     void release() { if (vao) glDeleteVertexArrays(1, &vao); if (buffer) glDeleteBuffers(1, &buffer); if (light) glDeleteTextures(1, &light); vao = buffer = light = 0; }
+   };
+   static constexpr int kCount[3] = {1, 3, 9};
+@@ -116,7 +116,7 @@ class WorldFalls {
+     std::vector<float> light(f.runs.size() * 4, 1.f);
+     for (size_t i = 0; i < f.runs.size(); i++) for (int c = 0; c < 3; c++) { float v = 0; for (int p = 0; p < 8; p++) v += f.runs[i].light[p][c] * InteriorLights::palette_weights[p][c]; light[i * 4 + c] = std::min(v, 1.6f); }
+     glActiveTexture(GL_TEXTURE24); glBindTexture(GL_TEXTURE_1D, f.light); glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA16F, GLsizei(f.runs.size()), 0, GL_RGBA, GL_FLOAT, light.data());
+-    glUniform3fv(glGetUniformLocation(id, "tint"), 1, f.tint);
++    glUniform3fv(glGetUniformLocation(id, "tint"), 1, f.tint); glUniform1f(glGetUniformLocation(id, "run_inside"), f.inside ? 1.f : 0.f);
+     std::vector<std::pair<float, size_t>> order;
+     for (size_t i = 0; i < f.runs.size(); i++) { const auto& m = f.runs[i].middle; const float d = std::hypot(m[0] - ex, m[1] - ey, m[2] - ez); if (d < 700.f) order.push_back({-d, i}); }
+     std::sort(order.begin(), order.end()); glBindVertexArray(f.vao);
+@@ -167,7 +167,36 @@ class WorldFalls {
+     }
+   }
+ 
++  // Grande coupe de la salle du trone : quatre jets qui tombent dans le bassin. Ils ne sont pas dans la geometrie du jeu.
++  static void palace_jets(Falls& f) {
++    f.inside = true;
++    static const float from[4][3] = {{1994.61f, 264.83f, -442.71f}, {2002.22f, 264.93f, -444.61f}, {2001.29f, 264.77f, -450.02f}, {1993.68f, 264.99f, -448.16f}};
++    static const float to[4][3] = {{1990.60f, 241.49f, -439.57f}, {2007.47f, 241.49f, -442.77f}, {2005.30f, 241.49f, -453.34f}, {1989.29f, 241.49f, -450.19f}};
++    for (int jet = 0; jet < 4; jet++) {
++      const float *a = from[jet], *b = to[jet], dx = b[0] - a[0], dz = b[2] - a[2], l = std::hypot(dx, dz), height = a[1] - b[1], sx = -dz / l, sz = dx / l;
++      auto point = [&](float s, float side, float deep, float* p) {
++        const float fall = s + (s * s - s) * .78f, open = .10f + .90f * s * s;
++        p[0] = a[0] + dx * s + (sx * side + dx / l * deep) * open; p[1] = a[1] - height * fall; p[2] = a[2] + dz * s + (sz * side + dz / l * deep) * open;
++      };
++      // une gerbe : un coeur epais, et des paquets d'eau autour qui s'ecartent en tombant
++      static const float strand[5][4] = {{0.f, 0.f, .40f, 1.05f}, {-.62f, .18f, .22f, .62f}, {.58f, -.16f, .22f, .66f}, {-.22f, -.52f, .20f, .58f}, {.26f, .55f, .18f, .54f}};
++      for (int k = 0; k < 5; k++) {
++        Run run{}; run.first = GLint(f.vertices.size()); point(.5f, strand[k][0], strand[k][1], run.middle);
++        for (auto& p : run.light) { p[0] = .235f; p[1] = .230f; p[2] = .220f; }
++        const int steps = 56;
++        for (int i = 0; i <= steps; i++) {
++          const float s = float(i) / steps * 1.012f; float p[3], q[3], r[3]; point(s, strand[k][0], strand[k][1], p); point(s - .01f, strand[k][0], strand[k][1], q); point(s + .01f, strand[k][0], strand[k][1], r);
++          const float n = std::max(std::hypot(r[0] - q[0], r[1] - q[1], r[2] - q[2]), 1e-4f);
++          for (float side : {-1.f, 1.f}) f.vertices.push_back({{p[0], p[1], p[2]}, {(r[0] - q[0]) / n, (r[1] - q[1]) / n, (r[2] - q[2]) / n}, side, strand[k][2] + (strand[k][3] - strand[k][2]) * s * s, a[1] - p[1], height + .55f, jet * 13.7f + k * 5.3f, float(f.runs.size()), a[1] - p[1] + .9f});
++        }
++        run.count = GLsizei(f.vertices.size()) - run.first; f.runs.push_back(run);
++      }
++      f.feet.push_back({{b[0], b[1], b[2]}, height, {dx / l, dz / l}, jet * 19.3f + 3.f, 2.f});
++    }
++  }
++
+   static void analyse(const tfrag3::Level& level, Falls& falls) {
++    if (level.level_name == "waspala") palace_jets(falls);
+     auto& out = falls.feet; const bool sewer = level.level_name.rfind("sew", 0) == 0;
+     const float tint[3] = {sewer ? .17f : .12f, sewer ? .34f : .38f, sewer ? .30f : .44f}; std::copy(tint, tint + 3, falls.tint); std::vector<Sample> steep; std::map<std::pair<int, int>, std::vector<float>> pools; std::vector<float> summit;
+     using Key = std::array<s32, 3>; std::map<Key, int> ids; std::vector<int> parent;
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 35c76858..93b23e9d 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <array>
+ #include "game/graphics/opengl_renderer/GrassAnchors.h"
+ #include "common/custom_data/Tfrag3Data.h"
+ #include "common/log/log.h"
+@@ -16,6 +17,14 @@
+ 
+ // Cache static scenery classifications at level load. Animated liquids,
+ // characters and other levels sharing the shader programs keep their own path.
++namespace RoomFireTable {
++#include "game/graphics/opengl_renderer/PalaceFireSources.inc"
++}
++inline void room_fires_bind(GLuint program) {     // foyers de la salle du trone (palace_room.glsl) : position, taille
++  static const auto table = [] { std::array<float, 96> t{}; for (int i = 0; i < 24; i++) { for (int c = 0; c < 3; c++) t[i * 4 + c] = RoomFireTable::kPalaceFires[i][c]; t[i * 4 + 3] = RoomFireTable::kPalaceFires[i][4] / 3.5f; } return t; }();
++  glUniform4fv(glGetUniformLocation(program, "room_fires"), 24, table.data());
++}
++
+ class PalaceMaterials {
+  public:
+   // taches, fissures, impacts et dessins poses a plat sur les murs (dessines avec les plantes)
+@@ -34,7 +43,8 @@ class PalaceMaterials {
+     const bool arena = level.level_name.rfind("wasstad", 0) == 0;
+     const bool desert = level.level_name.rfind("desert", 0) == 0;   // grand desert (desert, deserta..h)
+     m_level = level.level_name;
+-    m_sand.clear();
++    m_sand.clear(); m_room.clear();
++    for (const auto& t : level.textures) m_room.push_back(m_level == "waspala" ? room(t.debug_name) : 0);
+     for (const auto& t : level.textures) {
+       const auto& n = t.debug_name;
+       m_sand.push_back(city_ground(n));
+@@ -120,11 +130,17 @@ class PalaceMaterials {
+     }
+     glActiveTexture(GL_TEXTURE0);
+   }
++  bool room_opaque(int texture) const { return texture >= 0 && size_t(texture) < m_room.size() && m_room[texture] && m_room[texture] != 200 && !(LightingState::flags.load() & 65536); }
+   bool has_v2() const { return m_has_v2 && !(LightingState::flags.load() & 2048); }
+   void bind(GLuint program, int texture, const SharedRenderState* state,
+             const std::vector<GLuint>* gl_textures = nullptr) const {
+     if (TextureAudit::enabled() && texture >= 0 && size_t(texture) < m_all_names.size())
+       TextureAudit::record(m_level, m_all_names[texture]);
++    {
++      const int r = texture >= 0 && size_t(texture) < m_room.size() && !(LightingState::flags.load() & 65536) ? m_room[texture] : 0;   // bit 16 : ancien palais
++      glUniform1i(glGetUniformLocation(program, "palace_room"), r);
++      if (r) { palace_motif_bind(program); room_fires_bind(program); glUniform1f(glGetUniformLocation(program, "fluid_time"), LiquidSnapshot::seconds()); }
++    }
+     // materiaux v2 (test : pc-remaster-lighting bit 11 (2048) = coupes)
+     {
+       const V2* v2 = has_v2() && gl_textures && texture >= 0 && size_t(texture) < m_v2.size() &&
+@@ -343,6 +359,10 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         {"des-corral-bar-02", 15 + 32}, {"des-corral-bar-03", 15 + 32}, {"des-plate-05", 15}, {"des-pole-brace", 15 + 16}, {"des-low-metal-bridge", 15 + 16},
+         {"wascity-metal-fan", 15 + 16}, {"des-bridge-plank", 9 + 16}, {"des-bridge-brace-01", 9 + 16}, {"des-pole-01", 9},
+         {"des-marauder-house-01", 9 + 32}, {"des-marauder-bridge-floor", 9 + 48}, {"des-marauder-bridge-wood-cap", 9 + 16},
++        // rochers du palais et parois de l'arene : roche du monde (rock_world.glsl, famille 3, gres massif)
++        {"waspala-cliff-rock-01", 256 + 7 + 48}, {"waspala-cliff-rock-02", 256 + 7 + 48}, {"waspala-cliff-rock-top", 256 + 7 + 48},
++        {"waspala-small-rocks", 256 + 7 + 48}, {"wstd-rockwall-01", 256 + 7 + 48}, {"wstd-small-rockwall-01", 256 + 7 + 48},
++        {"wstd-interior-rock01", 256 + 7 + 48},
+         {"des-shrub-pebbles", 8}, {"des-rock-shrub-01", 8},      // cailloux du desert (shrub.frag)
+         {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
+         {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 16}, {"wascitya-airlock-metal", 15 + 16},
+@@ -384,6 +404,25 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         name=="wascity-ground-2-ditch-05" || name=="wascity-stone-bricks-2-plain") return 1;
+     return 0;
+   }
++  // salle du trone (palace_room.glsl) : 1 + matiere + 16 * (motif + 1). Matieres : 0 tole bleuie, 1 verdie, 2 bronze dore, 3 fer
++  // rouille, 4 stuc rouge, 5 pierre bleue, 6 gres dore, 7 rochers, 8 basalte, 9 fond des bassins, 10 terre, 11 velours.
++  // Motifs : 0 volutes, 1 spirale, 2 vagues, 3 lance, 4 virgule, 5 cadre, 6 ecailles, 7 dents, 9 medaillons. 200 vitrail, 201 braises, 202 feuillages.
++  static int room(const std::string& name) {
++    static const auto k = [](int matter, int motif = -1) { return 1 + matter + 16 * (motif + 1); };
++    static const std::unordered_map<std::string, int> codes = {
++        {"metal-plate01", k(0)}, {"metal-plate04", k(0)}, {"metal-plate02", k(0, 5)}, {"metal-plate03", k(1)}, {"metal-bar", k(2)},
++        {"corgmetal", k(1)}, {"chain-anchor", k(3)}, {"column-plate", k(4)}, {"column-01", k(5)}, {"column-02", k(8)}, {"column-03", k(5, 1)},
++        {"column-base", k(8)}, {"column-piece", k(4, 0)}, {"fountain-bar", k(2)}, {"fountain-base01", k(1, 6)}, {"fountain-base02", k(1, 7)},
++        {"fountain-base03", k(6)}, {"step-01", k(5)}, {"step-02", k(5)}, {"step-top", k(5)}, {"stage-step", k(5)}, {"stage-tile", k(5)},
++        {"stage-end", k(5, 2)}, {"window-frame", k(4)}, {"window-side", k(6)}, {"ceiling-frame", k(8, 4)}, {"fire-holder01", k(0)},
++        {"fire-holder02", k(3)}, {"fire-holder03", k(2)}, {"fire-holder04", k(0)}, {"elevator-shaft", k(8)}, {"elevator-tube", k(1)},
++        {"elevator-metal", k(3)}, {"elevator-metal-plate", k(1)}, {"elevator-bolt02", k(3)}, {"elevator-cable", k(3)}, {"pool-floor", k(9)},
++        {"cliff-rock-01", k(7)}, {"cliff-rock-02", k(7)}, {"cliff-rock-top", k(7)}, {"throne-base", k(8)}, {"throne-back-01", k(0, 3)},
++        {"throne-back-02", k(6)}, {"throne-back-03", k(0, 4)}, {"throne-cap", k(2)}, {"throne-bolt", k(2)}, {"throne-cushion", k(11)},
++        {"throne-floor", k(5, 9)}, {"blue-01", k(5)}, {"red-01", k(4)}, {"yellow-01", k(2)}, {"palm-dirt", k(10)}, {"palmtree-trunk-01", k(12)}, {"palmplant-leaf-02", 202}, {"palmtree-beard", 202}, {"glass-03", 200}, {"fire-coal", 201}};
++    if (name.rfind("waspala-", 0) != 0) return 0;
++    auto it = codes.find(name.substr(8)); return it == codes.end() ? 0 : it->second;
++  }
+   static int classify(const std::string& name) {
+     if (name=="waspala-fire-coal") return 0;
+     if (name=="waspala-fire-holder01" || name=="waspala-fire-holder03") return 3;
+@@ -420,6 +459,7 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+   float m_genshin = 0.f;
+   float m_interior = 0.f;
+   std::vector<std::string> m_all_names;
++  std::vector<int> m_room;   // par texture : matiere de la salle du trone
+   std::vector<int> m_sand;   // par texture : sol de sable
+   std::string m_level;
+   std::vector<std::string> m_names;
+diff --git a/game/graphics/opengl_renderer/background/Tie3.cpp b/game/graphics/opengl_renderer/background/Tie3.cpp
+index f94a9264..ffb59d90 100644
+--- a/game/graphics/opengl_renderer/background/Tie3.cpp
++++ b/game/graphics/opengl_renderer/background/Tie3.cpp
+@@ -1,5 +1,7 @@
+ #include "Tie3.h"
+ 
++#include "game/graphics/opengl_renderer/GpuClock.h"
++
+ #include <set>
+ #include "common/texture/texture_slots.h"
+ 
+@@ -570,6 +572,20 @@ void Tie3::draw_matching_draws_for_tree(int idx,
+   glEnable(GL_PRIMITIVE_RESTART);
+   glPrimitiveRestartIndex(UINT32_MAX);
+ 
++  // salle du trone : beaucoup de geometrie fine et des matieres couteuses ; la profondeur d'abord, la couleur ensuite
++  static const bool depth_first = getenv("REMASTER_SANS_PROFONDEUR") == nullptr;
++  if (depth_first && !use_envmap && m_level_name == "waspala" && !render_state->no_multidraw) {
++    const auto program = render_state->shaders[ShaderId::TFRAG3].id(); bool begun = false; GLboolean mask[4]; glGetBooleanv(GL_COLOR_WRITEMASK, mask);
++    for (size_t i = tree.category_draw_indices[(int)category]; i < tree.category_draw_indices[(int)category + 1]; i++) {
++      const auto& draw = tree.draws->operator[](i); const auto& range = tree.multidraw_offset_per_stripdraw[i];
++      if (range.second == 0 || !m_palace_materials.room_opaque(draw.tree_tex_id)) continue;
++      if (!begun) { begun = true; setup_tfrag_shader(render_state, draw.mode, ShaderId::TFRAG3); glUniform1i(glGetUniformLocation(program, "depth_only"), 1); glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-1.f, -2.f); }
++      m_palace_materials.bind(program, draw.tree_tex_id, render_state, m_textures);   // le vent deplace les feuilles : meme reglage que la vraie passe
++      glMultiDrawElements(tree.draw_mode, &tree.multidraw_count_buffer[range.first], GL_UNSIGNED_INT, &tree.multidraw_index_offset_buffer[range.first], range.second);
++    }
++    if (begun) { glDisable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(0.f, 0.f); GpuClock::get().mark("trone : profondeur"); glUniform1i(glGetUniformLocation(program, "depth_only"), 0); glColorMask(mask[0], mask[1], mask[2], mask[3]); }
++  }
++
+   int last_texture = -1;
+   for (size_t draw_idx = tree.category_draw_indices[(int)category];
+        draw_idx < tree.category_draw_indices[(int)category + 1]; draw_idx++) {
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.cpp b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+index f93a8831..2166c8a7 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.cpp
++++ b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+@@ -62,6 +62,8 @@ static int vehicle_material(const std::string& n) {
+   if (starts("wascity-cactus-tall") || (starts("des-cactus-") && n != "des-cactus-leaf")) return 6;
+   if (n == "wascity-cactus-flower" || n == "des-cactus-leaf") return 7;
+   if (starts("was-burningbush-0")) return 1;
++  if (starts("waspala-wheel") || starts("waspala-elevator") || starts("common_sandstone_")) return 9;   // salle du trone : roue, ascenseur, jarres
++  if (n == "egg-ndimadman") return 8;   // orbes precurseurs : bronze dore grave
+   if (!starts("vehicle-") && !starts("rhino-") && !starts("intcept-")) return 0;
+   if (has("-lite-") || has("wire")) return 0;
+   if (has("wheel")) return 5;
+@@ -1365,6 +1367,7 @@ void Merc2::do_draws(const Draw* draw_array,
+             draw.texture < (int)lev->level->textures.size()) {
+           const auto& name = lev->level->textures[draw.texture].debug_name;
+           const bool lamp = name == "light01" || name == "citwide-crimson-light" || name == "rail-light-red";
++          if (static const bool tell = getenv("REMASTER_MERC") != nullptr; tell) { static std::vector<std::string> said; if (std::find(said.begin(), said.end(), name) == said.end()) { said.push_back(name); fmt::print("merc : {}\n", name); } }
+           glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_emissive"), lamp);
+           glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::MERC2].id(), "merc_material"), vehicle_material(name));
+         }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire.frag b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+index 7e4f2cfa..19693d08 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire.frag
++++ b/game/graphics/opengl_renderer/shaders/modern_fire.frag
+@@ -1,12 +1,7 @@
+ #version 410 core
+-// Feu du remaster : nappe de flamme peinte, style Genshin mais crédible.
+-//  - enveloppe en goutte (base large et ronde, pointe fine), hauteur qui respire ;
+-//  - langues de flamme : turbulence etiree verticalement qui monte vite, deformee (domaine tordu) ;
+-//  - bouts qui se detachent au-dessus de la pointe ;
+-//  - bords nets (aspect peint), coeur jaune-blanc, orange puis rouge sombre vers les bords et le haut,
+-//    racine legerement bleutee ; halo doux autour ;
+-//  - fondu au contact du decor (pas d'arete la ou la flamme touche les braises).
+-in vec2 local;
++// Feu du remaster : vraie combustion simulee (deux feux de 84 images en boucle). Les voiles minces sont orange et transparents, le
++// coeur jaune, la racine plus sombre et bleutee ; aucune silhouette dessinee.
++in vec2 uv;
+ in vec3 world;
+ flat in int src;
+ flat in int layer;
+@@ -19,63 +14,47 @@ uniform float fire_time;
+ uniform float fire_day;       // 0 nuit .. 1 plein jour
+ uniform vec4 fluid_viewport;
+ uniform sampler2D tex_T26;
+-uniform mat4 fire_inv_camera;   // inverse(-pc_camera), calculee sur le processeur
++uniform sampler2DArray fire_frames;   // R voile, G coeur, B chaleur, A profondeur
++uniform float fire_loop;
++uniform mat4 fire_inv_camera;
+ 
+ float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+ float noise(vec2 p) {
+   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+ }
+-float fbm(vec2 p) {
+-  float v = 0., a = .5;
+-  for (int i = 0; i < 4; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; a *= .5; }
+-  return v;
+-}
+ bool skyDepth(float d) { const float s = 1. / 16777215.; return d <= 1.5 * s || abs(d - 400. * s) <= 1.5 * s; }
+ float sceneDistance() {
+-  vec2 uv = gl_FragCoord.xy / vec2(textureSize(tex_T26, 0));
+-  float d = texture(tex_T26, uv).r;
++  vec2 q = gl_FragCoord.xy / vec2(textureSize(tex_T26, 0)); float d = texture(tex_T26, q).r;
+   if (skyDepth(d)) return 1e6;
+-  vec2 px = uv * vec2(textureSize(tex_T26, 0));
+-  vec4 h = vec4((px - fluid_viewport.xy) / fluid_viewport.zw * 2. - 1., d * 2. - 1., 1.);
+-  h.y /= (512. / 416.) * .5;
+-  vec4 w = fire_inv_camera * h;
+-  return length(w.xyz / w.w / 4096.);
++  vec4 h = vec4((q * vec2(textureSize(tex_T26, 0)) - fluid_viewport.xy) / fluid_viewport.zw * 2. - 1., d * 2. - 1., 1.);
++  h.y /= (512. / 416.) * .5; vec4 w = fire_inv_camera * h; return length(w.xyz / w.w / 4096.);
+ }
+-
+ void main() {
+-  // rien sous le niveau des braises : la flamme ne deborde jamais sous le brasero
+-  if (world.y < fire_pos[src].y - .02) discard;
+-  float seed = fire_info[src].y + float(layer) * 3.71;
+-  float strength = fire_info[src].z, day = fire_day * (1. - max(fire_info[src].w, 0.));
+-  bool debris = fire_info[src].w < -.5;   // tas de decombres : pas de foyer visible, la flamme sort des debris par un bas fondu
+-  float x = local.x, y = local.y;
+-  float t = fire_time * (1.05 + .1 * sin(seed)) + seed * 7.;
+-  // turbulence qui monte (domaine tordu), plus forte en hauteur
+-  float w1 = fbm(vec2(x * 1.5 + seed, y * 1.8 - t * 1.7));
+-  float w2 = fbm(vec2(x * 3.4 - seed * 1.3, y * 3.9 - t * 2.9));
+-  float xw = x + (w1 - .5) * 1.1 * y + (w2 - .5) * .42 * y;
+-  float tip = .95 + .10 * sin(t * 2.1 + seed) + .06 * sin(t * 4.9 + seed * 2.1);   // la hauteur respire
+-  float yy = y / tip;
+-  // plusieurs langues : largeur modulee par un bruit horizontal qui monte
+-  float tongues = fbm(vec2(xw * 2.9 + seed * 5.1, yy - t * 1.55));
+-  float width = mix(.95, .02, pow(clamp(yy, 0., 1.), .55)) * (.18 + 1.45 * tongues);
+-  float body = width - abs(xw) * 1.05;
+-  // lechage fin des bords, bouts qui se detachent au-dessus
+-  float lick = fbm(vec2(xw * 6. + seed * 3., yy * 2.4 - t * 4.2));
+-  body += (lick - .5) * .42 * smoothstep(.08, .8, yy);
+-  body -= smoothstep(.55, 1.08, yy + (w2 - .5) * .7) * .6;
+-  float mask = smoothstep(0., .045, body) * (debris ? smoothstep(.02, .42, yy + (tongues - .5) * .5) : smoothstep(0., .16, yy + (tongues - .5) * .12));     // bord net (peint), base adoucie et irreguliere
+-  float inner = smoothstep(.10, .42, body);
+-  float heat = clamp(inner * (1.05 - yy * .9) + (1. - yy) * .10, 0., 1.) * smoothstep(-.05, .12, yy);
+-  vec3 c = mix(vec3(.78, .10, .02), vec3(1.45, .46, .06), smoothstep(0., .40, heat));
+-  c = mix(c, vec3(1.65, 1.12, .40), smoothstep(.50, .95, heat));
+-  float glow = exp(-x * x * 1.2) * exp(-max(yy, 0.) * 1.6) * smoothstep(0., .08, yy) * .18 * (1. - .75 * day);   // halo : a peine visible au soleil
+-  float pulse = .93 + .07 * sin(t * 7.7 + seed);
+-  vec3 rgb = (c * mask * (layer == 1 ? 1. : .72) + vec3(1.2, .38, .06) * glow) * .95 * pulse * strength;
+-  // fondu au contact du decor
+-  float soft = clamp((sceneDistance() - length(world - cam_trans.xyz / 4096.)) / .35, 0., 1.);
+-  rgb *= soft;
+-  if (max(rgb.r, max(rgb.g, rgb.b)) < .003) discard;
+-  color = vec4(rgb, mask * soft * strength * mix(.20, .90, day) * smoothstep(0., .25, max(heat, inner)));
++  if (world.y < fire_pos[src].y - .06) discard;
++  float seed = fire_info[src].y + float(layer) * 3.71, strength = fire_info[src].z, day = fire_day * (1. - max(fire_info[src].w, 0.)), H = fire_info[src].x;
++  bool debris = fire_info[src].w < -.5;
++  // vitesse : un grand feu bouge plus lentement qu'une torche
++  float speed = 27. * clamp(inversesqrt(H / 2.2), .72, 1.45), at = fract(fire_time * speed / fire_loop + fract(seed * .618)) * fire_loop, sim = mod(floor(seed * 5.3), 2.) * fire_loop;
++  vec2 p = uv; if (fract(seed * 2.7) > .5) p.x = 1. - p.x;
++  p.x += (noise(vec2(p.y * 3. - fire_time * 1.1, seed)) - .5) * .10 * p.y;                         // balancement lent, propre a chaque foyer
++  float fine = 1. - smoothstep(.35, 1.4, length(fwidth(uv) * vec2(192., 288.)));                      // de tres pres : bords encore plus fins que la simulation
++  p += (vec2(noise(uv * vec2(34., 26.) - vec2(0., fire_time * 9.) + seed), noise(uv * vec2(34., 26.) - vec2(7., fire_time * 9.))) - .5) * vec2(.022, .018) * fine;
++  p.x = .5 + (p.x - .5) * .86;
++  float a = floor(at), b = mod(a + 1., fire_loop), f = at - a;
++  vec4 m = mix(texture(fire_frames, vec3(p.x, 1. - p.y, a + sim)), texture(fire_frames, vec3(p.x, 1. - p.y, b + sim)), f);
++  float edge = smoothstep(0., .06, uv.x) * smoothstep(1., .94, uv.x) * smoothstep(1., .90, uv.y);
++  float root = debris ? smoothstep(.0, .30, uv.y) : smoothstep(.0, .055, uv.y + (noise(vec2(uv.x * 9., fire_time * 2.)) - .5) * .03);
++  float veil = m.r * edge * root, core = m.g * edge * root, tall = uv.y;
++  // du rouge profond (voile mince, froid) au jaune (coeur epais) ; jamais de blanc
++  float heat = clamp(core * .98 + veil * .46 - tall * .20, 0., 1.);
++  vec3 c = mix(vec3(.62, .060, .008), vec3(1.60, .44, .045), smoothstep(.04, .36, heat));
++  c = mix(c, vec3(2.05, 1.02, .20), smoothstep(.32, .70, heat)); c = mix(c, vec3(2.30, 1.55, .60), smoothstep(.70, .98, heat));
++  c = mix(c, vec3(.30, .20, .55), .45 * smoothstep(.09, .0, tall) * (1. - core * .6));               // racine bleutee
++  float body = 1. - pow(1. - veil, 1.35), bright = mix(.62, 1.08, smoothstep(.15, .85, heat));
++  float pulse = .96 + .04 * sin(fire_time * 5.1 + seed);
++  float soft = clamp((sceneDistance() - length(world - cam_trans.xyz / 4096.)) / .30 + .15, 0., 1.);
++  vec3 rgb = c * body * bright * pulse * (layer == 1 ? 1. : .80) * strength * soft;
++  if (max(rgb.r, rgb.g) < .003) discard;
++  color = vec4(rgb, clamp(body * mix(.42, .88, day) * strength * soft, 0., 1.));
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/modern_fire.vert b/game/graphics/opengl_renderer/shaders/modern_fire.vert
+index dd2f1963..0e37022e 100644
+--- a/game/graphics/opengl_renderer/shaders/modern_fire.vert
++++ b/game/graphics/opengl_renderer/shaders/modern_fire.vert
+@@ -1,31 +1,26 @@
+ #version 410 core
+-// Feu du remaster : trois nappes par foyer, tournees vers la camera autour de l'axe vertical du foyer,
+-// decalees en largeur et en profondeur (impression de volume). fire_pos = base (m) + rayon ; fire_info = hauteur,
+-// graine, intensite.
++// Feu du remaster : trois flammes simulees par foyer (feu/simuler.py), tournees vers la camera, l'axe un peu couche quand on regarde
++// de haut. fire_pos = base (m) + rayon ; fire_info = hauteur, graine, intensite.
+ uniform mat4 pc_camera;
+ uniform vec4 cam_trans;
+ uniform vec4 fire_pos[128];
+ uniform vec4 fire_info[128];
+-out vec2 local;          // x : en rayons (-1,5..1,5) ; y : en hauteurs de flamme (-0,12..1,35)
++out vec2 uv;
+ out vec3 world;
+ flat out int src;
+ flat out int layer;
+ void main() {
+   const vec2 c[6] = vec2[6](vec2(-1, 0), vec2(1, 0), vec2(1, 1), vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
+   src = gl_InstanceID / 3; layer = gl_InstanceID % 3;
+-  vec3 base = fire_pos[src].xyz; float r = fire_pos[src].w, H = fire_info[src].x;
+-  vec3 eye = cam_trans.xyz / 4096.;
+-  vec2 toEye = eye.xz - base.xz; float l = length(toEye);
+-  vec2 dir = l > 1e-3 ? toEye / l : vec2(0, 1);
+-  vec2 side = vec2(-dir.y, dir.x);
++  vec3 base = fire_pos[src].xyz; float r = fire_pos[src].w, H = fire_info[src].x, seed = fire_info[src].y;
++  vec3 eye = cam_trans.xyz / 4096., to = eye - base; float l = length(to.xz);
++  vec3 dir = l > 1e-3 ? vec3(to.x, 0., to.z) / l : vec3(0, 0, 1), side = vec3(-dir.z, 0., dir.x);
++  float high = clamp(to.y / max(length(to), .01), -.8, .95); vec3 up = normalize(vec3(0, 1, 0) - dir * max(high, 0.) * .75);
+   vec2 k = c[gl_VertexID];
+-  float spread = layer == 1 ? 1.25 : 1.5;
+-  float lat = (float(layer) - 1.) * .16 * r, dep = (float(layer) - 1.) * .22 * r;
+-  vec3 p = base + vec3(side.x, 0., side.y) * (k.x * spread * r + lat) - vec3(dir.x, 0., dir.y) * dep;
+-  float y = -.12 + k.y * 1.47;
+-  p.y += y * H;
+-  local = vec2(k.x * spread, y);
+-  world = p;
+-  gl_Position = -pc_camera * vec4(p * 4096. - cam_trans.xyz, 1.);
++  float sw = 6.2832 * fract(seed * .37), big = layer == 1 ? 1. : .60, turn = float(layer) - 1.;
++  vec3 off = turn == 0. ? vec3(0.) : (side * cos(sw) * turn + dir * sin(sw) * turn * .8) * r * .42;
++  world = base + off + side * k.x * 1.85 * r * mix(big, 1., .25) + up * (k.y * 1.75 - .02) * H * big;
++  uv = vec2(k.x * .5 + .5, k.y);
++  gl_Position = -pc_camera * vec4(world * 4096. - cam_trans.xyz, 1.);
+   gl_Position.y *= (512. / 416.) * .5;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/palace_room.glsl b/game/graphics/opengl_renderer/shaders/palace_room.glsl
+new file mode 100644
+index 00000000..0c1fd060
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/palace_room.glsl
+@@ -0,0 +1,144 @@
++// Salle du trone de Spargus : matieres vraies (rock_matter.glsl), motifs sculptes (palais/motifs.py), et lumiere de la piece :
++// les 24 feux un par un, le jour des verrieres, l'ombre peinte dans les sommets. palace_room = 1 + matiere + 16 * (motif + 1).
++uniform int palace_room;
++uniform vec4 room_fires[24];               // foyers : position, taille (1 = brasero sur pied). En parametres : un tableau ecrit dans le programme coutait 20 ms
++#define palace_day weather_day
++uniform sampler2DArray palace_motif;       // R hauteur, G B pente, A dorure
++struct RoomMat { float matter, side, metal, rough, relief, tone; vec3 tint; };
++RoomMat roomMat(int k) {
++  if (k == 0) return RoomMat(6., 3.0, .35, .44, .60, .75, vec3(.330, .395, .530));    // tole bleuie
++  if (k == 1) return RoomMat(6., 3.4, .32, .48, .65, .80, vec3(.300, .435, .430));    // tole verdie
++  if (k == 2) return RoomMat(6., 1.6, 1.0, .30, .45, .45, vec3(.800, .505, .200));    // bronze dore
++  if (k == 3) return RoomMat(6., 1.1, .70, .52, 1.0, .85, vec3(.340, .200, .130));    // fer rouille (chaines)
++  if (k == 4) return RoomMat(3., 4.2, .00, .70, .90, .90, vec3(.330, .150, .105));    // stuc rouge
++  if (k == 5) return RoomMat(2., 4.0, .00, .48, .80, .75, vec3(.375, .410, .465));    // pierre bleue usee
++  if (k == 6) return RoomMat(2., 3.2, .00, .70, .90, .80, vec3(.560, .400, .240));    // gres dore
++  if (k == 7) return RoomMat(0., 5.0, .00, .80, 1.1, .95, vec3(.500, .335, .200));    // rochers des bassins
++  if (k == 8) return RoomMat(1., 2.6, .00, .36, .70, .70, vec3(.225, .245, .295));    // basalte poli
++  if (k == 9) return RoomMat(4., 3.6, .00, .60, .80, .80, vec3(.360, .370, .350));    // fond des bassins
++  if (k == 10) return RoomMat(7., 1.6, .00, .95, 1.0, 1.0, vec3(.200, .135, .085));   // terre
++  if (k == 11) return RoomMat(3., 0.7, .00, .90, .15, .15, vec3(.430, .035, .030));   // velours rouge
++  if (k == 12) return RoomMat(7., .55, .00, .90, 1.2, .90, vec3(.300, .205, .125));   // tronc de palmier, fibreux
++  return RoomMat(1., 4., 0., .8, 1., 1., vec3(.4));
++}
++float roomD(float nh, float r) { float a = r * r, a2 = a * a, d = nh * nh * (a2 - 1.) + 1.; return a2 / (3.1416 * d * d); }
++vec3 roomSpec(vec3 n, vec3 v, vec3 l, float r, vec3 f0) {
++  vec3 h = normalize(v + l); float nl = max(dot(n, l), 0.), nv = max(dot(n, v), .05), k = (r + 1.) * (r + 1.) * .125;
++  return (f0 + (1. - f0) * pow(1. - max(dot(v, h), 0.), 5.)) * roomD(max(dot(n, h), 0.), r) * nl / (4. * (nv * (1. - k) + k) * (nl * (1. - k) + k) + .01);
++}
++// ce que voit un reflet : murs sombres, verrieres claires a mi-hauteur, lueur des feux au ras de l'eau
++vec3 roomEnv(vec3 P, vec3 R, float rough) {
++  float wide = mix(.12, .55, rough), up = R.y; vec2 c = vec2(2009., -461.), o = P.xz - c;
++  float b = dot(o, R.xz), a = max(dot(R.xz, R.xz), 1e-4), t = (-b + sqrt(max(b * b - a * (dot(o, o) - 70. * 70.), 0.))) / a; vec3 hit = P + R * min(t, 160.);
++  float az = atan(hit.z - c.y, hit.x - c.x), pane = 0.;
++  pane = smoothstep(-wide, .3 + wide, cos(2. * (az - 1.309))) * smoothstep(240. - 20. * wide, 246. + 10. * wide, hit.y) * smoothstep(292. + 30. * wide, 280., hit.y);
++  vec3 day = mix(vec3(.05, .07, .13), vec3(.80, .76, .68), palace_day);
++  vec3 wall = mix(vec3(.17, .095, .050), vec3(.075, .080, .098), smoothstep(-.1, .7, up));
++  return wall + day * pane * .8;
++}
++vec3 roomLight(vec3 albedo, float metal, float rough, vec3 n, vec3 n0, vec3 P, vec3 V, vec3 baked, float cavity) {
++  vec3 f0 = mix(vec3(.04), albedo, metal), diff = albedo * (1. - .85 * metal), sumD = vec3(0.), sumS = vec3(0.);
++  float vis = smoothstep(.02, .75, dot(baked, vec3(.3, .55, .15))), open = mix(.64, 1., vis) * cavity;
++  for (int i = 0; i < fire_count; i++) {
++    vec3 S = room_fires[i].xyz + vec3(0., room_fires[i].w * .77, 0.), D = S - P; float d2 = dot(D, D), big = room_fires[i].w, reach = 22. + 9. * big;
++    if (d2 > reach * reach) continue;
++    float d = sqrt(d2); vec3 L = D / max(d, .01); float seed = float(i) * 17.83;
++    float pulse = .90 + .07 * sin(fluid_time * 3.13 + seed) + .04 * sin(fluid_time * 7.71 + seed * 1.7), fall = 1. - smoothstep(reach * .35, reach, d);
++    float bowl = smoothstep(-.75, .15, L.y * -1. + .55);                    // la vasque cache la flamme vue de dessous
++    float power = big * mix(16., 11., palace_day) * pulse * fall / (5. + d2 * .42);
++    float under = smoothstep(room_fires[i].y - 5.5, room_fires[i].y + .4, P.y);
++    power *= mix(.30, 1., under);
++    vec3 E = vec3(1., .60, .300) * power;
++    sumD += E * (max(dot(n, L), 0.) * .82 + .18 * max(dot(n0, L) * .5 + .5, 0.));
++    sumS += E * min(roomSpec(n, V, L, max(rough, .16), f0), mix(vec3(.9), vec3(6.), metal));
++  }
++  // jour des verrieres : il vient de partout au tour de la salle, d'en haut et de face
++  const vec3 W = vec3(.235, .420, .877), W2 = vec3(-.235, .420, -.877);      // deux murs de verre face a face
++  vec3 dayC = mix(vec3(.050, .075, .135), vec3(1.42, 1.29, 1.08), palace_day), amb = mix(vec3(.235, .185, .150), vec3(.200, .215, .250), n.y * .5 + .5) * mix(1.35, 1.85, palace_day);
++  sumD += dayC * (.56 * max(dot(n, W), 0.) + .44 * max(dot(n, W2), 0.)) + amb;
++  sumS += dayC * (roomSpec(n, V, W, max(rough, .24), f0) + roomSpec(n, V, W2, max(rough, .24), f0)) * .55;
++  vec3 R = reflect(-V, n), F = f0 + (max(vec3(1. - rough), f0) - f0) * pow(1. - max(dot(n, V), 0.), 5.);
++  return diff * sumD * open + sumS * open + roomEnv(P, R, rough) * F * mix(1., .45, rough) * open;
++}
++vec3 palaceRoom(vec3 P, vec3 N, vec2 uv, vec3 baked) {
++  vec3 d1 = dFdx(eye_rel), d2 = dFdy(eye_rel), c1 = dFdx(N), c2 = dFdy(N); vec2 u1 = dFdx(uv), u2 = dFdy(uv);
++  float px = max(length(d1), length(d2)); vec3 V = normalize(-eye_rel), n0 = dot(N, V) < 0. ? -N : N, a = abs(n0);
++  int code = palace_room - 1, motif = (code >> 4) - 1; RoomMat m = roomMat(code & 15); if ((code & 15) == 4) baked = max(baked, vec3(.10));
++  // aretes : la ou la normale tourne vite (biseaux), le metal est poli par l'usage et la pierre ecornee
++  float bend = max(length(c1), length(c2)) / max(px, 1e-4), wear = smoothstep(6., 26., bend) * (1. - smoothstep(.02, .08, px));
++  vec3 g = vec3(0.), k = vec3(0.); float hole = 0., tot = 0.; vec3 w3 = pow(a, vec3(6.)); w3 /= w3.x + w3.y + w3.z;
++  for (int i = 0; i < 3; i++) {
++    float w = w3[i]; if (w < .04) continue; vec2 p; vec3 X, Y;
++    if (i == 0) { p = P.zy; rm_dx = d1.zy; rm_dy = d2.zy; X = vec3(0, 0, 1); Y = vec3(0, 1, 0); }
++    else if (i == 1) { p = P.xz + 17.; rm_dx = d1.xz; rm_dy = d2.xz; X = vec3(1, 0, 0); Y = vec3(0, 0, 1); }
++    else { p = P.xy + vec2(37., 0.); rm_dx = d1.xy; rm_dy = d2.xy; X = vec3(1, 0, 0); Y = vec3(0, 1, 0); }
++    float id = (code & 15) == 7 && i == 1 ? 2. : m.matter; Matter t = rmTile(p, m.side, id); vec2 s = t.slope; vec3 c = t.color; rmClose(p, px, c, s);
++    k += w * c; g += w * (X * s.x + Y * s.y); hole += w * t.hole; tot += w;
++  }
++  k /= tot; g /= tot; hole /= tot;
++  float lum = rmLuma(k); vec3 albedo = m.tint * mix(vec3(1.), mix(vec3(lum), k, (code & 15) == 4 ? .10 : .45), m.tone) * (1. + .14 * gNoise(P.xz * .23 + P.y * .31)); float metal = m.metal, rough = m.rough, cav = mix(1., mix(.55, 1.08, smoothstep(.15, .9, hole)), m.tone);
++  g *= m.relief;
++  if (metal > .5 && (code & 15) != 2) {                                       // rouille dans les creux, coulures
++    float rust = smoothstep(.35, .95, k.r / max(k.b, .05) - 1. + .35 * gNoise(P.xy * .6 + P.zz * .6)) * ((code & 15) == 3 ? .9 : .55);
++    albedo = mix(albedo, vec3(.27, .125, .060) * (.6 + .6 * lum), rust); metal *= 1. - .8 * rust; rough = mix(rough, .85, rust);
++  }
++  vec3 worn = metal > .4 ? mix(albedo * 2.1, vec3(.62, .50, .36), .55) : albedo * 1.55; albedo = mix(albedo, worn, wear * mix(.85, .55, step(metal, .4))); rough = mix(rough, metal > .4 ? .26 : rough, wear);
++  // motif sculpte et dore
++  if (motif >= 0) {
++    vec4 t = texture(palace_motif, vec3(uv, float(motif))); float det = u1.x * u2.y - u1.y * u2.x;
++    if (abs(det) > 1e-14) {
++      vec3 pu = (d1 * u2.y - d2 * u1.y) / det, pv = (d2 * u1.x - d1 * u2.x) / det; float lu = length(pu), lv = length(pv), deep = .075 * min(lu, lv);   // profondeur : 7 % du motif
++      vec2 s = (t.gb * 2. - 1.0039) * 30. * deep; g += pu / lu * clamp(s.x / lu, -1.6, 1.6) + pv / lv * clamp(s.y / lv, -1.6, 1.6);
++    }
++    float gold = t.a; RoomMat q = roomMat(2); albedo = mix(albedo, q.tint * mix(1., lum, .5), gold); metal = mix(metal, 1., gold); rough = mix(rough, .30 + .18 * (1. - hole), gold); cav *= mix(.50, 1.08, smoothstep(0., .5, t.r));
++  }
++  // pierres des bassins : mouillees au ras de l'eau, depot clair juste au-dessus, algues dessous
++  if ((code & 15) == 7 || (code & 15) == 5 || (code & 15) == 6 || (code & 15) == 9) {
++    float yw = shore_levels[shoreLayer(P.y)], h = P.y - yw + .10 * gNoise(P.xz * 1.7);
++    float wet = smoothstep(.42, .05, h) * smoothstep(-3., -.6, P.y - yw + 2.); albedo *= mix(1., .52, wet); rough = mix(rough, .22, wet * .85);
++    if ((code & 15) == 7) albedo = mix(albedo, vec3(.090, .125, .055) * (.5 + lum), smoothstep(.10, -.25, h) * .55 * smoothstep(-.1, .4, gNoise(P.xz * .8)));
++  }
++  vec3 n = normalize(n0 - (g - n0 * dot(g, n0)));
++  { vec3 q1 = dFdx(n), q2 = dFdy(n); float v = min(dot(q1, q1) + dot(q2, q2), .5); rough = sqrt(sqrt(min(pow(rough, 4.) + v * .9, 1.))); }
++  if ((code & 15) == 11) return roomLight(albedo, 0., .9, n, n0, P, V, baked, cav) + vec3(.30, .05, .04) * pow(1. - max(dot(n, V), 0.), 3.) * .35;   // velours : liseré clair aux bords
++  return roomLight(albedo, metal, clamp(rough + (.5 - hole) * .25, .14, 1.), n, n0, P, V, baked, cav);
++}
++// Vitrail : verre souffle ambre et opale, serti de plomb ; le jour le traverse. Rend couleur et opacite.
++vec4 palaceGlass(vec3 P, vec3 N, vec2 uv) {
++  vec4 t = texture(palace_motif, vec3(uv, 8.)); vec3 V = normalize(-eye_rel), n0 = dot(N, V) < 0. ? -N : N; vec2 cell = floor(uv * vec2(2., 1.) + vec2(0., .5 * mod(floor(uv.x * 2.), 2.)));
++  float ripple = gNoise(uv * 5.), seed = fract(sin(dot(cell, vec2(12.99, 78.23))) * 43758.5), haze = smoothstep(238., 262., P.y);
++  vec3 day = mix(vec3(.035, .055, .12), vec3(1.05, .98, .84), palace_day), tint = mix(vec3(1., .84, .58), vec3(.90, .96, .98), smoothstep(-.6, .6, ripple));
++  vec3 n = normalize(n0 + (vec3(t.g, t.b, .5) - .5) * 1.6 + .05 * vec3(gNoise(uv * 11.), gNoise(uv * 11. + 5.), 0.));
++  vec3 pane = day * tint * (.34 + .06 * ripple), glint = vec3(0.);
++  for (int i = 0; i < fire_count; i++) { vec3 D = room_fires[i].xyz + vec3(0., 1., 0.) - P; float d2 = dot(D, D); if (d2 < 900.) glint += vec3(1., .48, .16) * roomSpec(n, V, normalize(D), .16, vec3(.05)) * 22. / (4. + d2); }
++  vec3 lead = vec3(.050, .045, .042) + vec3(.30, .20, .12) * pow(max(dot(n, normalize(V + vec3(0., .6, 0.))), 0.), 12.) * .6;
++  return vec4(mix(pane + min(glint, vec3(.6)), lead + min(glint, vec3(.5)), t.a), mix(mix(.52, .30, haze), 1., t.a));
++}
++// Feuillages de la salle (modeles feuille par feuille, palais/remodeler.py). uv.x : travers de la feuille ; uv.y : sorte + longueur.
++// 0 palme en eventail, 1 fougere, 2 liane, 3 palme seche, 4 grande feuille. La lumiere traverse la feuille par-derriere.
++vec3 palaceLeaf(vec3 P, vec3 N, vec2 uv, vec3 baked) {
++  int kind = int(floor(uv.y)); float along = fract(uv.y), x = abs(uv.x - .5) * 2.; vec3 V = normalize(-eye_rel), n = dot(N, V) < 0. ? -N : N;
++  float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel))), fine = 1. - smoothstep(.002, .012, px), tint = gNoise(P.xz * 2.3 + P.y * 1.7), clump = gNoise(P.xz * .55 + P.y * .4 + 7.);
++  vec3 a = kind == 0 ? vec3(.120, .195, .060) : kind == 1 ? vec3(.095, .200, .050) : kind == 2 ? vec3(.100, .175, .055) : kind == 3 ? vec3(.330, .235, .120) : vec3(.070, .165, .060);
++  if (kind != 3) { a = mix(a, a * vec3(1.55, 1.25, .80), clamp(.35 + tint * .5 + clump * .3, 0., 1.)); a = mix(a, vec3(.300, .235, .075), smoothstep(kind == 0 ? .86 : .93, 1., along) * .7); a *= mix(.70, 1.08, smoothstep(0., .35, along)); }
++  else a *= .75 + .35 * tint;
++  float vein = kind == 4 ? .5 + .5 * sin((along * 34. - x * 3.) * 3.1416) : .5 + .5 * sin(uv.x * 40.); a *= 1. + (.16 * (vein - .5)) * fine; a = mix(a, a * 1.5 + vec3(.02, .03, .0), smoothstep(.10, .02, x) * .55 * fine);
++  vec3 through = a * vec3(1.7, 1.5, .55), sum = vec3(0.), spec = vec3(0.); float vis = mix(.45, 1., smoothstep(.02, .75, dot(baked, vec3(.3, .55, .15)))), rough = kind == 4 ? .34 : kind == 3 ? .9 : .46;
++  for (int i = 0; i < fire_count; i++) {
++    vec3 D = room_fires[i].xyz + vec3(0., room_fires[i].w * .77, 0.) - P; float d2 = dot(D, D), big = room_fires[i].w, reach = 22. + 9. * big; if (d2 > reach * reach) continue;
++    float d = sqrt(d2); vec3 L = D / max(d, .01), E = vec3(1., .62, .32) * big * mix(14., 9.5, palace_day) * (1. - smoothstep(reach * .35, reach, d)) / (6. + d2 * .42); float c = dot(n, L);
++    sum += E * (a * (max(c, 0.) * .8 + .16) + through * max(-c, 0.) * .55); spec += E * min(roomSpec(n, V, L, rough, vec3(.04)), vec3(.5));
++  }
++  const vec3 W = vec3(.235, .420, .877), W2 = vec3(-.235, .420, -.877); vec3 day = mix(vec3(.050, .075, .135), vec3(1.22, 1.12, .92), palace_day);
++  sum += day * (a * (.60 * max(dot(n, W), 0.) + .48 * max(dot(n, W2), 0.)) + through * (.34 * max(-dot(n, W), 0.) + .28 * max(-dot(n, W2), 0.))) + a * mix(vec3(.17, .125, .10), vec3(.22, .25, .27), n.y * .5 + .5) * mix(.75, 1.35, palace_day);
++  spec += day * (roomSpec(n, V, W, rough, vec3(.04)) + roomSpec(n, V, W2, rough, vec3(.04))) * .35;
++  return (sum + min(spec, vec3(.35))) * vis;
++}
++// Braises : charbons noirs fendus de rouge, incandescents au coeur, qui respirent lentement
++vec3 palaceCoal(vec3 P) {
++  vec2 p = P.xz * 6.5, c = floor(p), f = fract(p); float d1 = 9., d2 = 9., id = 0.;
++  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 g = vec2(i, j), o = fract(sin(vec2(dot(c + g, vec2(127.1, 311.7)), dot(c + g, vec2(269.5, 183.3)))) * 43758.5); float d = length(g + o - f); if (d < d1) { d2 = d1; d1 = d; id = o.x; } else d2 = min(d2, d); }
++  float gap = d2 - d1, heat = .55 + .45 * sin(fluid_time * (.5 + id) + id * 40.) * .6 + .3 * gNoise(P.xz * 3. + fluid_time * .15);
++  vec3 coal = vec3(.035, .028, .026) * (.6 + gap), hot = mix(vec3(.75, .07, .008), vec3(2.2, .75, .12), smoothstep(.45, .95, heat));
++  return coal + hot * (smoothstep(.22, .02, gap) * 1.1 + .28 * smoothstep(.35, .9, heat)) * smoothstep(.15, .7, heat);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/rock_world.glsl b/game/graphics/opengl_renderer/shaders/rock_world.glsl
+index 3e923795..59dd7f5f 100644
+--- a/game/graphics/opengl_renderer/shaders/rock_world.glsl
++++ b/game/graphics/opengl_renderer/shaders/rock_world.glsl
+@@ -1,6 +1,6 @@
+ // Roche et pierre sculptee de tous les lieux hors Spargus et desert (matiere 7 : nid, temple, volcan, mines...).
+-// L'image d'origine ne donne plus que la couleur et le dessin (lus a leur finesse de 2004, lisses) ; la matiere est calculee
+-// dans le monde, en metres : facettes de cassure, fissures, coulures, grain, humidite. Rien ne se repete ni ne se pixellise.
++// L'image d'origine ne donne plus que la couleur et le dessin (lus a leur finesse de 2004, lisses) ; la matiere (relief,
++// cassures, creux, grain) est posee dans le monde, en metres (rock_matter.glsl). Rien ne se repete ni ne se pixellise.
+ uniform vec4 rock_look;    // x : etirement vertical des cassures (0..1), y : facettes, z : part du dessin d'origine, w : humidite
+ uniform vec4 rock_look2;   // x : relief tire du dessin, y : bancs horizontaux, z : taille des cassures (m), w : fissures
+ uniform vec4 rock_look3;   // x : metal (0 pierre, 1 metal), y : brillance, z : force du grain, w : libre
+@@ -12,70 +12,36 @@ vec3 rwTexel(vec2 uv, float lod) {         // lecture bicubique : pas de pixels
+   return g0.y * (g0.x * textureLod(tex_T0, a.xy, lod).rgb + g1.x * textureLod(tex_T0, a.zy, lod).rgb)
+        + g1.y * (g0.x * textureLod(tex_T0, a.xw, lod).rgb + g1.x * textureLod(tex_T0, a.zw, lod).rgb);
+ }
+-// facette de cassure : pente propre a chaque eclat. rend la distance au bord (en eclats), et un nombre au hasard
+-vec2 rwFacet(vec2 p, out vec2 tilt) {
+-  vec2 ic = floor(p), f = fract(p), best = vec2(0.); float d1 = 9., d2 = 9.;
+-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+-    vec2 o = vec2(x, y), r = o + vec2(gHash(ic + o + 3.), gHash(ic + o + 41.)) - f; float d = dot(r, r);
+-    if (d < d1) { d2 = d1; d1 = d; best = ic + o; } else if (d < d2) d2 = d;
+-  }
+-  tilt = vec2(gHash(best + 11.), gHash(best + 23.)) * 2. - 1.;
+-  return vec2(sqrt(d2) - sqrt(d1), gHash(best + 57.));
+-}
+-float rwGrain(vec2 p, float px) {
+-  return snz(p, 1.3, px) * .060 + snz(p, 3.4, px) * .030 + snz(p, 8.5, px) * .0125 + snz(p, 21., px) * .0056 + snz(p, 52., px) * .0026 + snz(p, 130., px) * .0012;
+-}
+-// couleur (facteur) et pente dans un plan
++// couleur (facteur, 1 = moyenne) et pente dans un plan : vraie matiere (rock_matter.glsl) lue a deux tailles.
++// rock_look2.z : taille des cassures ; rock_look.x : paroi ruisselante etiree ; rock_look2.y : bancs de gres ; sinon roche massive
+ vec3 rwPlane(vec2 p, float px, float up, out vec2 slope) {
+-  float S = rock_look2.z, asp = mix(1., .34, rock_look.x * (1. - up)), k1 = 1. - smoothstep(.12 * S, .5 * S, px), k2 = 1. - smoothstep(.035 * S, .14 * S, px);
+-  vec2 w = p + vec2(gNoise(p * .9 / S), gNoise(p * .9 / S + 9.)) * .22 * S + vec2(gNoise(p * 2.6 / S + 31.), gNoise(p * 2.6 / S + 47.)) * .06 * S + vec2(snz(p, 3.2, px), snz(p + 5., 3.2, px)) * .016 * S;
+-  vec2 t1 = vec2(0.), t2 = vec2(0.); vec2 a = vec2(1., .5), b = vec2(1., .5);
+-  if (k1 > 0.) a = rwFacet(w * vec2(1., asp) / S, t1);
+-  if (k2 > 0.) b = rwFacet(w * vec2(1., mix(1., .6, rock_look.x)) / S * 3.3 + 7., t2);
+-  float e = max(.009, px * .85), g = rwGrain(p, px);
+-  slope = vec2(rwGrain(p + vec2(e, 0.), px) - g, rwGrain(p + vec2(0., e), px) - g) / e;
+-  slope = clamp(slope, -.8, .8) + rock_look.y * (t1 * .42 * k1 * smoothstep(0., .22, a.x) + t2 * .24 * k2 * smoothstep(0., .34, b.x));   // aretes adoucies
+-  // cannelures d'une paroi ruisselante
+-  if (rock_look.x > 0. && up < 1.) {
+-    vec2 q = vec2(p.x + gNoise(p * .23) * .8, p.y * .10); float ee = .05, f0 = snz(q, 1.1, px) * .5 + snz(q, 2.9, px) * .2;
+-    slope.x += clamp((snz(q + vec2(ee, 0.), 1.1, px) * .5 + snz(q + vec2(ee, 0.), 2.9, px) * .2 - f0) / ee, -1., 1.) * .38 * rock_look.x * (1. - up);
+-  }
+-  float strat = 0.;
+-  if (rock_look2.y > 0.) {
+-    float y = (p.y + gNoise(p * .12) * 1.6 + snz(p, 1.1, px) * .16) / .85; y += .35 * sin(y * 1.7);
+-    float f = fract(y), id = gHash(vec2(floor(y), 5.)), k = (1. - smoothstep(.15, .5, px)) * rock_look2.y * (1. - up);
+-    strat = (id - .5) * k; slope.y += (smoothstep(.82, 1., f) - smoothstep(.18, 0., f)) * .45 * k;
+-  }
+-  // fissures : rares, par troncons, jamais un filet complet autour de chaque eclat ; largeur qui varie
+-  float open1 = smoothstep(.10, .42, gNoise(p * .75 / S * 2.6 + 61.)), open2 = smoothstep(.22, .50, gNoise(p * 2.1 / S * 2.6 + 23.));
+-  float crack = max((1. - smoothstep(.004, .010 + .035 * open1 + px * 1.5 / S, a.x)) * open1 * k1, (1. - smoothstep(.006, .012 + .05 * open2 + px * 5. / S, b.x)) * open2 * k2 * .7) * rock_look2.w;
+-  vec3 c = vec3(1. + ((a.y - .5) * .15 * k1 + (b.y - .5) * .09 * k2) * rock_look.y + strat * .34);
+-  c *= 1. + .10 * rock_look.y * ((1. - smoothstep(0., .10, a.x)) * k1 * step(0., t1.y) + (1. - smoothstep(0., .14, b.x)) * k2 * .6 * step(0., t2.y));   // arete frottee, plus claire
+-  if (up > .5) {     // sol : terre tassee et gravillons entre les affleurements
+-    float dirt = smoothstep(-.10, .30, gNoise(p * .21 + 13.) + .35 * snz(p, 1.4, px) + .15 * snz(p, 5., px)), grit = smoothstep(.30, .55, snz(p, 17., px)) * .5 + smoothstep(.35, .55, snz(p, 41., px)) * .5;
+-    slope *= mix(1., .45, dirt); c *= mix(vec3(1.), vec3(1.10, 1.03, .93) * (.94 + .30 * grit), dirt); crack *= 1. - dirt;
+-  }
+-  c *= 1. + .16 * gNoise(p * .17 + 3.) + .09 * snz(p, 1.7, px) + .09 * snz(p, 6., px) + .10 * snz(p, 19., px) + .10 * snz(p, 57., px) + .09 * snz(p, 150., px);
++  float S = rock_look2.z, force = max(rock_look.y, .18), id = up > .5 ? 7. : rock_look2.y > .05 ? 0. : 1.; vec2 kx = rm_dx, ky = rm_dy, st = vec2(1., mix(1., .55, rock_look.x * (1. - up)));
++  vec2 q = (p + vec2(gNoise(p * .23), gNoise(p * .23 + 9.)) * .5 * (1. - up)) * st; rm_dx *= st; rm_dy *= st;
++  float side = id == 0. ? 7. : id == 1. ? 1.9 * S : 4.;
++  Matter m = rmTile(q, side, id), w = rmTile(q + 53., side * 4.7, up > .5 ? 2. : 0.);
++  if (up > .5) { Matter t = rmTile(q + 11., 4., 2.); m = rmMix(m, t, smoothstep(-.10, .14, gNoise(p * .19 + 13.) * .7 + (t.height - m.height) * .3)); }   // terre et dalle
++  rm_dx = kx; rm_dy = ky;
++  slope = (m.slope * .62 + w.slope * .42) * force * st;
++  vec3 c = mix(vec3(rmLuma(m.color)), m.color, .35) * mix(1., rmLuma(w.color), .40) * mix(1., w.hole / .72, .40) * mix(.50, 1.12, smoothstep(.12, .92, m.hole)); c = mix(vec3(1.), c, .35 + .65 * force);
++  rmClose(p, px, c, slope);
++  c *= 1. + .16 * gNoise(p * .17 + 3.);
+   // coulures sombres et depots mineraux clairs
+   float run = gNoise(vec2(p.x * .55, p.y * .05) + 41.) * .6 + gNoise(vec2(p.x * 1.7, p.y * .12) + 3.) * .4;
+-  c *= mix(vec3(1.), vec3(.66, .66, .70), smoothstep(.08, .55, run) * (1. - up) * .7);
+-  c *= mix(vec3(1.), vec3(1.22, 1.17, 1.06), smoothstep(.20, .60, gNoise(vec2(p.x * .9, p.y * .16) + 77.) + .3 * snz(p, 4., px)) * (1. - up) * .55 * rock_look.x);
+-  return c * mix(1., .46, crack);
++  c *= mix(vec3(1.), vec3(.66, .66, .70), smoothstep(.08, .55, run) * (1. - up) * .6);
++  return c * mix(vec3(1.), vec3(1.22, 1.17, 1.06), smoothstep(.20, .60, gNoise(vec2(p.x * .9, p.y * .16) + 77.)) * (1. - up) * .55 * rock_look.x);
+ }
+-// metal : tole peinte ou brute. Pas de panneaux inventes (le dessin d'origine a deja les siens) ; la rouille part des creux du dessin
+-// et en coulures sur les murs, dans la teinte de la tole, sans taches decoupees.
++// metal : tole peinte ou brute. Pas de panneaux inventes (le dessin d'origine a deja les siens) ; rayures, coups et rouille de la
++// vraie matiere, la rouille part aussi des creux du dessin et coule sur les murs, dans la teinte de la tole.
+ vec3 rwMetal(vec2 p, float px, vec3 paint, float up, float hollow, out vec2 slope, out float rust) {
+-  float e = max(.008, px * .85), g = gNoise(p * 1.1 + 21.) * .010 + snz(p, 3.7, px) * .0028 + snz(p, 38., px) * .0006;
+-  slope = clamp(vec2(gNoise((p + vec2(e, 0.)) * 1.1 + 21.) * .010 + snz(p + vec2(e, 0.), 3.7, px) * .0028 + snz(p + vec2(e, 0.), 38., px) * .0006 - g,
+-                     gNoise((p + vec2(0., e)) * 1.1 + 21.) * .010 + snz(p + vec2(0., e), 3.7, px) * .0028 + snz(p + vec2(0., e), 38., px) * .0006 - g) / e, -.5, .5);
+-  float m = gNoise(p * .45 + 4.) * .55 + gNoise(p * 1.5 + 11.) * .30 + snz(p, 5.3, px) * .20 + snz(p, 14., px) * .12 + snz(p, 37., px) * .06, th = mix(.95, .30, metal_rust);
+-  rust = smoothstep(th - .16, th + .22, m + hollow * .55) * smoothstep(.02, .30, metal_rust) * mix(1., .45, up);
+-  float run = smoothstep(.20, .85, gNoise(vec2(p.x * 2.3, p.y * .22) + 7.) * .7 + snz(vec2(p.x, p.y * .06), 9., px) * .35) * (1. - up);
+-  vec3 c = paint * (1. + .10 * gNoise(p * .4 + 2.) + .05 * snz(p, 6., px) + .05 * snz(p, 60., px) + .04 * snz(p, 150., px));
++  Matter m = rmTile(p, 3., 6.); float tone = rmLuma(m.color), old = smoothstep(.0, .45, metal_rust);
++  slope = m.slope * mix(.35, 1.2, old);
++  float warm = m.color.r / max(m.color.b, .05) - 1., th = mix(1.25, .35, metal_rust);
++  rust = smoothstep(th - .12, th + .30, warm * .8 + gNoise(p * .45 + 4.) * .45 + gNoise(p * 1.5 + 11.) * .25 + hollow * .55) * smoothstep(.02, .30, metal_rust) * mix(1., .45, up);
++  float run = smoothstep(.20, .85, gNoise(vec2(p.x * 2.3, p.y * .22) + 7.) * .7 + gNoise(vec2(p.x * 9., p.y * .5)) * .35) * (1. - up);
++  vec3 c = paint * (1. + .10 * gNoise(p * .4 + 2.)) * mix(1., tone * mix(.72, 1.06, smoothstep(.45, .85, m.hole)), mix(.30, .85, old));
+   c = mix(c, c * vec3(.80, .68, .56), run * (.25 + .6 * metal_rust));
+-  float scr = smoothstep(.60, .78, snz(vec2(p.x * .22 + p.y * .9, p.y * .22 - p.x * .9) * vec2(1., .12), 26., px)); c *= 1. + .16 * scr * (1. - rust);
+-  float L = dot(paint, vec3(.3, .59, .11)); vec3 ox = mix(vec3(1.02, .72, .50), vec3(1.42, .84, .50), smoothstep(-.5, .6, snz(p, 7., px) * .6 + snz(p, 23., px) * .5)) * L * .85;
+-  return mix(c, ox, rust * .72);
++  float L = dot(paint, vec3(.3, .59, .11)); vec3 ox = mix(vec3(1.02, .72, .50), vec3(1.42, .84, .50), smoothstep(.6, 1.5, tone)) * L * .85;
++  return mix(c, ox, rust * .78);
+ }
+ vec3 worldRock(vec3 light, vec3 P, vec3 N, vec2 uv) {
+   vec3 d1 = dFdx(eye_rel), d2 = dFdy(eye_rel); vec2 u1 = dFdx(uv), u2 = dFdy(uv); float px = max(length(d1), length(d2));
+@@ -84,10 +50,10 @@ vec3 worldRock(vec3 light, vec3 P, vec3 N, vec2 uv) {
+   if (rock_look3.x > 0.) k = vec3(1.);
+   else if (up < 1.) {
+     float w = smoothstep(.35, .65, a.x * a.x / (a.x * a.x + a.z * a.z + 1e-5));
+-    if (w > 0.) { k += w * rwPlane(P.zy, px, 0., s); g += w * vec3(0., s.y, s.x); }
+-    if (w < 1.) { k += (1. - w) * rwPlane(P.xy + vec2(37., 0.), px, 0., s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++    if (w > 0.) { rm_dx = d1.zy; rm_dy = d2.zy; k += w * rwPlane(P.zy, px, 0., s); g += w * vec3(0., s.y, s.x); }
++    if (w < 1.) { rm_dx = d1.xy; rm_dy = d2.xy; k += (1. - w) * rwPlane(P.xy + vec2(37., 0.), px, 0., s); g += (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+-  if (rock_look3.x <= 0. && up > 0.) { vec3 t = rwPlane(P.xz, px, 1., s); k = mix(k, t, up); g = mix(g, vec3(s.x, 0., s.y), up); }
++  if (rock_look3.x <= 0. && up > 0.) { rm_dx = d1.xz; rm_dy = d2.xz; vec3 t = rwPlane(P.xz, px, 1., s); k = mix(k, t, up); g = mix(g, vec3(s.x, 0., s.y), up); }
+   // couleur : moyenne de l'image d'origine, avec la part voulue de son dessin
+   // finesse lue : 128 pixels pour une repetition de 4 m et plus, jusqu'a 512 pour les petits motifs vus de pres
+   float det = u1.x * u2.y - u1.y * u2.x, rep = sqrt(length(cross(d1, d2)) / max(abs(det), 1e-14)), want = 7. + clamp(floor(2.5 - log2(max(rep, .01))), 0., 2.);
+@@ -105,9 +71,9 @@ vec3 worldRock(vec3 light, vec3 P, vec3 N, vec2 uv) {
+   }
+   float rust = 0., hollow = clamp(dot(blur - draw, vec3(.33)) / max(dot(mean, vec3(.33)), .06), 0., 1.);
+   if (rock_look3.x > 0.) {       // metal : peinture, rouille, rayures ; le dessin (rivets, panneaux) reste celui d'origine
+-    if (a.y > .72) { k = rwMetal(P.xz, px, base, 1., hollow, s, rust); g += vec3(s.x, 0., s.y) * rock_look3.z; }
+-    else if (a.x * a.x > .5 * (a.x * a.x + a.z * a.z)) { k = rwMetal(P.zy, px, base, 0., hollow, s, rust); g += vec3(0., s.y, s.x) * rock_look3.z; }
+-    else { k = rwMetal(P.xy + vec2(37., 0.), px, base, 0., hollow, s, rust); g += vec3(s.x, s.y, 0.) * rock_look3.z; }
++    if (a.y > .72) { rm_dx = d1.xz; rm_dy = d2.xz; k = rwMetal(P.xz, px, base, 1., hollow, s, rust); g += vec3(s.x, 0., s.y) * rock_look3.z; }
++    else if (a.x * a.x > .5 * (a.x * a.x + a.z * a.z)) { rm_dx = d1.zy; rm_dy = d2.zy; k = rwMetal(P.zy, px, base, 0., hollow, s, rust); g += vec3(0., s.y, s.x) * rock_look3.z; }
++    else { rm_dx = d1.xy; rm_dy = d2.xy; k = rwMetal(P.xy + vec2(37., 0.), px, base, 0., hollow, s, rust); g += vec3(s.x, s.y, 0.) * rock_look3.z; }
+     base = vec3(1.);
+   }
+   vec3 c = base * k, n = normalize(n0 - (g - n0 * dot(g, n0)));
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index acabd75d..8fb0c741 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1031,6 +1031,7 @@ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up);
+ #include "stone_city.glsl"
+ #include "rock_desert.glsl"
+ #include "rock_world.glsl"
++#include "palace_room.glsl"
+ 
+ // ---------------------------------------------------------------- INTERIOR_LOOK
+ // Interieurs facon Genshin : la lumiere precalculee du jeu (flaques des lampes, des feux, des cristaux) devient plus
+@@ -1058,7 +1059,9 @@ vec3 interiorGrade(vec3 c) {
+ #include "lava_rock.glsl"
+ float texture_vivid = 1.;   // purete de la couleur de la texture (vitre, voyant = 1 ; pierre = faible)
+ #include "room_clip.glsl"
++uniform int depth_only;   // premier passage de la salle du trone : la profondeur seule, pour ne calculer ensuite que ce qui se voit
+ void main() {
++  if (depth_only != 0) { color = vec4(0.); return; }
+   sand_dx = dFdx(eye_rel).xz; sand_dy = dFdy(eye_rel).xz;
+   roomClip(arena_world);
+   vec3 arena_light = arenaRelight(fragment_color.rgb, arena_world);
+@@ -1084,6 +1087,11 @@ void main() {
+       if (water_v2 != 0 && abs(surface_normal.y) > .65) color = vec4(waterV2(arena_world, fragment_color.rgb), 1.0);
+       else color = vec4(shadeModernWater(arena_world,surface_normal,
+         T0*vec4(1.0,1.0,1.0,fragment_color.a*2.0)),1.0);
++    } else if (palace_room != 0) {       // salle du trone : matieres et lumiere propres (palace_room.glsl)
++      if (palace_room == 201) color = vec4(palaceCoal(arena_world), 1.);
++      else if (palace_room == 200) color = palaceGlass(arena_world, world_uv_normal, tex_coord.xy);
++      else if (palace_room == 202) color = vec4(palaceLeaf(arena_world, world_uv_normal, tex_coord.xy, fragment_color.rgb), 1.);
++      else color = vec4(palaceRoom(arena_world, world_uv_normal, tex_coord.xy, fragment_color.rgb), 1.);
+     } else if (mv2_mode != 0) {
+       // materiaux v2 : matiere eclairee par les lampes (mode 1) ou lampe de verre (mode 2)
+       color = vec4(mv2_mode == 2 ? mv2Lamp(arena_light, tex_coord.xy, arena_world, world_uv_normal)
+@@ -1135,7 +1143,7 @@ void main() {
+ 
+   // une surface eclairee (pierre, bois, sable) n'est pas une source : arrondie sous le blanc, elle garde son grain et ne
+   // declenche pas le halo. Les couleurs tres vives (vitres, voyants) et les lampes de verre restent libres.
+-  if (fluid_kind == 0 && mv2_mode != 2 && genshin_look <= 0.) {   // (plein jour de la ville et du desert : deja regle)
++  if (fluid_kind == 0 && mv2_mode != 2 && palace_room < 200 && genshin_look <= 0.) {   // (plein jour de la ville et du desert : deja regle)
+     float mx = max(color.r, max(color.g, color.b)), mn = min(color.r, min(color.g, color.b));
+     if (mx > .66) {
+       float capped = .66 + .32 * (1. - exp(-(mx - .66) / .62));
+@@ -1143,12 +1151,12 @@ void main() {
+     }
+   }
+ 
+-  if (fluid_kind != 2)
++  if (fluid_kind != 2 && palace_room == 0)
+     color.rgb = mix(color.rgb, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1) * (fluid_kind == 3 ? .45 : 1.));
+ #ifdef ETIE_BASE
+   // la seconde passe ajoute la carte de reflets x alpha : rien sur les materiaux v2 (reflets calcules), un reste sur les
+   // matieres du monde (elles ont deja leur propre brillance)
+-  if (mv2_mode != 0) color.a = 0.;
++  if (mv2_mode != 0 || palace_room != 0) color.a = 0.;
+   else if (sand_ground == 7) color.a *= .45;
+ #endif
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.vert b/game/graphics/opengl_renderer/shaders/tfrag3.vert
+index 1827bfdb..a2c099d7 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.vert
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.vert
+@@ -1,4 +1,5 @@
+ #version 410 core
++invariant gl_Position;
+ 
+ layout (location = 0) in vec3 position_in;
+ layout (location = 1) in vec3 tex_coord_in;
+diff --git a/game/graphics/opengl_renderer/shaders/vehicle.glsl b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+index 020f6a82..49eb3f66 100644
+--- a/game/graphics/opengl_renderer/shaders/vehicle.glsl
++++ b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+@@ -48,7 +48,31 @@ vec3 cactusSurface(vec3 T, vec3 lit) {
+   float fr = pow(1. - max(dot(n, V), 0.), 4.), hl = pow(max(dot(reflect(-V, n), L), 0.), 22.) * day;
+   return o + li * (vec3(.55, .66, .70) * fr * .10 + vec3(1., .93, .8) * hl * .10);                                             // cire : reflet doux
+ }
++// Orbe precurseur : bronze dore poli, dessin de la texture creuse et patine, reflets chauds et lueur qui sourd des rainures
++vec3 orbSurface(vec3 T, vec3 lit) {
++  vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), w = vec3(.2126, .7152, .0722), dpx = dFdx(p), dpy = dFdy(p); if (dot(N, V) < 0.) N = -N;
++  vec2 ux = dFdx(vtx_st), uy = dFdy(vtx_st); float px = max(length(dpx), length(dpy)), h0 = dot(T, w), hx = dot(textureGrad(tex_T0, vtx_st + ux, ux, uy).rgb, w) - h0, hy = dot(textureGrad(tex_T0, vtx_st + uy, ux, uy).rgb, w) - h0;
++  vec3 r1 = cross(dpy, N), r2 = cross(N, dpx); float det = dot(dpx, r1); vec3 n = normalize(abs(det) * N - sign(det) * (hx * r1 + hy * r2) * .035);
++  float line = smoothstep(.30, .62, h0 / max(max(T.r, .02), .25)), worn = .5 + .5 * vhNoise(p.xy * 26. + p.z * 19.), li = clamp(dot(lit, vec3(.333)), .22, 1.05);
++  vec3 gold = mix(vec3(.300, .115, .035), vec3(.95, .60, .235), line) * (.88 + .16 * worn), R = reflect(-V, n);
++  float sky = smoothstep(-.10, .75, R.y), band = smoothstep(.55, .95, dot(R, normalize(vec3(.45, .72, .35)))) + .6 * smoothstep(.75, .98, dot(R, normalize(vec3(-.65, .35, -.5))));
++  vec3 env = mix(vec3(.20, .11, .06), vec3(.62, .60, .58), sky) + vec3(1.35, 1.18, .95) * band; float fr = pow(1. - max(dot(n, V), 0.), 4.);
++  return li * (gold * env * mix(.55, 1., line) * 1.25 + gold * .16 + vec3(1., .72, .42) * fr * .30) + vec3(.75, .24, .05) * (1. - line) * .16;
++}
++// Mobilier de la salle du trone (roue, ascenseur, jarres) : relief tire du dessin, bois use et poussiereux, accorde a la penombre de la nuit
++vec3 roomFurniture(vec3 T, vec3 lit) {
++  vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), w = vec3(.2126, .7152, .0722), dpx = dFdx(p), dpy = dFdy(p); if (dot(N, V) < 0.) N = -N;
++  vec2 ux = dFdx(vtx_st), uy = dFdy(vtx_st); float px = max(length(dpx), length(dpy)), h0 = dot(T, w), hx = dot(textureGrad(tex_T0, vtx_st + ux, ux, uy).rgb, w) - h0, hy = dot(textureGrad(tex_T0, vtx_st + uy, ux, uy).rgb, w) - h0;
++  vec3 r1 = cross(dpy, N), r2 = cross(N, dpx); float det = dot(dpx, r1); vec3 n = normalize(abs(det) * N - sign(det) * (hx * r1 + hy * r2) * .05 * (1. - smoothstep(.01, .05, px)));
++  vec3 a = abs(N); vec2 q = a.y > max(a.x, a.z) ? p.xz : a.x > a.z ? p.zy : p.xy; float day = vh_sun.x;
++  vec3 c = T * (1. + .12 * vhNoise(q * 1.3) + .09 * vhn(q, 7., px) + .10 * vhn(q, 34., px)); c = mix(vec3(dot(c, w)), c, .90);
++  float li = dot(lit, vec3(.333)); vec3 warm = mix(vec3(1.10, .92, .72), vec3(1.02, 1., .95), day), L = normalize(vec3(.25, .60, .55));
++  float shape = (.62 + .55 * max(dot(n, L), 0.)) / (.62 + .55 * max(dot(N, L), 0.)), sheen = pow(max(dot(reflect(-V, n), L), 0.), 18.) * .10;
++  return (c * shape + sheen) * mix(vec3(li), lit, .6) * warm * mix(.40, 1., day);
++}
+ vec3 vehicleSurface(vec3 T, vec3 lit) {
++  if (merc_material == 9) return roomFurniture(T, lit);
++  if (merc_material == 8) return orbSurface(T, lit);
+   if (merc_material >= 6) return cactusSurface(T, lit);
+   vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun);
+   if (dot(N, V) < 0.) N = -N;
+diff --git a/game/graphics/opengl_renderer/shaders/water_v2.glsl b/game/graphics/opengl_renderer/shaders/water_v2.glsl
+index 8621aa9c..3a7f0001 100644
+--- a/game/graphics/opengl_renderer/shaders/water_v2.glsl
++++ b/game/graphics/opengl_renderer/shaders/water_v2.glsl
+@@ -114,6 +114,7 @@ vec3 waterV2(vec3 P, vec3 light) {
+   vec2 lace = p * 3.2 + slope * 2.; float cells = w2Caustic(lace * .8, t * .30);
+   float froth = clamp(impact.z * 1.15, 0., 1.); froth = froth * mix(clamp(.25 + cells * .9, 0., 1.), 1., smoothstep(.55, 1., froth));
+   froth += wake * smoothstep(.25, .65, fluidNoise(p * 19. + t * vec2(1.9, .7)));
+-  froth += .34 * smoothstep(.16, .0, bank - .05 * sin(t * .9 + fluidNoise(p * 1.7) * 6.)) * smoothstep(.35, .75, fluidNoise(p * 7. + t * .35)) * (1. - smoothstep(.02, .10, foot));
++  { float edge = bank - .10 * fluidNoise(p * 1.9 + t * .13) - .03 * sin(t * .9 + fluidNoise(p * 1.7) * 6.);        // lisere : fine mousse irreguliere, jamais des tirets
++    froth += .20 * smoothstep(.20, .02, edge) * smoothstep(.40, .80, fluidNoise(p * 2.6 - t * .11) * .6 + cells * .35 + .12) * (1. - smoothstep(.02, .10, foot)); }
+   return mix(result, vec3(.90, .93, .90) * mix(.60, 1., day) * clamp(lit + .15, .5, 1.), clamp(froth, 0., .88));
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/world_fall.vert b/game/graphics/opengl_renderer/shaders/world_fall.vert
+index 255cd902..bee3f766 100644
+--- a/game/graphics/opengl_renderer/shaders/world_fall.vert
++++ b/game/graphics/opengl_renderer/shaders/world_fall.vert
+@@ -10,7 +10,7 @@ void main() {
+   uv = corner_in.xy; foot_at = foot_in; pool = look_in.w; float id = corner_in.z + look_in.z * 7.3, size = .55 + .42 * pow(foot_in.w, .55); power = clamp(foot_in.w / 14., .25, 1.);
+   vec3 eye = cam_trans.xyz / 4096.; vec3 side = vec3(-look_in.y, 0., look_in.x), front = vec3(look_in.x, 0., look_in.y); if (dot(front, eye - foot_in.xyz) < 0.) front = -front;
+   if (kind == 0) {       // ecume posee sur l'eau
+-    fade = pool; world = foot_in.xyz + vec3(uv.x, .045, uv.y) * vec3(1.2 + size * 1.25, 1., 1.2 + size * 1.25); gl_Position = pool > .5 ? project(world) : vec4(2., 2., 2., 1.); return;
++    fade = pool > 1.5 ? 0. : pool; float wide = 1.2 + size * 1.25; world = foot_in.xyz + vec3(uv.x, .045, uv.y) * vec3(wide, 1., wide); gl_Position = pool > .5 && pool < 1.5 ? project(world) : vec4(2., 2., 2., 1.); return;
+   }
+   float life = kind == 1 ? 2.4 + 2.2 * hash(id) : (.45 + .35 * hash(id)) * (.8 + .5 * power), clock = fluid_time / life + hash(id + 5.), age = fract(clock), s = id * 1.7 + floor(clock) * 13.1, t = age * life; vec3 c; float radius;
+   if (kind == 1) {       // brume : nait au pied, monte et s'etale
+diff --git a/game/graphics/opengl_renderer/shaders/world_run.frag b/game/graphics/opengl_renderer/shaders/world_run.frag
+index 9fdaf7cb..5a7e6a34 100644
+--- a/game/graphics/opengl_renderer/shaders/world_run.frag
++++ b/game/graphics/opengl_renderer/shaders/world_run.frag
+@@ -2,7 +2,7 @@
+ out vec4 color;
+ in vec3 world, normal, sideways; in float side, across, drop, start; flat in float seed, total; flat in vec3 native_light;
+ uniform sampler2D tex_T25, tex_T26; uniform vec4 cam_trans; uniform float fluid_time; uniform vec3 tint;
+-uniform vec3 weather_sky, weather_sun_color, weather_sun_dir; uniform float weather_day, weather_cloud, weather_outdoor;
++uniform vec3 weather_sky, weather_sun_color, weather_sun_dir; uniform float weather_day, weather_cloud, weather_outdoor, run_inside;   // run_inside : salle du trone (jour filtre par les verrieres)
+ float fluidHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+ float fluidNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(fluidHash(i), fluidHash(i+vec2(1,0)), f.x), mix(fluidHash(i+vec2(0,1)), fluidHash(i+vec2(1,1)), f.x), f.y); }
+ #include "water_fall.glsl"
+@@ -13,9 +13,10 @@ float plume(vec2 p, float foot) {
+   return big * .40 + mid * .32 + mix(fine, .5, smoothstep(.06, .25, foot)) * .19 + mix(dust, .5, smoothstep(.03, .12, foot)) * .09;
+ }
+ void main() {
++  float outdoor = weather_outdoor * (1. - run_inside);
+   vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - world); float dist = length(eye - world), foot = max(length(dFdx(world)), length(dFdy(world))), big = smoothstep(3., 14., total);
+   vec3 open = mix(vec3(dot(weather_sky, vec3(.33))), weather_sky, mix(.45, 1., weather_day)) * .85 + weather_sun_color * .42 * weather_day * (1. - .6 * weather_cloud) + mix(vec3(.28, .335, .42), vec3(.055, .070, .10), weather_day); float y = dot(native_light, vec3(.2126, .7152, .0722));
+-  vec3 inside = mix(vec3(y) * vec3(.88, 1.02, 1.08), native_light, .45) * 1.25 + vec3(.05, .06, .065), light = clamp(mix(inside, open * mix(.55, 1., smoothstep(.10, .60, y)), weather_outdoor), .02, 1.1);
++  vec3 inside = mix(vec3(y) * vec3(.88, 1.02, 1.08), native_light, .45) * 1.25 * mix(1., mix(.24, .84, weather_day), run_inside) + vec3(.05, .06, .065), light = clamp(mix(inside, open * mix(.55, 1., smoothstep(.10, .60, y)), outdoor), .02, 1.1);
+   vec2 p = vec2(across * mix(1.6, 1., big) + seed * 3.7, (fallTime(drop) - fluid_time * .80) * mix(9., 12., big));
+   float m = plume(p, foot), e = max(.09, foot), mx = plume(p + vec2(e, 0.), foot), my = plume(p + vec2(0., .35), foot);
+   vec2 px = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / px;
+@@ -26,7 +27,7 @@ void main() {
+   vec3 L = normalize(weather_sun_dir), N = normalize(normal + sideways * (m - mx) / e * .9 + vec3(0., (my - m) * 1.6, 0.)); float turn = clamp(dot(N, normalize(L + V)) * .5 + .5, 0., 1.), shade = clamp(turn * 1.15 - .15 + (m - .5) * 1.1, 0., 1.);
+   vec3 water = mix(behind * mix(vec3(1.), tint * 2.2, .45), tint * light * 1.45, mix(.35, .60, big)), pale = mix(tint * 1.9, vec3(.60, .80, .88), .55) * light * .85, snow = mix(vec3(.47, .67, .80), vec3(1.), smoothstep(.20, .85, shade)) * min(light * 1.20, vec3(1.08));
+   vec3 c = mix(mix(water, pale, veil * .7), snow, white);
+-  c += (weather_sky * weather_outdoor + light * (1. - weather_outdoor) * .6) * pow(1. - abs(dot(normalize(normal), V)), 3.) * .25 * (1. - white) + weather_sun_color * weather_outdoor * weather_day * (1. - weather_cloud) * pow(max(dot(N, normalize(V + L)), 0.), 60.) * .30 * (1. - white * .6);
++  c += (weather_sky * outdoor + light * (1. - outdoor) * .6) * pow(1. - abs(dot(normalize(normal), V)), 3.) * .25 * (1. - white) + weather_sun_color * outdoor * weather_day * (1. - weather_cloud) * pow(max(dot(N, normalize(V + L)), 0.), 60.) * .30 * (1. - white * .6);
+   // bords et naissance : l'eau s'ouvre en meches qui tombent, jamais une ligne droite ni un sommet carre
+   float r = abs(side), body = 1. - r, tear = (m - .5) * 2.1 + (fluidNoise(vec2(p.x * 1.3 + 31., p.y * .24)) - .5) * .7, wide = mix(.22, .42, age);
+   float cover = smoothstep(wide - .20, wide + .20, body + tear * .55) * smoothstep(0., .16, body);
+diff --git a/tools/palace_mesh_bridge.cpp b/tools/palace_mesh_bridge.cpp
+index 18b5466b..6d89b208 100644
+--- a/tools/palace_mesh_bridge.cpp
++++ b/tools/palace_mesh_bridge.cpp
+@@ -595,6 +595,14 @@ int patch_level(tfrag3::Level& level,const json& patch,const fs::path& output_pa
+           tree.packed_vertices.vertices.push_back(v);return index;
+         }
+       };
++      // groupe 0xffffffff : geometrie jamais masquee par la hierarchie de visibilite du jeu (piece unique refaite d'un bloc)
++      if constexpr(tie) {
++        for(auto it=bin_additions.begin();it!=bin_additions.end();) {
++          if(it->first.second!=size_t(0xffffffff)){++it;continue;}
++          auto& home=draws.at(it->first.first);auto free=home.vis_groups.front();free.vis_idx_in_pc_bvh=UINT16_MAX;free.num_inds=0;free.num_tris=0;
++          home.vis_groups.push_back(free);bin_additions[{it->first.first,home.vis_groups.size()-1}]=std::move(it->second);it=bin_additions.erase(it);
++        }
++      }
+       std::map<std::pair<size_t,int>,tfrag3::StripDraw> material_draws;
+       for(size_t di=0;di<draws.size();di++) {
+         bool touched=false;
+-- 
+2.54.0.windows.1
+

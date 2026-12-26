@@ -186,3 +186,8 @@ jardins/*.rgba
 
 sable/*.rgba
 roche/*.rgba
+
+# salle du trone : export de la geometrie du jeu
+/palais/geo/
+/feu/*.npz
+/feu/*.png
