@@ -802,3 +802,12 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Regardé** : marché 11 h et 21 h, côte 11 h, ville 14 h. Coût : 10 ms par image. **Pas encore testé à la manette** : la marche sur les bords arrondis.
 - **Marches basses vues de près** : la matière s'étirait sur le bord arrondi (projection choisie d'après la normale lissée) et le bord se voyait ; la vraie face décide maintenant, et la roche s'ensable au bord. Revu au marché à 11 h (9,5 ms).
 - Correctifs moteur : 0092, 0093.
+
+## 53. Ombres du soleil et lumière des personnages (26/12/2026)
+
+- **Ombres des maisons au sol** : elles n'assombrissaient que de 20 % et tiraient vers le bleu, donc roses sur le sable orange (« taches rougeâtres »).
+  Ombre franche et presque neutre, bord un peu plus doux (`applySunShadow`, `tfrag3.frag`) ; plus légère et plus chaude quand le soleil est bas.
+- **Personnages et objets mobiles** : à 18 h, ils restaient orange vif même à l'ombre. Leur lumière est adoucie au soleil et presque neutre à l'ombre
+  (`merc2.vert`, `merc2.frag`). Modèles et textures inchangés.
+- **Regardé** : ville 8 h, 14 h, 18 h, 21 h ; marché 11 h et désert 15 h (ombres seules). Grands cactus revus à 4 m : bons, laissés tels quels.
+- Correctif moteur : 0094.
