@@ -1,0 +1,409 @@
+From ccbf37d6ea90c694c9d9d531e8f3b4f4cb6c7f68 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 08:58:26 +0100
+Subject: [PATCH] Desert: modelled cactus patches with two detail levels
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/custom_data/Tfrag3Data.h               |   3 +
+ .../opengl_renderer/foreground/Merc2.cpp      |   4 +
+ .../opengl_renderer/foreground/Merc2.h        |   1 +
+ .../opengl_renderer/loader/CactusModel.h      | 241 ++++++++++++++++++
+ .../opengl_renderer/loader/MercSmooth.h       |  18 ++
+ .../opengl_renderer/shaders/vehicle.glsl      |  26 ++
+ 6 files changed, 293 insertions(+)
+ create mode 100644 game/graphics/opengl_renderer/loader/CactusModel.h
+
+diff --git a/common/custom_data/Tfrag3Data.h b/common/custom_data/Tfrag3Data.h
+index d1cac4c6..c3fdc024 100644
+--- a/common/custom_data/Tfrag3Data.h
++++ b/common/custom_data/Tfrag3Data.h
+@@ -556,6 +556,9 @@ struct MercDraw {
+   u32 num_triangles;
+   // no strip hack for custom models
+   bool no_strip = false;
++  // remaster : version allegee pour le loin (CactusModel.h), jamais ecrite dans les fichiers
++  bool lod_on = false;
++  u32 lod_first = 0, lod_count = 0;
+   void serialize(Serializer& ser);
+ };
+ 
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.cpp b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+index 44be43ff..121e7bcc 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.cpp
++++ b/game/graphics/opengl_renderer/foreground/Merc2.cpp
+@@ -547,6 +547,8 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
+     // get the matrix data
+     memcpy(&skel_matrix_buffer[input_data[i]], real_addr, sizeof(MercMat));
+   }
++  float model_distance = 0.f;
++  if (i > 0) { float m[16]; memcpy(m, &skel_matrix_buffer[input_data[0]], 64); model_distance = std::sqrt(m[12] * m[12] + m[13] * m[13] + m[14] * m[14]) / 4096.f; }
+   input_data += 128 + 16 * i;
+ 
+   // Next part is some flags
+@@ -655,6 +657,7 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
+   args.hash = hash;
+   args.lights = lights;
+   args.first_bone = first_bone;
++  args.distance = model_distance;
+   args.no_texture = render_state->version == GameVersion::Jak3 && model_no_texture;
+ 
+   // loop over effects, creating draws for each
+@@ -1119,6 +1122,7 @@ Merc2::Draw* Merc2::alloc_normal_draw(const tfrag3::MercDraw& mdraw, const DrawA
+   draw->flags = 0;
+   draw->first_index = mdraw.first_index;
+   draw->index_count = mdraw.index_count;
++  if (mdraw.lod_on && args.distance > 42.f) { draw->first_index = mdraw.lod_first; draw->index_count = mdraw.lod_count; }
+   draw->mode = mdraw.mode;
+   draw->hash = args.hash;
+   if (args.jak1_water_mode) {
+diff --git a/game/graphics/opengl_renderer/foreground/Merc2.h b/game/graphics/opengl_renderer/foreground/Merc2.h
+index f6cbced4..541684e8 100644
+--- a/game/graphics/opengl_renderer/foreground/Merc2.h
++++ b/game/graphics/opengl_renderer/foreground/Merc2.h
+@@ -223,6 +223,7 @@ class Merc2 {
+     u64 hash;
+     u32 lights;
+     u32 first_bone;
++    float distance;   // metres, de la camera au modele
+   };
+ 
+   Draw* alloc_normal_draw(const tfrag3::MercDraw& mdraw, const DrawArgs& args);
+diff --git a/game/graphics/opengl_renderer/loader/CactusModel.h b/game/graphics/opengl_renderer/loader/CactusModel.h
+new file mode 100644
+index 00000000..95bb10b4
+--- /dev/null
++++ b/game/graphics/opengl_renderer/loader/CactusModel.h
+@@ -0,0 +1,241 @@
++#pragma once
++// Tapis de cactus du desert (des-cactus-obstacle) refaits en vrai volume au chargement. Le modele d'origine donne les places, les
++// tailles et les paquets que la voiture ecrase un par un (effets) ; chaque piece devient une plante modelee :
++//   boules                 -> cactus boules a cotes ;       tonneaux -> grands cactus tonneaux, fleurs en couronne ;
++//   raquettes              -> figuier de Barbarie (fruits, fleurs) ;   bosses plates du sol -> coussins de petits cactus serres ;
++//   bandes d'epines plates -> supprimees (vraies epines partout).
++// Deux niveaux de detail par piece (MercDraw::lod_*). Couleurs dans les sommets ; matiere : plantV4 (vehicle.glsl), reconnue a
++// st.x = 100 + 4 x genre + travers : 0 chair a cotes, 1 raquette, 2 epine, 3 petale, 4 fruit.
++#include <array>
++#include <cmath>
++#include <map>
++#include <random>
++#include <string>
++#include <unordered_map>
++#include <vector>
++#include "common/custom_data/Tfrag3Data.h"
++#include "common/log/log.h"
++
++namespace cactus_model {
++using V3 = math::Vector3f;
++inline float dot(const V3& a, const V3& b) { return a.x() * b.x() + a.y() * b.y() + a.z() * b.z(); }
++inline V3 unit(const V3& v) { const float l = std::sqrt(dot(v, v)); return l > 1e-9f ? v * (1.f / l) : V3(0, 1, 0); }
++inline V3 mix(const V3& a, const V3& b, float t) { return a * (1.f - t) + b * t; }
++inline float step(float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
++inline bool is_field(const std::string& n) { return n.rfind("des-cactus-obstacle", 0) == 0; }
++
++struct Mesh {                       // en metres ; couleur = teinte de la matiere
++  struct P { V3 p, n, c; float s, t; };
++  std::vector<P> v; std::vector<u32> i; std::mt19937 rng; bool fine = true;
++  float rnd(float a = 0.f, float b = 1.f) { return a + (b - a) * float(rng() >> 8) / 16777216.f; }
++  u32 add(const V3& p, const V3& n, const V3& c, int kind, float across, float along) { v.push_back({p, n, c, 100.f + 4.f * kind + across, along}); return u32(v.size()) - 1; }
++  void tri(u32 a, u32 b, u32 c) { i.insert(i.end(), {a, b, c}); }
++  void quad(u32 a, u32 b, u32 c, u32 d) { tri(a, b, c); tri(a, c, d); }
++  void frame(const V3& n, V3& a, V3& b) { a = unit(std::fabs(n.y()) < .9f ? n.cross(V3(0, 1, 0)) : n.cross(V3(1, 0, 0))); b = n.cross(a); }
++
++  // normales lisses, commune aux sommets confondus (coutures)
++  void normals(size_t first_v, size_t first_i) {
++    std::map<std::array<int, 3>, V3> sum; const auto key = [](const V3& p) { return std::array<int, 3>{int(std::lround(p.x() * 4000)), int(std::lround(p.y() * 4000)), int(std::lround(p.z() * 4000))}; };
++    for (size_t k = first_i; k < i.size(); k += 3) {
++      const V3 &a = v[i[k]].p, &b = v[i[k + 1]].p, &c = v[i[k + 2]].p; const V3 n = (b - a).cross(c - a);
++      for (int q = 0; q < 3; q++) { auto [it, fresh] = sum.try_emplace(key(v[i[k + q]].p), n); if (!fresh) it->second = it->second + n; }
++    }
++    for (size_t k = first_v; k < v.size(); k++) if (auto it = sum.find(key(v[k].p)); it != sum.end()) v[k].n = unit(it->second);
++  }
++
++  void spines(const V3& o, const V3& n, float len, int count, const V3& tint) {
++    V3 a, b; frame(n, a, b); const float turn = rnd(0, 6.28f);
++    for (int q = 0; q < count; q++) {
++      const float g = turn + q * 6.2832f / std::max(count - 1, 1) + rnd(-.3f, .3f);
++      const V3 d = q == 0 ? unit(n + a * rnd(-.25f, .25f) + b * rnd(-.25f, .25f)) : unit(n * rnd(.30f, .75f) + a * std::cos(g) + b * std::sin(g));
++      const float l = len * (q == 0 ? 1.4f : rnd(.65f, 1.05f)), w = .0022f + len * .022f; const V3 side = unit(d.cross(n) + a * .001f) * w, m = unit(n + d * .5f);
++      tri(add(o - side, m, tint, 2, 0, 0), add(o + side, m, tint, 2, 1, 0), add(o + d * l, m, tint, 2, .5f, 1));
++    }
++  }
++
++  void flower(const V3& o, const V3& up, float size, const V3& colour) {
++    V3 a, b; frame(up, a, b); const int rows = fine ? 2 : 1, n = fine ? (size > .11f ? 9 : 7) : 4;
++    for (int r = 0; r < rows; r++) for (int k = 0; k < n; k++) {
++      const float g = (k + .5f * r) * 6.2832f / n + rnd(-.1f, .1f), open = (r ? .45f : .95f) + rnd(-.12f, .12f), L = size * (r ? .78f : 1.f) * rnd(.9f, 1.1f), W = L * .30f;
++      const V3 out = a * std::cos(g) + b * std::sin(g), side = up.cross(out); const int seg = fine && size > .11f ? 4 : 2; u32 last[3] = {}; const V3 c = colour * rnd(.88f, 1.1f);
++      for (int s = 0; s <= seg; s++) {
++        const float t = float(s) / seg, e = open * (.35f + .8f * t); const V3 p = o + (up * std::cos(e) + out * std::sin(e)) * (L * t), nn = unit(up * std::sin(e) - out * std::cos(e)) * 1.f;
++        const float w = W * std::pow(std::sin(3.1416f * std::min(.12f + t * .80f, .97f)), .75f) * (s == seg ? .35f : 1.f); const V3 cc = mix(c * .70f, c, std::min(1.f, t * 1.6f));
++        const u32 now[3] = {add(p - side * w + up * w * .22f, nn, cc, 3, 0, t), add(p, nn, cc * .92f, 3, .5f, t), add(p + side * w + up * w * .22f, nn, cc, 3, 1, t)};
++        if (s) { quad(last[0], last[1], now[1], now[0]); quad(last[1], last[2], now[2], now[1]); }
++        std::copy(now, now + 3, last);
++      }
++    }
++    if (fine) for (int k = 0; k < 14; k++) {          // etamines
++      const float g = rnd(0, 6.28f), e = rnd(.05f, .55f); const V3 d = unit(up + (a * std::cos(g) + b * std::sin(g)) * e), s = unit(d.cross(a) + b * .01f) * size * .016f;
++      tri(add(o - s, up, V3(.86f, .66f, .20f), 2, 0, 0), add(o + s, up, V3(.86f, .66f, .20f), 2, 1, 0), add(o + d * size * rnd(.30f, .45f), up, V3(.95f, .80f, .30f), 2, .5f, .2f));
++    }
++  }
++
++  // corps a cotes ; tall : 0 boule .. 1 tonneau elance. Rend le sommet.
++  V3 body(const V3& foot, const V3& axis, float R, float H, float tall, const V3& green, int detail) {
++    const size_t v0 = v.size(), i0 = i.size(); const V3 up = unit(axis); V3 A, B; frame(up, A, B);
++    const int ribs = std::clamp(int(std::lround((tall > .5f ? 13 : 10) + R * 7)), 9, 20), per = !fine ? 2 : detail > 1 ? 4 : 2, rows = !fine ? (tall > .5f ? 6 : 4) : detail > 1 ? 16 : detail ? 9 : 6;
++    const float phase = rnd(0, 6.28f), twist = rnd(-.35f, .35f), depth = rnd(.13f, .19f), w1 = rnd(0, 6.28f), w2 = rnd(0, 6.28f), space = .055f + .055f * R, length = H * 1.15f + R * .5f;
++    const auto at = [&](float a, float t) {
++      float r, y; const float rib = 1.f - std::fabs(std::fmod(a * ribs / 6.2832f + 64.f, 1.f) - .5f) * 2.f;
++      if (tall > .5f) {                                 // tonneau : pied resserre, flancs galbes, dome
++        const float g = 1.35f * t - .35f, q = std::clamp((t - .72f) / .28f, 0.f, 1.f); r = (.80f + .26f * std::sin(3.1416f * std::pow(std::clamp(t / .95f, 0.f, 1.f), .85f))) * std::pow(std::max(1.f - q * q, 0.f), .5f); y = t < .72f ? t * .92f : .6624f + .3376f * std::sin(q * 1.5708f); (void)g;
++      } else { const float g = -.62f + t * (1.5708f + .62f); r = std::pow(std::max(0.f, std::cos(g)), .82f); y = (std::sin(g) + .581f) / 1.581f; }
++      y -= .05f * std::exp(-((1.f - t) / .10f) * ((1.f - t) / .10f));                // sommet enfonce
++      r *= 1.f - depth * std::pow(1.f - rib, 1.35f) * std::min(1.f, t * 5.f) + .02f; r *= 1.f + .04f * std::sin(a + w1) + .025f * std::sin(2.f * a + w2 + 3.f * t);
++      const float b = a + phase + twist * t; return foot + (A * std::cos(b) + B * std::sin(b)) * (R * r) + up * (H * y);
++    };
++    std::vector<u32> prev, line; const float sink = std::min(1.1f, .25f + R * .9f);      // pied prolonge sous le sable : le modele est plat, le terrain en pente
++    for (int j = -1; j <= rows; j++) {
++      const float t = j < 0 ? 0.f : std::pow(float(j) / rows, .92f); line.clear();
++      for (int k = 0; k < ribs; k++) for (int q = 0; q <= per; q++) {
++        const float a = (k + float(q) / per) * 6.2832f / ribs, rib = 1.f - std::fabs(float(q) / per - .5f) * 2.f;
++        V3 c = green * ((.62f + .38f * std::min(1.f, t * 3.f)) * (.74f + .26f * rib)); c = mix(V3(.36f, .27f, .17f), c, step(.02f, .26f, t + .05f * std::sin(a * 3.f + w1))); c = mix(c, V3(.80f, .72f, .50f), .80f * step(.93f, 1.f, t));
++        V3 p = at(a, t); if (j < 0) p = p + (foot - p) * .25f - V3(0, sink, 0);
++        line.push_back(add(p, up, c, 0, rib, (j < 0 ? -sink : t * length) / space));
++      }
++      if (j >= 0) for (int k = 0; k < ribs; k++) for (int q = 0; q < per; q++) { const u32 n = k * (per + 1) + q; quad(prev[n], line[n], line[n + 1], prev[n + 1]); }
++      prev = line;
++    }
++    normals(v0, i0);
++    if (fine) {
++      const int all = std::max(2, int(length / space)), skip = detail > 1 ? 1 : detail ? 2 : 4; const V3 gold = mix(V3(.90f, .74f, .42f), V3(.80f, .46f, .30f), rnd() * rnd());
++      for (int k = 0; k < ribs; k++) for (int j = k % skip; j < all; j += skip) {
++        const float t = (j + .5f) * space / length; if (t < .14f || t > .97f) continue; const float a = (k + .5f) * 6.2832f / ribs;
++        const V3 p = at(a, t); V3 n = unit((at(a + .02f, t) - at(a - .02f, t)).cross(at(a, std::min(1.f, t + .03f)) - p)); if (dot(n, p - (foot + up * (H * .4f))) < 0) n = n * -1.f;
++        spines(p, n, (.045f + .10f * R) * rnd(.8f, 1.2f) * (skip > 1 ? 1.4f : 1.f), detail > 1 ? 6 : 3, gold);
++      }
++    }
++    return at(0.f, 1.f);
++  }
++
++  // raquette de figuier : ovale charnu, plus etroit au pied
++  void pad(const V3& foot, const V3& up, const V3& normal, float W, float H, float D, const V3& green) {
++    const V3 side = unit(up.cross(normal)), n = unit(side.cross(up)); const int rows = fine ? 12 : 5, round = fine ? 16 : 8; const size_t v0 = v.size(), i0 = i.size(); const float bend = rnd(-.10f, .10f) * H, wavy = rnd(0, 6.28f);
++    const auto width = [&](float t) { return W * std::pow(std::sin(3.1416f * std::pow(std::clamp(t, .0f, 1.f), .80f)), .62f) * (.80f + .24f * t) + .14f * W * (1.f - t) * (1.f - t); };
++    const auto at = [&](float x, float t, float z) { return foot + up * (H * t) + side * (width(t) * x) + n * (D * z * (.35f + .65f * std::sqrt(std::max(0.f, std::sin(3.1416f * std::clamp(t * .9f + .07f, 0.f, 1.f))))) + bend * (4.f * t * (1.f - t)) + .02f * W * std::sin(x * 3.f + wavy)); };
++    std::vector<u32> prev, line;
++    for (int j = 0; j <= rows; j++) {
++      const float t = .5f - .5f * std::cos(3.1416f * float(j) / rows); line.clear();
++      for (int k = 0; k <= round; k++) {
++        const float g = k * 6.2832f / round, x = std::cos(g), z = std::sin(g) * std::sqrt(1.f - .35f * x * x); V3 c = green * (.84f + .16f * t); c = mix(c, mix(green, V3(.46f, .40f, .22f), .35f), step(.86f, 1.f, std::fabs(x)));
++        line.push_back(add(at(x, t, z), n, mix(V3(.42f, .33f, .20f), c, step(0.f, .16f, t)), 1, (width(t) * x / .10f + 8.f) / 16.f, H * t / .10f));
++      }
++      if (j) for (int k = 0; k < round; k++) quad(prev[k], prev[k + 1], line[k + 1], line[k]);
++      prev = line;
++    }
++    normals(v0, i0);
++    if (!fine) return;
++    // epines aux memes noeuds que les coussinets dessines (reseau en quinconce de 10 cm)
++    for (int r = 1; r < int(H / .10f); r++) for (int k = -8; k < 8; k++) {
++      const float x = (k + (r & 1 ? .5f : 0.f)) * .10f + .0f, t = (r + .5f) * .10f / H; if (t > .98f || std::fabs(x) > width(t) * .97f) continue;
++      const float q = x / width(t), z = std::sqrt(std::max(0.f, 1.f - q * q)) * std::sqrt(1.f - .35f * q * q);
++      for (float f : {-1.f, 1.f}) spines(at(q, t, z * f), unit(n * f + side * (q * .8f) + up * (t - .5f) * .4f), .055f, 3, V3(.88f, .78f, .52f));
++    }
++  }
++  void fruit(const V3& foot, const V3& up, float size, const V3& colour) {
++    V3 A, B; frame(up, A, B); std::vector<u32> prev, line; const int rows = fine ? 6 : 3, round = fine ? 9 : 6; const size_t v0 = v.size(), i0 = i.size();
++    for (int j = 0; j <= rows; j++) {
++      const float t = float(j) / rows, r = size * .40f * std::pow(std::sin(3.1416f * std::min(.06f + t * .82f, .95f)), .6f) * (j == rows ? .75f : 1.f); line.clear();
++      for (int k = 0; k <= round; k++) { const float g = k * 6.2832f / round; line.push_back(add(foot + up * (size * t * (j == rows ? .96f : 1.f)) + (A * std::cos(g) + B * std::sin(g)) * r, up, colour * (.7f + .4f * t), 4, float(k) / round, t)); }
++      if (j) for (int k = 0; k < round; k++) quad(prev[k], prev[k + 1], line[k + 1], line[k]);
++      prev = line;
++    }
++    const u32 c = add(foot + up * size * .90f, up, colour * .5f, 4, .5f, 1.f); for (int k = 0; k < round; k++) tri(prev[k], prev[k + 1], c);
++    normals(v0, i0);
++  }
++};
++
++struct Piece { int kind; V3 c, axis[3]; float half[3]; V3 lo, hi; u32 seed; };       // 1 boule, 2 raquette, 3 tonneau, 4 bosse du sol
++
++inline Piece measure(const std::vector<V3>& P) {
++  Piece q{}; V3 m(0, 0, 0); q.lo = q.hi = P[0]; for (const auto& p : P) { m = m + p; for (int k = 0; k < 3; k++) { q.lo[k] = std::min(q.lo[k], p[k]); q.hi[k] = std::max(q.hi[k], p[k]); } } m = m * (1.f / P.size());
++  double a[3][3] = {}, e[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; for (const auto& p : P) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[i][j] += double(p[i] - m[i]) * (p[j] - m[j]);
++  for (int sweep = 0; sweep < 24; sweep++) for (int i = 0; i < 2; i++) for (int j = i + 1; j < 3; j++) {      // axes propres (Jacobi)
++    if (std::fabs(a[i][j]) < 1e-12) continue; const double th = .5 * std::atan2(2 * a[i][j], a[j][j] - a[i][i]), c = std::cos(th), s = std::sin(th);
++    for (int k = 0; k < 3; k++) { const double x = a[k][i], y = a[k][j]; a[k][i] = c * x - s * y; a[k][j] = s * x + c * y; }
++    for (int k = 0; k < 3; k++) { const double x = a[i][k], y = a[j][k]; a[i][k] = c * x - s * y; a[j][k] = s * x + c * y; }
++    for (int k = 0; k < 3; k++) { const double x = e[k][i], y = e[k][j]; e[k][i] = c * x - s * y; e[k][j] = s * x + c * y; }
++  }
++  int order[3] = {0, 1, 2}; std::sort(order, order + 3, [&](int x, int y) { return a[x][x] > a[y][y]; });
++  q.c = m; for (int k = 0; k < 3; k++) {
++    V3 d = unit(V3{float(e[0][order[k]]), float(e[1][order[k]]), float(e[2][order[k]])}); if (d.y() < 0) d = d * -1.f; q.axis[k] = d;
++    float lo = 1e9f, hi = -1e9f; for (const auto& p : P) { const float x = dot(p - m, d); lo = std::min(lo, x); hi = std::max(hi, x); } q.half[k] = (hi - lo) / 2; q.c = q.c + d * ((hi + lo) / 2);
++  }
++  q.seed = u32(std::lround(m.x() * 100)) * 7349u ^ u32(std::lround(m.z() * 100)) * 9151u ^ u32(P.size()); return q;
++}
++
++inline V3 green_of(Mesh& m) { const float k = m.rnd(); return mix(mix(V3(.385f, .420f, .200f), V3(.310f, .385f, .235f), k), V3(.480f, .430f, .195f), m.rnd() * m.rnd()) * m.rnd(.92f, 1.10f); }
++
++inline void grow(Mesh& m, const Piece& q, const std::vector<Piece>& all) {
++  m.rng.seed(q.seed); const V3 up(0, 1, 0), green = green_of(m); static const V3 kFlower[3] = {{.90f, .30f, .42f}, {.96f, .66f, .16f}, {.93f, .44f, .16f}};
++  if (q.kind == 1) {
++    const float R = .25f * ((q.hi.x() - q.lo.x()) + (q.hi.z() - q.lo.z())), H = (q.hi.y() - q.lo.y()) * .98f; const V3 ax = unit(V3(q.c.x() - (q.lo.x() + q.hi.x()) / 2, 1.f, q.c.z() - (q.lo.z() + q.hi.z()) / 2) + V3(m.rnd(-.12f, .12f), 0, m.rnd(-.12f, .12f)));
++    const V3 top = m.body(V3((q.lo.x() + q.hi.x()) / 2, q.lo.y(), (q.lo.z() + q.hi.z()) / 2), ax, R, H, 0.f, green, 2); const V3 colour = kFlower[m.rng() % 3]; const int n = m.rng() % 4; V3 a, b; m.frame(ax, a, b);
++    for (int k = 0; k < n; k++) { const float g = m.rnd(0, 6.28f); const V3 o = a * std::cos(g) + b * std::sin(g); m.flower(top + o * R * .24f - ax * R * .02f, unit(ax + o * .5f), .10f + .07f * R, colour); }
++  } else if (q.kind == 3) {
++    const V3 ax = q.axis[0]; const float R = (q.half[1] + q.half[2]) * .5f, H = q.half[0] * 2.f; const V3 top = m.body(q.c - ax * q.half[0], ax, R, H * 1.02f, 1.f, green, 2); V3 a, b; m.frame(ax, a, b); const V3 colour = kFlower[1 + m.rng() % 2]; const int n = 7 + m.rng() % 5;
++    for (int k = 0; k < n; k++) { const float g = (k + m.rnd(-.25f, .25f)) * 6.2832f / n; const V3 o = a * std::cos(g) + b * std::sin(g); m.flower(top + o * R * .30f - ax * R * .03f, unit(ax + o * .55f), .15f * m.rnd(.75f, 1.1f), colour); }
++  } else if (q.kind == 2) {
++    const V3 ax = q.axis[0], pale = mix(green, V3(.42f, .455f, .285f), .6f); const float W = q.half[1], H = q.half[0] * 2.f; const V3 foot = q.c - ax * q.half[0]; m.pad(foot, ax, q.axis[2], W, H, std::max(.055f, std::min(q.half[2] * .55f, .10f)), pale);
++    const V3 side = unit(ax.cross(q.axis[2])); const int n = 1 + m.rng() % 5; const bool bloom = m.rng() % 3 == 0;
++    bool covered = false; for (const auto& o : all) if (o.kind == 2 && o.c.y() > q.c.y() + .2f && std::sqrt(dot(o.c - (q.c + ax * q.half[0]), o.c - (q.c + ax * q.half[0]))) < o.half[0] * .9f) covered = true;
++    if (!covered) for (int k = 0; k < n; k++) {
++      const float x = (k + .5f) / n * 1.5f - .75f + m.rnd(-.08f, .08f), y = std::sqrt(std::max(0.f, 1.f - x * x)); const V3 p = q.c + side * (W * x * .98f) + ax * (q.half[0] * (.18f + .80f * y)), d = unit(ax * (y + .3f) + side * x);
++      m.fruit(p - d * .02f, d, m.rnd(.10f, .15f), bloom ? V3(.42f, .48f, .24f) : mix(V3(.62f, .14f, .20f), V3(.80f, .36f, .14f), m.rnd())); if (bloom) m.flower(p + d * .10f, d, .10f, V3(.97f, .74f, .20f));
++    }
++  } else if (q.kind == 4) {                                             // coussin : petites boules serrees sur un dome bas
++    V3 a(q.axis[0].x(), 0, q.axis[0].z()); a = unit(a); const V3 b(-a.z(), 0, a.x()); const float LA = q.half[0], LB = q.half[1], H = q.hi.y() - q.lo.y(); const V3 mid((q.lo.x() + q.hi.x()) / 2, q.lo.y(), (q.lo.z() + q.hi.z()) / 2); const bool big = LA > 2.f;
++    struct S { float x, y, r; }; std::vector<S> put; const int tries = big ? 900 : 260; const V3 colour = kFlower[m.rng() % 3];
++    for (int k = 0; k < tries; k++) {
++      const float g = m.rnd(0, 6.28f), d = std::sqrt(m.rnd()), x = std::cos(g) * d, y = std::sin(g) * d; const float r = (.13f + .22f * m.rnd() * m.rnd()) * (1.25f - .55f * d) * (big ? 1.15f : 1.f) * (k < 40 ? 1.2f : 1.f); const V3 p = mid + a * (x * LA) + b * (y * LB);
++      if (!big) { bool in = false; for (const auto& o : all) if (o.kind == 4 && o.half[0] > 2.f) { const V3 e = p - (o.lo + o.hi) * .5f; V3 oa(o.axis[0].x(), 0, o.axis[0].z()); oa = unit(oa); const float u = dot(e, oa) / o.half[0], w = dot(e, V3(-oa.z(), 0, oa.x())) / o.half[1]; in |= u * u + w * w < .92f; } if (in) continue; }
++      bool ok = true; for (const auto& s : put) if (std::hypot((s.x - x) * LA, (s.y - y) * LB) < (s.r + r) * .86f) { ok = false; break; } if (!ok) continue; put.push_back({x, y, r});
++      if (!m.fine && r < .17f) continue;
++      const float h = H * (1.f - d * d) * (big ? .75f : .55f); const V3 out = a * (x / LA) + b * (y / LB), ax = unit(up + out * (H * .9f) + V3(m.rnd(-.12f, .12f), 0, m.rnd(-.12f, .12f)));
++      const V3 top = m.body(p + up * (h - r * .55f + .06f), ax, r, r * m.rnd(1.7f, 2.3f), 0.f, green * m.rnd(.86f, 1.12f), 0);
++      if (m.rng() % 6 == 0) { V3 c, e; m.frame(ax, c, e); for (int f = 0; f < 3; f++) { const float z = f * 2.1f + g; const V3 o2 = c * std::cos(z) + e * std::sin(z); m.flower(top + o2 * r * .28f, unit(ax + o2 * .6f), .085f, colour); } }
++    }
++  }
++}
++
++inline void rebuild(tfrag3::Level& level, tfrag3::MercModel& model) {
++  auto& g = level.merc_data; struct Work { tfrag3::MercDraw* d; std::string tex; std::vector<Piece> pieces; u8 bone; }; std::vector<Work> work; std::vector<Piece> all; int skin = -1; DrawMode skin_mode; bool have = false;
++  for (auto& e : model.effects) for (auto& d : e.all_draws) {
++    Work w{&d, d.tree_tex_id >= 0 && d.tree_tex_id < int(level.textures.size()) ? level.textures[d.tree_tex_id].debug_name : "", {}, 0}; std::unordered_map<u64, u32> id; std::vector<V3> pos; std::vector<u32> par; const u32* ix = g.indices.data() + d.first_index;
++    const auto find = [&](u32 a) { while (par[a] != a) a = par[a] = par[par[a]]; return a; };
++    const auto node = [&](u32 v) { const auto& p = g.vertices[v].pos; const auto q = [](float f) { return u64(s64(std::lround(f * .25f)) & 0x1fffff); }; const auto [it, fresh] = id.emplace(q(p[0]) | q(p[1]) << 21 | q(p[2]) << 42, u32(pos.size())); if (fresh) { pos.push_back(V3(p[0], p[1], p[2]) * (1.f / 4096.f)); par.push_back(it->second); } w.bone = g.vertices[v].mats[0]; return it->second; };
++    u32 last[2] = {UINT32_MAX, UINT32_MAX};
++    for (u32 k = 0; k < d.index_count; k++) {
++      if (ix[k] == UINT32_MAX) { last[0] = last[1] = UINT32_MAX; continue; } const u32 n = node(ix[k]);
++      if (last[0] != UINT32_MAX && last[1] != UINT32_MAX && last[0] != last[1] && n != last[1] && n != last[0]) { par[find(last[0])] = find(last[1]); par[find(last[1])] = find(n); }   // vrai triangle
++      last[0] = last[1]; last[1] = n;
++    }
++    std::map<u32, std::vector<V3>> parts; for (u32 k = 0; k < pos.size(); k++) parts[find(k)].push_back(pos[k]);
++    for (const auto& [root, P] : parts) {
++      if (P.size() < 6) continue; Piece q = measure(P); q.kind = 0;
++      if (w.tex == "des-cactus-small-01") q.kind = q.half[2] < .30f && q.half[2] < q.half[1] * .55f ? 2 : 1; else if (w.tex == "des-cactus-med-01") q.kind = 3; else if (w.tex == "des-cactus-small-02") q.kind = 4;
++      if (q.kind) { w.pieces.push_back(q); all.push_back(q); }
++    }
++    if (!have && w.tex == "des-cactus-small-01") { skin = d.tree_tex_id; skin_mode = d.mode; have = true; }
++    work.push_back(std::move(w));
++  }
++  if (!have) return; size_t total = 0, far_total = 0; int count = 0;
++  for (auto& w : work) {
++    for (int lod = 0; lod < 2; lod++) {
++      Mesh m; m.fine = lod == 0; for (const auto& q : w.pieces) { grow(m, q, all); count += !lod; }
++      const u32 base = u32(g.vertices.size()), first = u32(g.indices.size());
++      for (const auto& p : m.v) {
++        tfrag3::MercVertex v{}; v.pos_vec = p.p * 4096.f; v.normal_vec = p.n; v.weights[0] = 1.f; v.st[0] = p.s; v.st[1] = p.t; for (int k = 0; k < 3; k++) { v.rgba[k] = u8(std::clamp(p.c[k] * 255.f, 0.f, 255.f)); v.mats[k] = w.bone; } v.rgba[3] = 128; g.vertices.push_back(v);
++      }
++      for (size_t k = 0; k < m.i.size(); k += 3) g.indices.insert(g.indices.end(), {base + m.i[k], base + m.i[k + 1], base + m.i[k + 2], UINT32_MAX});
++      const u32 n = u32(g.indices.size()) - first;
++      if (lod) { w.d->lod_first = first; w.d->lod_count = n; far_total += n / 4; } else { w.d->first_index = first; w.d->index_count = n; w.d->num_triangles = n / 4; total += n / 4; }
++    }
++    w.d->tree_tex_id = skin; w.d->mode = skin_mode; w.d->no_strip = false; w.d->lod_on = true;
++  }
++  for (auto& e : model.effects) e.has_envmap = false;
++  lg::info("cactus {} {} : {} plantes, {} triangles de pres, {} de loin", level.level_name, model.name, count, total, far_total);
++}
++}  // namespace cactus_model
+diff --git a/game/graphics/opengl_renderer/loader/MercSmooth.h b/game/graphics/opengl_renderer/loader/MercSmooth.h
+index 9f6c41d3..a9a72d11 100644
+--- a/game/graphics/opengl_renderer/loader/MercSmooth.h
++++ b/game/graphics/opengl_renderer/loader/MercSmooth.h
+@@ -11,6 +11,7 @@
+ #include <vector>
+ 
+ #include "common/custom_data/Tfrag3Data.h"
++#include "game/graphics/opengl_renderer/loader/CactusModel.h"
+ #include "common/log/log.h"
+ 
+ namespace merc_smooth {
+@@ -122,6 +123,21 @@ inline void spines(std::vector<tfrag3::MercVertex>& V, std::vector<u32>& t) {
+   }
+ }
+ 
++// releve d'un modele mobile pour les outils (REMASTER_DUMP_MERC=debut du nom) : fichier texte a cote du jeu
++inline void dump_model(const tfrag3::Level& level, const tfrag3::MercModel& model) {
++  FILE* f = std::fopen(("qa/merc-" + model.name + ".txt").c_str(), "w"); if (!f) return;
++  const auto& g = level.merc_data;
++  for (size_t k = 0; k < model.effects.size(); k++) for (const auto& d : model.effects[k].all_draws) {
++    std::fprintf(f, "D %d %s %d %d\n", int(k), d.tree_tex_id >= 0 && d.tree_tex_id < (int)level.textures.size() ? level.textures[d.tree_tex_id].debug_name.c_str() : "?", int(model.effects[k].has_mod_draw), int(d.no_strip));
++    const u32* ix = g.indices.data() + d.first_index; int run = 0;
++    const auto tri = [&](u32 a, u32 b, u32 c) { if (a != b && b != c && a != c) std::fprintf(f, "T %u %u %u\n", a, b, c); };
++    if (d.no_strip) { for (u32 i = 0; i + 2 < d.index_count; i += 3) tri(ix[i], ix[i + 1], ix[i + 2]); }
++    else for (u32 i = 0; i < d.index_count; i++) { if (ix[i] == UINT32_MAX) { run = 0; continue; } if (++run >= 3) tri(ix[i - 2], ix[i - 1], ix[i]); }
++    for (u32 i = 0; i < d.index_count; i++) if (ix[i] != UINT32_MAX) { const auto& v = g.vertices[ix[i]]; std::fprintf(f, "V %u %.0f %.0f %.0f %.3f %.3f %.3f %.3f %.3f %d %d %d %d %d %.2f\n", ix[i], v.pos[0], v.pos[1], v.pos[2], v.normal[0], v.normal[1], v.normal[2], v.st[0], v.st[1], v.rgba[0], v.rgba[1], v.rgba[2], v.mats[0], v.mats[1], v.weights[0]); }
++  }
++  std::fclose(f);
++}
++
+ inline void smooth(tfrag3::Level& level) {
+   static const bool off = std::getenv("REMASTER_NO_SMOOTH") != nullptr, list = std::getenv("REMASTER_LIST_MERC") != nullptr;
+   auto& g = level.merc_data;
+@@ -135,6 +151,8 @@ inline void smooth(tfrag3::Level& level) {
+       }
+       lg::info("MERC {} {} : {} triangles{}", level.level_name, model.name, before, names);
+     }
++    if (const char* dump = std::getenv("REMASTER_DUMP_MERC"); dump && model.name.rfind(dump, 0) == 0) dump_model(level, model);
++    if (!off && cactus_model::is_field(model.name)) { cactus_model::rebuild(level, model); continue; }
+     const bool plant = !off && plant_model(level, model);
+     const int steps = off ? 0 : plant ? 2 : levels_for(level, model);
+     if (!steps) continue;
+diff --git a/game/graphics/opengl_renderer/shaders/vehicle.glsl b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+index b301fd9e..d1d0f58f 100644
+--- a/game/graphics/opengl_renderer/shaders/vehicle.glsl
++++ b/game/graphics/opengl_renderer/shaders/vehicle.glsl
+@@ -20,6 +20,31 @@ float vhHeight(vec2 p, float px, int m, out float chip) {
+   float t = m == 2 ? .30 : .27; chip = smoothstep(t - .02 - px, t + .02 + px, n);
+   return vhNoise(p * 3.1 + 9.) * .006 + vhn(p, 9., px) * .0016 - chip * .0016 + vhn(p, 90., px) * .0003;
+ }
++// Tapis de cactus du desert (CactusModel.h) : couleur dans les sommets, dessin selon le genre (st.x = 100 + 4 x genre + travers)
++vec3 plantV4(vec3 lit) {
++  int kind = int(floor((vtx_st.x - 100.) / 4. + .1)); float a = vtx_st.x - 100. - 4. * float(kind), b = vtx_st.y, day = vh_sun.x; vec2 db = vec2(dFdx(b), dFdy(b));
++  vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun); if (dot(N, V) < 0.) N = -N;
++  float px = max(length(dFdx(p)), length(dFdy(p))); lit *= .5; vec3 w = vec3(.2126, .7152, .0722);
++  { float ml = dot(merc_light, w); if (ml > .62) lit *= (.62 + .30 * (1. - exp(-(ml - .62) / .30))) / ml; }     // face plein soleil : arrondie, jamais blanche
++  lit = mix(mix(vec3(dot(lit, w)), lit, .75) * .70, lit, smoothstep(0., .6, day));
++  float li = clamp(dot(merc_light, w) * mix(.70, 1., day) * 1.0, 0., 1.05), sun = max(dot(N, L), 0.) * day;
++  if (kind == 2) return lit * mix(vec3(1.), vec3(.62, .36, .28), smoothstep(.55, 1., b)) * (.80 + .40 * sun) * mix(.70, 1., smoothstep(0., .25, b));
++  if (kind == 3) {
++    float vein = vhn(vec2(a * 9., b * 1.2), 1., length(fwidth(vtx_st)) * 9.), through = pow(max(dot(V, -L), 0.), 2.) * day, rim = pow(1. - max(dot(N, V), 0.), 2.5);
++    return lit * (1. + .12 * vein) * (.80 + .40 * sun + .25 * rim + .55 * through);
++  }
++  if (kind == 4) return lit * 1.25 * (.78 + .45 * sun) * (1. + .16 * vhn(p.xy + p.z, 60., px)) + li * vec3(1., .9, .85) * pow(max(dot(reflect(-V, N), L), 0.), 20.) * day * .14;
++  // chair : coussinets laineux au pied des epines, peau cireuse marbree
++  float seen = 1. - smoothstep(.012, .045, px), mark, groove = 1.;
++  if (kind == 0) { vec2 q = vec2((1. - a) * 1.15, fract(b) - .5); mark = length(q); groove = mix(.70, 1.06, smoothstep(0., .85, a)); }
++  else { float r = floor(b), x = a * 16. + (mod(r, 2.) < .5 ? .5 : 0.); vec2 q = vec2(fract(x) - .5, fract(b) - .5); mark = length(q) * 1.25; }
++  vec3 c = lit * 1.85 * groove * (1. + .10 * vhNoise(p.xz * 3. + p.y * 1.7) + .07 * vhn(p.xy + p.z * .7, 17., px) + .05 * vhn(p.zy + p.x * .7, 60., px));
++  float scar = smoothstep(.45, .75, vhNoise(p.xy * 2.3 + p.z * 1.9 + 4.)); c = mix(c, vec3(dot(c, w)) * vec3(1.25, 1.0, .68), scar * .45);      // liege sec par endroits
++  c *= mix(1., .72, smoothstep(.30, .19, mark) * seen); c = mix(c, vec3(.74, .64, .44) * li, smoothstep(.17, .11, mark) * seen);
++  c = mix(c, vec3(.62, .50, .34) * li, .22 * smoothstep(.55, .95, N.y) * smoothstep(-.1, .5, vhNoise(p.xz * 5.)));                       // sable retenu
++  float fr = pow(1. - max(dot(N, V), 0.), 4.), hl = pow(max(dot(reflect(-V, N), L), 0.), 18.) * day;
++  return c * (.76 + .46 * sun + .10 * max(N.y, 0.)) + li * (vec3(.55, .66, .70) * fr * .06 + vec3(1., .93, .8) * hl * (kind == 1 ? .04 : .08));
++}
+ // Grands cactus : 6 chair a ecailles (relief tire de la texture), epines (st.x >= 60) ; 7 petales translucides
+ vec3 cactusSurface(vec3 T, vec3 lit) {
+   vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun); float day = vh_sun.x;
+@@ -87,6 +112,7 @@ vec3 roomFurniture(vec3 T, vec3 lit) {
+ vec3 vehicleSurface(vec3 T, vec3 lit) {
+   if (merc_material == 9) return roomFurniture(T, lit);
+   if (merc_material == 8) return orbSurface(T, lit);
++  if (merc_material == 6 && vtx_st.x > 99.) return plantV4(lit);
+   if (merc_material >= 6) return cactusSurface(T, lit);
+   vec3 p = merc_local, N = normalize(merc_nrm), V = normalize(merc_view), L = normalize(merc_sun);
+   if (dot(N, V) < 0.) N = -N;
+-- 
+2.54.0.windows.1
+

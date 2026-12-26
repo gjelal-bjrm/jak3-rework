@@ -848,3 +848,13 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Sable délavé en plein soleil** (zone G) : `duneKnee` arrondit la clarté peinte au-dessus de 0,40, les rides restent visibles.
 - Contrôlé : zones C, D, E, F, G, H à 14 h, C à 22 h ; 0 erreur de shader ; 7,3 ms (C) et 9,7 ms (D) de carte graphique par image.
 - À reprendre : cactus de la zone G (citron, feuilles plates), troncs de palmiers trop lisses, plaques de béton des ruines de H.
+
+## 57. Désert : tapis de cactus de la zone G refaits (26/12)
+
+- L'ancien modèle (`des-cactus-obstacle`, objet mobile) : boules citron, bosses plates, bandes d'épines en carton. Refait en volume au
+  chargement (`CactusModel.h`) : cactus boules et tonneaux à côtes, figuiers de Barbarie avec fruits, coussins de petits cactus
+  serrés, vraies épines, fleurs. Mêmes places, mêmes tailles, mêmes paquets écrasables par la voiture.
+- Deux niveaux de détail par pièce (`MercDraw::lod_*`, bascule à 42 m) : possibilité nouvelle pour tous les objets mobiles.
+- Matière : `plantV4` (`vehicle.glsl`). Pieds prolongés sous le sable (le modèle est plat, le terrain en pente).
+- Outil : `REMASTER_DUMP_MERC=<début du nom>` écrit un modèle mobile dans `qa/merc-<nom>.txt` (non versionné).
+- Contrôlé à 14 h et 22 h, de près et de loin ; 7,3 ms de carte graphique. **Pas encore essayé** : écraser un paquet en voiture.

@@ -673,7 +673,7 @@
     "game/graphics/opengl_renderer/shaders/lava_rock.glsl": "abbc928684cffee6b429d2e8ad81858edf2b6201c86450e06d4f130fecee3bc8",
     "game/graphics/opengl_renderer/shaders/ground_city.glsl": "3f6e76c68d4911fab19b56551007beda6f35b2d4143827e1c7b93a08334226c5",
     "game/graphics/opengl_renderer/shaders/rock_desert.glsl": "95c420c6c9496fe9066aa1c04b5834d77fd3d83d7a7d351e3f98298a72744e78",
-    "game/graphics/opengl_renderer/shaders/vehicle.glsl": "7dc1d766ae1f92fd28053f1a9a24adc9aa4804d0929c7f5d525ace6a38b0e013",
+    "game/graphics/opengl_renderer/shaders/vehicle.glsl": "176c41e3b5428493b7b0e1179ba5c441ba8b3e95e064de1d79ece0f9c56f61ee",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.frag": "3c4fa61f5703db07dce5dbe487b46c62324afe36ae24c4ec5e29322bc68e5fd2",
     "game/graphics/opengl_renderer/shaders/dyn_shadow.vert": "53407704d224c5d1809aaac63da569b46da47bb3e88243fb6039bf19bfd026f2",
     "game/graphics/opengl_renderer/shaders/merc_shadow.frag": "2a1e8ffc908da97b5da30d87f8abe8a5325939727eb9f3866b90b5dbd47e1065",
