@@ -1,0 +1,76 @@
+From e3f2ec0ee74a5a946d1b0eefcc9b7f2c6989031e Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 06:39:58 +0100
+Subject: [PATCH] Calmer Spargus plaster, market fruit lit by time of day
+ (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/shaders/market_fruit.frag | 5 ++++-
+ game/graphics/opengl_renderer/shaders/stone_city.glsl   | 8 +++++++-
+ game/graphics/opengl_renderer/sprite/MarketFruit.h      | 2 ++
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/shaders/market_fruit.frag b/game/graphics/opengl_renderer/shaders/market_fruit.frag
+index 75a2e95b..87626cd1 100644
+--- a/game/graphics/opengl_renderer/shaders/market_fruit.frag
++++ b/game/graphics/opengl_renderer/shaders/market_fruit.frag
+@@ -7,6 +7,7 @@ flat in float fruit_type;
+ flat in int fruit_stalk;
+ uniform vec3 market_eye;
+ uniform vec3 market_fog;
++uniform float market_day;
+ out vec4 color;
+ float hash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+ float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+@@ -27,7 +28,9 @@ void main(){
+   float diffuse=max(dot(n,light),0.);
+   float softSpec=pow(max(dot(n,normalize(light+view)),0.),28.)*.20;
+   if(fruit_stalk==1){base=vec3(.17,.13,.055);softSpec*=.12;}
+-  vec3 shaded=base*(.58+.42*diffuse)+softSpec*vec3(1.,.91,.70);
++  vec3 day=base*(.40+.60*diffuse)*vec3(1.02,.98,.92)+softSpec*vec3(1.,.91,.70);
++  vec3 night=mix(base,vec3(dot(base,vec3(.3,.59,.11))),.45)*vec3(.36,.42,.56)*(.45+.55*max(n.y*.6+.4,0.))+softSpec*vec3(.05,.07,.11);
++  vec3 shaded=mix(night,day,market_day);
+   shaded*=1.-detail*.065*(1.-pores);
+   float fog=smoothstep(65.,220.,length(market_eye-fruit_world));
+   // Evaluate fwidth before the per-pixel discard, with intact derivative quads.
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index eca92b8e..a7222703 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -30,7 +30,13 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   if (gk == 11) w = low;
+   else if (gk == 10) w = smoothstep(.05, .75, gNoise(p * .21 + 13.) + stone_peel * .9 - .62) * .62;    // grandes plaques tombees, rares
+   Matter lime, rock;
+-  if (w < 1.) lime = rmTile(p, 5., 3.);
++  if (w < 1.) {
++    lime = rmTile(p, 5., 3.);
++    // enduit encore sain sur de grandes zones : lisse a la taloche, a peine bossele ; l'ecaillage reste par plaques, plus frequent en bas
++    float sain = smoothstep(-.16, .10, gNoise(p * .15 + 27.) * .75 + gNoise(p * .43 + 2.) * .35 + (lime.height - .5) * .16 - stone_peel * .10);
++    Matter lisse = rmTile(p + 51., 11., 3.); vec3 uni = mix(vec3(1.), lisse.color, .16) * (.985 + .05 * gNoise(vec2(p.x * 2.6, p.y * 3.3) + 8.));
++    lime.color = mix(lime.color, uni, sain); lime.hole = mix(lime.hole, .90, sain); lime.slope = mix(lime.slope, lisse.slope * .13, sain);
++  }
+   if (w > 0.) rock = rmTile(p, 3.6 * size, 4.);
+   vec3 body = vec3(0.), run_ = vec3(1.);
+   float run = gNoise(vec2(p.x * 1.6, p.y * .13) + 19.) * .6 + gNoise(vec2(p.x * 4.7, p.y * .3) + 3.) * .4;
+diff --git a/game/graphics/opengl_renderer/sprite/MarketFruit.h b/game/graphics/opengl_renderer/sprite/MarketFruit.h
+index e64b8ba3..278ddacc 100644
+--- a/game/graphics/opengl_renderer/sprite/MarketFruit.h
++++ b/game/graphics/opengl_renderer/sprite/MarketFruit.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
+ #include <array>
+ #include <cmath>
+ #include <memory>
+@@ -49,6 +50,7 @@ class MarketFruit {
+     const auto eye=s->camera_pos/4096.f;const GLuint id=GLuint(m_shader->id());
+     glUniformMatrix4fv(glGetUniformLocation(id,"market_camera"),1,GL_FALSE,s->prototype_camera);
+     glUniform3fv(glGetUniformLocation(id,"market_eye"),1,eye.data());
++    { std::lock_guard<std::mutex> guard(WeatherLook::mutex); glUniform1f(glGetUniformLocation(id,"market_day"),WeatherLook::day); }   // la nuit, un fruit n'eclaire pas
+     glUniform3f(glGetUniformLocation(id,"market_fog"),s->fog_color[0]/255.f,s->fog_color[1]/255.f,s->fog_color[2]/255.f);
+     glEnable(GL_DEPTH_TEST);glDepthFunc(GL_GEQUAL);glDepthMask(GL_TRUE);glDisable(GL_CULL_FACE);
+     glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
+-- 
+2.54.0.windows.1
+

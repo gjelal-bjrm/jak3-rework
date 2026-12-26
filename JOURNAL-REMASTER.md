@@ -789,3 +789,15 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Outils** : `REMASTER_SPRITES=1` liste les petites images du jeu (particules) à l'écran ; `installer_moteur.py` prévient quand un shader modifié n'est pas inscrit (il restait alors l'ancien en jeu, sans message).
 - **Regardé** : marché 11 h et 21 h. Coût : 6,5 ms par image. Reste : rochers en planches à arêtes vives, étals.
 - Correctif moteur : 0091.
+
+## 52. Spargus : terrasses, dalles, rivage et murs (26/12/2026)
+
+- **Terrasses rocheuses** (`rochers/terrasses.py`, ville et marché) : c'étaient des boîtes à arêtes vives. Roche en bancs, arêtes usées, et le sable s'arrête
+  de façon irrégulière au bord. Le dessus bouge de quelques centimètres seulement : les collisions du jeu restent justes.
+- **Marches de terrain** : une roche en relief est posée devant les bandes plates, sa crête déborde sur le sable. **Rivage** : blocs de transition et grande corne sculptés ; ils restent fixes là où ils touchent la falaise déjà sculptée.
+- **Dalles du chemin** : pierres bombées et usées au lieu de carrés tranchants. (Les petites pierres du sol étaient déjà bonnes : laissées.)
+- **Murs** (`stone_city.glsl`) : l'écaillage était partout pareil, donc fatigant. Grandes zones d'enduit lisse, écaillage par plaques.
+- **Fruits du marché** : ils brillaient comme des néons la nuit ; éclairés selon l'heure.
+- **Outils** : `qa/viser.py oeil cible px py fichier.fr3` dit quelle matière se trouve sous un pixel (à quelques pixels près). `build.py` : une refonte de forme (`-terrasses-`) l'emporte sur la retouche `uv-patch` des mêmes faces.
+- **Regardé** : marché 11 h et 21 h, côte 11 h, ville 14 h. Coût : 10 ms par image. **Pas encore testé à la manette** : la marche sur les bords arrondis.
+- Correctif moteur : 0092.

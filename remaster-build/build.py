@@ -134,9 +134,14 @@ def geometry_stage(level, spec, base):
     if out.exists() and mark.exists() and drop_bridge(mark.read_text()) == drop_bridge(stamp): return out
     patch = {'description': f'Geometrie : {level}', 'remove': [], 'add': []}
     if spec.get('first'): patch.update(match_position=True, preserve_bvh=True)
-    seen = set()
+    seen = set(); cle = lambda f: tuple(f.get(x) for x in ('tree_type', 'geom', 'tree', 'draw', 'stream_index'))
+    # une refonte de forme (« priorite ») l'emporte sur les simples retouches face par face (« uv-patch » : une face retiree = une face remise)
+    gagne = {cle(f) for p in spec['patches'] if '-terrasses-' in str(p) for f in json.loads(Path(p).read_text())['remove']}
     for p in spec['patches']:
         part = json.loads(Path(p).read_text())
+        if gagne and 'uv-patch' in str(p):
+            assert len(part['remove']) == len(part['add']); garde = [i for i, f in enumerate(part['remove']) if cle(f) not in gagne]
+            part['remove'] = [part['remove'][i] for i in garde]; part['add'] = [part['add'][i] for i in garde]
         for face in part['remove']:
             k = tuple(face.get(x) for x in ('tree_type', 'geom', 'tree', 'draw', 'stream_index'))
             assert k not in seen, ('remplacements qui se chevauchent', level, p)

@@ -11,7 +11,7 @@
    "city-remaster/cliffs/wascityb-shore-patch.json",
    "city-remaster/uv/uv-patch-wascityb.json",
    "city-remaster/environment/plants-v3/wascityb-plants-patch.json",
-   "city-remaster/environment/stones-v3/wascityb-stones-patch.json", "plants-v4/geo/wascityb-palmiers-patch.json"
+   "city-remaster/environment/stones-v3/wascityb-stones-patch.json", "plants-v4/geo/wascityb-palmiers-patch.json", "rochers/geo/wascityb-terrasses-patch.json"
   ]
  },
  "wascitya": {
@@ -19,7 +19,7 @@
   "patches": [
    "city-remaster/uv/uv-patch-wascitya.json",
    "city-remaster/environment/plants-v3/wascitya-plants-patch.json",
-   "city-remaster/environment/stones-v3/wascitya-stones-patch.json"
+   "city-remaster/environment/stones-v3/wascitya-stones-patch.json", "rochers/geo/wascitya-terrasses-patch.json"
   ]
  },
  "desertb": {
