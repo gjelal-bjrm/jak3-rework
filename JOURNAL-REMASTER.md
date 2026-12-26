@@ -833,3 +833,18 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Regardé** : cascade du désert 14 h et 21 h, palais 14 h et 22 h, égouts sewj, petite chute de la forêt. 0 erreur de shader, 11,5 ms par image à la cascade.
 - **Reste** : morceaux de coulées courts en haut de la petite chute de la forêt, grande chute de la forêt (caméra dans le mur), templea, foretb.
 - Correctif moteur : 0096.
+
+## 56. Désert : herbe dessinée par la carte graphique, sable accordé aux rochers (26/12)
+
+- **Herbe refaite** (`GrassField.h`, `shaders/grass_field.vert`) : les anciens brins étaient de grands rubans plats pliés une
+  fois. Chacun devient une gerbe d'une dizaine de brins fins, courbes, de hauteurs et de teintes variées, avec quelques épis. Même
+  place, même hauteur, même lumière, même vent, même passage de Jak. Détail selon la distance (carreaux de 12 m), sans saut : les
+  brins rentrent peu à peu dans le sol et les restants s'élargissent, jamais plus fins qu'un pixel.
+  Concerne les textures `des-grass-blade*` et `herbe-*`. Vent et contact partagés avec les autres plantes : `blade_motion.glsl`.
+- **Rochers au soleil** : contraste réduit (creux moins noirs, crêtes moins brûlées, moins de taches floues de près).
+- **Buttes de sable au pied des rochers** : elles avaient une autre lumière et une autre teinte que le sol. La carte des hauteurs
+  du terrain porte maintenant aussi la couleur du sol à l'heure en cours ; `driftSand` (rock_desert.glsl) reprend les règles de
+  `hfrag.frag`. Écart mesuré à l'image (zone F, 14 h) : moins de 8 % de clarté, teinte à 3 % près.
+- **Sable délavé en plein soleil** (zone G) : `duneKnee` arrondit la clarté peinte au-dessus de 0,40, les rides restent visibles.
+- Contrôlé : zones C, D, E, F, G, H à 14 h, C à 22 h ; 0 erreur de shader ; 7,3 ms (C) et 9,7 ms (D) de carte graphique par image.
+- À reprendre : cactus de la zone G (citron, feuilles plates), troncs de palmiers trop lisses, plaques de béton des ruines de H.
