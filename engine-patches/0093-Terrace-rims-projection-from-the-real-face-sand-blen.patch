@@ -1,0 +1,67 @@
+From 2a6315400e64d0104833bb752b441d195efa4a40 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 07:11:15 +0100
+Subject: [PATCH] Terrace rims: projection from the real face, sand-blended
+ edge (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../opengl_renderer/shaders/stone_city.glsl   | 24 ++++++++++++-------
+ 1 file changed, 15 insertions(+), 9 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index a7222703..5a694edf 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -40,7 +40,7 @@ vec3 stonePlane(vec2 p, float px, float low, out vec2 slope) {
+   if (w > 0.) rock = rmTile(p, 3.6 * size, 4.);
+   vec3 body = vec3(0.), run_ = vec3(1.);
+   float run = gNoise(vec2(p.x * 1.6, p.y * .13) + 19.) * .6 + gNoise(vec2(p.x * 4.7, p.y * .3) + 3.) * .4;
+-  if (w > 0. && w < 1.) { float t = w * 1.5 - .25 + (rock.height - lime.height) * .55; w = smoothstep(-.03, .03 + px, t - .5); }        // l'enduit s'arrete au bord des pierres
++  if (w > 0. && w < 1.) { float t = w * 1.6 - .30 + (rock.height - lime.height) * .34; w = smoothstep(-.03, .03 + px, t - .5); }        // l'enduit s'arrete au bord des pierres
+   vec3 lc = vec3(0.), rc = vec3(0.);
+   if (w < 1.) { lc = stone_tint * lime.color * (1. + .12 * broad) * mix(vec3(1.), vec3(.80, .74, .66), smoothstep(.10, .60, run) * .50) * mix(.62, 1.07, smoothstep(.2, .95, lime.hole)); }
+   if (w > 0.) { rc = (gk == 12 ? stone_tint * vec3(.700, .585, .440) : vec3(.690, .575, .430)) * rock.color * (1. + .10 * broad) * mix(.38, 1.14, smoothstep(.2, .95, rock.hole));
+@@ -55,14 +55,20 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   vec3 n0 = dot(N, shadow_eye - P) < 0. ? -N : N;
+   float low = 0.; st_xz = P.xz;
+   if (gk == 11) low = smoothstep(.32, .72, fract(v));
+-  if (gk == 14) low = max(1. - smoothstep(.02, .14, fract(v)), smoothstep(.86, .98, fract(v)));
++  if (gk == 14 && v < 90.) low = max(1. - smoothstep(.02, .14, fract(v)), smoothstep(.86, .98, fract(v)));
+   vec3 a = abs(n0); vec3 c; vec2 s; vec3 g, ex = dFdx(eye_rel), ey = dFdy(eye_rel);
+-  if (a.y > .72 || gk == 13 && a.y > .64) { rm_dx = ex.xz; rm_dy = ey.xz; c = stonePlane(P.xz, px, 0., s); g = vec3(s.x, 0., s.y); }
+-  else {
++  // roche ajoutee (rochers/terrasses.py : v = 100 au bord ensable, 100,5 sur la roche)
++  bool pose = gk == 14 && v > 90.; float bord = pose ? 1. - smoothstep(.06, .34, v - 100. + gNoise(P.xz * 2.3) * .10 + gNoise(P.xz * 6.1) * .05) : 0.;
++  // la normale lissee des bords arrondis penche plus que la face : projection choisie selon la vraie face, sinon la matiere s'etire
++  if (pose) { vec3 f = cross(ex, ey); f /= max(length(f), 1e-12); a = abs(normalize(n0 + (dot(f, n0) < 0. ? -f : f) * 2.)); }
++  float haut = gk == 14 ? smoothstep(.60, .78, a.y) : step(gk == 13 ? .64 : .72, a.y);
++  c = vec3(0.); g = vec3(0.);
++  if (haut > 0.) { rm_dx = ex.xz; rm_dy = ey.xz; c = haut * stonePlane(P.xz, px, 0., s); g = haut * vec3(s.x, 0., s.y); }
++  if (haut < 1.) {
+     // deux projections (face a x, face a z), melangees seulement dans l'angle
+-    float w = smoothstep(.40, .60, a.x * a.x / (a.x * a.x + a.z * a.z)); c = vec3(0.); g = vec3(0.);
+-    if (w > 0.) { rm_dx = ex.zy; rm_dy = ey.zy; c += w * stonePlane(P.zy, px, low, s); g += w * vec3(0., s.y, s.x); }
+-    if (w < 1.) { rm_dx = ex.xy; rm_dy = ey.xy; c += (1. - w) * stonePlane(P.xy + vec2(37., 0.), px, low, s); g += (1. - w) * vec3(s.x, s.y, 0.); }
++    float w = smoothstep(.40, .60, a.x * a.x / (a.x * a.x + a.z * a.z)), k = 1. - haut;
++    if (w > 0.) { rm_dx = ex.zy; rm_dy = ey.zy; c += k * w * stonePlane(P.zy, px, low, s); g += k * w * vec3(0., s.y, s.x); }
++    if (w < 1.) { rm_dx = ex.xy; rm_dy = ey.xy; c += k * (1. - w) * stonePlane(P.xy + vec2(37., 0.), px, low, s); g += k * (1. - w) * vec3(s.x, s.y, 0.); }
+   }
+   vec3 n = normalize(n0 - (g - n0 * dot(g, n0)));
+   vec3 L = normalize(weather_sun_dir); vec2 hd = normalize(L.xz + 1e-4);
+@@ -74,10 +80,10 @@ vec3 cityStone(vec3 light, vec3 P, vec3 N, float v) {
+   vec3 gl = groundLight(light);
+   vec3 lit = c * clamp(d1 / d0, .40, 1.7) * mix(light, gl, .88);
+   if (gk == 0) return lit;
+-  float cov = max(sandCover(P, n0, px), desertDrift(P, n0, px));
++  float cov = max(max(sandCover(P, n0, px), desertDrift(P, n0, px)), bord);
+   if (cov > 0.) {
+     // dessus et flanc fondus l'un dans l'autre : un seuil net ferait des pointilles la ou la pente hesite
+-    vec2 ss; float calm, top = smoothstep(.62, .86, n0.y); vec3 up = normalize(n0 + vec3(0., 1.2, 0.)), sand = vec3(0.);
++    vec2 ss; float calm, top = max(smoothstep(.62, .86, n0.y), bord); vec3 up = normalize(n0 + vec3(0., 1.2, 0.)), sand = vec3(0.);
+     if (top > 0.) { vec3 sc = sandAlbedo(P.xz, px, .4, ss, calm); sand += top * sandLit(sc, ss, up, gl); }
+     if (top < 1.) {
+       bool ax = abs(n0.x) > abs(n0.z); sand_steep = 1.;     // axe fixe : une direction par pixel ferait gresiller (P vaut des centaines de m)
+-- 
+2.54.0.windows.1
+

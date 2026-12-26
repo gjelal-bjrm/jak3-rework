@@ -128,7 +128,13 @@ for gros, fs in [(g, c) for g in (0, 1) for c in composantes([f for f in B if (f
     V, T, par, _r = decoupe(V, T, par, np.ones(len(T), bool), lambda p: np.full(len(p), 1.05 if gros else .60)); E, FE, n = aretes(T); N = normales(V, T)
     for _ in range(3): N = unit(N + moyenne(N, E, len(V)))
     H = unit(N * [1, 0, 1] + 1e-6); saillie = (.07 + np.clip(.20 + fbm(V * .5 + 5) * .34 + bruit(V * 1.7) * .09 + (fbm(V * .21 + 8) * .75 + .25) * gros, 0, 1.5))[:, None]; V1 = V + H * saillie + [0, 1, 0] * (bruit(V * 1.1 + 7) * .05)[:, None]
-    C = moyenne(V, E, len(V)); face = collections.defaultdict(list)
+    # marche basse (moins d'un metre) : relief plus discret, crete plus ensablee
+    yh, yb = V[:, 1].copy(), V[:, 1].copy()
+    for _ in range(3): np.maximum.at(yh, E[:, 0], yh[E[:, 1]]); np.maximum.at(yh, E[:, 1], yh[E[:, 0]]); np.minimum.at(yb, E[:, 0], yb[E[:, 1]]); np.minimum.at(yb, E[:, 1], yb[E[:, 0]])
+    ha = np.repeat(marche(.45, 1.05, (yh - yb) * (1 - .8 * N[:, 1] ** 2))[:, None], 3, 1)
+    for _ in range(3): ha = (ha + moyenne(ha, E, len(V))) / 2
+    ha = ha[:, :1]; saillie = saillie * (.4 + .6 * ha); V1 = V + H * saillie + [0, 1, 0] * (bruit(V * 1.1 + 7) * .05)[:, None]
+    face = collections.defaultdict(list)
     for t in T:
         for x in t: face[x].append(V[t].mean(0))
     haut = {x: np.mean(q, 0)[1] < V[x][1] for x, q in face.items()}; lar = .45 + .45 * (bruit(V * .6 + 31) * .7 + bruit(V * 1.7 + 2) * .3 + .4)
@@ -140,11 +146,12 @@ for gros, fs in [(g, c) for g in (0, 1) for c in composantes([f for f in B if (f
         a, b, pq = own[a, b]
         for r0, r1 in (((0, 1), (1, 2)) if haut[a] and haut[b] else ((0, 3),)): tri += [(b + r0 * m, a + r0 * m, a + r1 * m), (b + r0 * m, a + r1 * m, b + r1 * m)]; tp += [pq, pq]
     T2 = np.array(tri); N2 = normales(X, T2); E2 = aretes(T2)[0]; N2 = unit(N2 + .5 * moyenne(N2, E2, len(X)))
+    vt = np.concatenate([np.full(m, 100.5), 100 + .10 + .22 * ha[:, 0], np.full(m, 100.), np.full(m, 100.5)]).round(3)      # sable au bord (stone_city.glsl)
     for t, p in zip(T2, tp):
         O = P[p]; vs = []
         for x in t:
             w = 1 / (np.linalg.norm(O - V[x % m], axis=1) + .3) ** 2; w = (w / w.sum()).round(3); w[0] = round(1 - w[1] - w[2], 3)
-            vs.append({'p': [round(float(v), 4) for v in X[x]], 'uv': [.5, .5], 'normal': [round(float(v), 3) for v in N2[x]], 'color_indices': [v['color'] for v in fs[p]['vertices']], 'color_weights': [float(v) for v in w]})
+            vs.append({'p': [round(float(v), 4) for v in X[x]], 'uv': [.5, float(vt[x])], 'normal': [round(float(v), 3) for v in N2[x]], 'color_indices': [v['color'] for v in fs[p]['vertices']], 'color_weights': [float(v) for v in w]})
         f = fs[p]; add.append({'tree_type': 'tfrag', 'geom': 0, 'tree': f['tree'], 'draw': f['draw'], 'group': f['group'], 'vertices': vs}); nb += 1
 print('marches de terrain', nb)
 # Rochers de transition du rivage, et dalles et pierres du chemin (petites boites, « shrub » sans relief lisse : refaites dans le decor « tie »)

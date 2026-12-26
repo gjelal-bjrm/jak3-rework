@@ -798,6 +798,7 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Dalles du chemin** : pierres bombées et usées au lieu de carrés tranchants. (Les petites pierres du sol étaient déjà bonnes : laissées.)
 - **Murs** (`stone_city.glsl`) : l'écaillage était partout pareil, donc fatigant. Grandes zones d'enduit lisse, écaillage par plaques.
 - **Fruits du marché** : ils brillaient comme des néons la nuit ; éclairés selon l'heure.
-- **Outils** : `qa/viser.py oeil cible px py fichier.fr3` dit quelle matière se trouve sous un pixel (à quelques pixels près). `build.py` : une refonte de forme (`-terrasses-`) l'emporte sur la retouche `uv-patch` des mêmes faces.
+- **Outils** : `outil_viser.py oeil cible px py fichier.fr3` dit quelle matière se trouve sous un pixel (à quelques pixels près). `build.py` : une refonte de forme (`-terrasses-`) l'emporte sur la retouche `uv-patch` des mêmes faces.
 - **Regardé** : marché 11 h et 21 h, côte 11 h, ville 14 h. Coût : 10 ms par image. **Pas encore testé à la manette** : la marche sur les bords arrondis.
-- Correctif moteur : 0092.
+- **Marches basses vues de près** : la matière s'étirait sur le bord arrondi (projection choisie d'après la normale lissée) et le bord se voyait ; la vraie face décide maintenant, et la roche s'ensable au bord. Revu au marché à 11 h (9,5 ms).
+- Correctifs moteur : 0092, 0093.
