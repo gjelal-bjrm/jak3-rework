@@ -1,0 +1,124 @@
+From a92be12284f0d76f889e3cc15ef76bfaa0003959 Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 07:40:06 +0100
+Subject: [PATCH] Spargus ramparts: riveted plates, bicubic reads of the native
+ drawing (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../background/PalaceMaterials.h              | 16 +++++-----
+ .../opengl_renderer/shaders/stone_city.glsl   | 30 ++++++++++++++-----
+ 2 files changed, 31 insertions(+), 15 deletions(-)
+
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 1206d916..0908eaaa 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -233,11 +233,13 @@ class PalaceMaterials {
+       }
+       if ((sand & 15) == 15 || (sand & 15) == 9) {
+         // metal : 0 peint uni, 1 panneau dessine (rivets, cadres gardes), 2 tole cannelee ou tube ; bois : 0 fil en v, 1 fil en u
+-        const int k = (sand >> 4) % 3; const bool wood = (sand & 15) == 9;
++        // 3 : rempart de la ville, grandes toles rivetees
++        const int k = (sand >> 4) % 3; const bool wood = (sand & 15) == 9, rampart = !wood && (sand >> 4) == 3;
++        glUniform1f(glGetUniformLocation(program, "stone_size"), rampart ? 2.4f : 1.f);
+         static const float keep[3] = {.12f, .72f, .50f}, rust[3] = {.38f, .30f, .45f};
+-        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && ((sand >> 4) & 1) ? 1.f : 0.f, k == 1 ? 1.f : 0.f,
++        glUniform3f(glGetUniformLocation(program, "stone_tint"), wood && ((sand >> 4) & 1) ? 1.f : 0.f, k == 1 || rampart ? 1.f : 0.f,
+                     wood && sand >= 9 + 32 ? .72f : 0.f);   // bois +32 : bardage ou plancher en planches (largeur en m)
+-        glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? (sand >= 9 + 32 ? 0.f : .25f) : keep[k]);
++        glUniform1f(glGetUniformLocation(program, "stone_peel"), wood ? (sand >= 9 + 32 ? 0.f : .25f) : rampart ? .66f : keep[k]);
+         glUniform1f(glGetUniformLocation(program, "metal_rust"), rust[k]);
+       }
+       SandTrail::bind(program);
+@@ -341,7 +343,7 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         {"wascity-ditch-wall-top-to-beach", 14}, {"wascity-wallspike-01", 10}, {"wascity-wall-weathered", 10 + 16},
+         {"wascity-steps", 13}, {"wascity-beach-01", 1}, {"wascity-beach-wet-01", 3}, {"wascity-beach-wet-02", 3}, {"wascity-rock-small", 14}, {"wascity-ocean-shore-rocks", 14 + 32}, {"wascity-ground2ocean-shore-rocks", 14 + 32}, {"wascitya-stone-top-door", 10 + 16}, {"wascitya-stone-bottom-door", 11 + 16},
+         {"wascitya-airlock-door", 15 + 16}, {"wascitya-airlock-metal-bits", 15 + 16}, {"wascity-steel-bar-HI", 15 + 16},
+-        {"des-wascity-cement-road", 13}, {"des-wascity-outerwall-metal-b", 15 + 32}, {"des-wascity-outerwall-metal-d", 15 + 16},
++        {"des-wascity-cement-road", 13}, {"des-wascity-outerwall-metal-b", 15 + 48}, {"des-wascity-outerwall-metal-d", 15 + 48},
+         {"des-corral-metal-01", 15 + 16}, {"des-corral-plate-02", 15 + 16},
+         {"des-beach-01", 4},
+         {"des-rock-01", 5}, {"des-mount-01", 5}, {"des-mount-02", 5}, {"des-mount-bottom-01", 5}, {"des-cliff-trans-01", 5},   // roche du desert
+@@ -365,14 +367,14 @@ GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le des
+         {"wstd-interior-rock01", 256 + 7 + 48},
+         {"des-shrub-pebbles", 8}, {"des-rock-shrub-01", 8},      // cailloux du desert (shrub.frag)
+         {"wascity-steps-red", 15 + 16}, {"wascity-wallspike-2-ground-01", 15 + 16}, {"wascity-chimney-hires", 15 + 32},
+-        {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 16}, {"wascitya-airlock-metal", 15 + 16},
++        {"wascity-palace-elevator-shaft", 15 + 32}, {"wascity-base", 15 + 48}, {"wascitya-airlock-metal", 15 + 16},
+         {"wascitya-airlock-groove", 15 + 16}, {"wascity-satellite-piece-01", 15 + 32},
+         {"wascity-metal-pole", 9}, {"wascity-wood-plain", 9 + 16},
+         {"wascity-metal-piece-01", 15}, {"wascity-metal-piece-02", 15}, {"wascity-metal-piece-03", 15}, {"wascity-metal-dirty", 15},
+         {"wascity-steel-bar", 15 + 16}, {"wascity-metal-spike-01", 15}, {"wascitya-redish-metal", 15 + 32}, {"wascity-greenmetal-tube", 15 + 32},
+         {"wascity-metal-segments", 15 + 32}, {"wascity-roof-1", 15 + 32}, {"wascity-metal-wall-base-plate", 15 + 16},
+-        {"wascity-outerwall-metal", 15 + 16}, {"wascity-outerwall-metal-b", 15 + 32}, {"wascity-outerwall-metal-c", 15 + 32},
+-        {"wascity-outerwall-metal-d", 15 + 16}, {"wascity-wall-canister", 15 + 16}, {"wascity-metal-door-01", 15 + 32},
++        {"wascity-outerwall-metal", 15 + 48}, {"wascity-outerwall-metal-b", 15 + 48}, {"wascity-outerwall-metal-c", 15 + 48},
++        {"wascity-outerwall-metal-d", 15 + 48}, {"wascity-wall-canister", 15 + 16}, {"wascity-metal-door-01", 15 + 32},
+         {"wascity-metal-indent", 15 + 16}, {"wascity-metal-ladder-rung", 15 + 16}, {"wascity-torch-tank", 15 + 16}};
+     const auto it = kinds.find(n);
+     if (it != kinds.end()) return it->second;
+diff --git a/game/graphics/opengl_renderer/shaders/stone_city.glsl b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+index 5a694edf..2b9a5e4f 100644
+--- a/game/graphics/opengl_renderer/shaders/stone_city.glsl
++++ b/game/graphics/opengl_renderer/shaders/stone_city.glsl
+@@ -105,13 +105,14 @@ vec3 ledgeRock(vec3 gl, vec3 P, vec3 up) {      // roche qui affleure au bord d'
+ uniform float metal_rust;
+ // toles : joints tous les 2,4 m (decales d'une rangee a l'autre) et rivets de part et d'autre. x : relief (m), y : ombre du joint
+ vec2 metalPlates(vec2 p, float px) {
+-  if (stone_tint.y < .5 || px > .05) return vec2(0.);
+-  float row = floor(p.y / 1.5); vec2 g = vec2(p.x + 1.2 * mod(row, 2.), p.y), c = vec2(2.4, 1.5), q = (fract(g / c)) * c;
+-  vec2 e = min(q, c - q); float d = min(e.x, e.y), k = 1. - smoothstep(.015, .05, px);
+-  float groove = 1. - smoothstep(.005, .014 + px, d);
+-  vec2 r = e.x < e.y ? vec2(e.x - .07, (fract(q.y / .30) - .5) * .30) : vec2((fract(q.x / .30) - .5) * .30, e.y - .07);
+-  float rv = 1. - smoothstep(.010, .022 + px * .5, length(r));
+-  return vec2(rv * .009 - groove * .006, groove) * k;
++  float S = max(stone_size, 1.);                    // rempart : toles de 5,8 x 3,6 m, joints et rivets a la meme echelle
++  if (stone_tint.y < .5 || px > .05 * S) return vec2(0.);
++  float row = floor(p.y / (1.5 * S)); vec2 g = vec2(p.x + 1.2 * S * mod(row, 2.), p.y), c = vec2(2.4, 1.5) * S, q = (fract(g / c)) * c;
++  vec2 e = min(q, c - q); float d = min(e.x, e.y), k = 1. - smoothstep(.015 * S, .05 * S, px), step_ = .30 * mix(1., S, .5), in_ = .07 * S;
++  float groove = 1. - smoothstep(.005 * S, .014 * S + px, d);
++  vec2 r = e.x < e.y ? vec2(e.x - in_, (fract(q.y / step_) - .5) * step_) : vec2((fract(q.x / step_) - .5) * step_, e.y - in_);
++  float R = .022 * mix(1., S, .8), rv = 1. - smoothstep(R * .45, R + px * .5, length(r));
++  return vec2(rv * .009 * S - groove * .006 * S + (S > 1.5 ? (gHash(floor(g / c) + 3.) - .5) * .02 : 0.), groove) * k;
+ }
+ float metalDent(vec2 p, float px) { return metalPlates(p, px).x + gNoise(p * 1.3 + 21.) * .010; }
+ vec3 metalPlane(vec2 p, float px, vec3 paint, out vec2 slope, out float rust) {
+@@ -125,6 +126,11 @@ vec3 metalPlane(vec2 p, float px, vec3 paint, out vec2 slope, out float rust) {
+   float run = smoothstep(.15, .75, gNoise(vec2(p.x * 3.1, p.y * .35) + 7.) * .6 + gNoise(vec2(p.x * 9., p.y * .7) + 2.) * .4);   // coulures
+   c = mix(c, vec3(.42, .24, .14) * tone, run * .30 * (.4 + metal_rust));
+   c = mix(c, vec3(.36, .22, .14), metalPlates(p, px).y * .55);
++  if (stone_size > 1.5) {                          // rempart : chaque tole a sa teinte, la rouille coule sous les joints
++    float row = floor(p.y / (1.5 * stone_size)); vec2 g = vec2(p.x + 1.2 * stone_size * mod(row, 2.), p.y) / (vec2(2.4, 1.5) * stone_size); float id = gHash(floor(g) + 11.);
++    c *= .84 + .32 * id; float under = smoothstep(.55, 1., fract(g.y)) * smoothstep(-.1, .5, gNoise(vec2(p.x * 2.7, p.y * .10) + id * 40.));
++    c = mix(c, vec3(.40, .235, .135) * tone, under * .55);
++  }
+   vec3 ox = mix(vec3(.30, .150, .090), vec3(.55, .30, .155), smoothstep(.55, 1.5, tone + broad * .3)) * mix(.75, 1.15, m.height);
+   return mix(c, ox, rust * .92) * mix(.60, 1.06, smoothstep(.45, .85, m.hole));
+ }
+@@ -162,13 +168,21 @@ vec3 cityWood(vec3 paint, vec2 p, float px, out vec2 slope) {
+   }
+   return c * mix(1., .48, crack);
+ }
++// lecture bicubique (B-spline, 4 lectures) : une petite image agrandie donne des courbes, pas une trame de tissu
++vec3 cubicLod(vec2 uv, float lod) {
++  float l = floor(lod + .5); vec2 size = vec2(max(textureSize(tex_T0, int(l)), ivec2(1))), t = uv * size - .5, f = fract(t); t -= f;
++  vec2 f2 = f * f, f3 = f2 * f, w0 = (1. - f) * (1. - f) * (1. - f) / 6., w1 = (4. - 6. * f2 + 3. * f3) / 6., w3 = f3 / 6., w2 = 1. - w0 - w1 - w3;
++  vec2 g0 = w0 + w1, g1 = w2 + w3, a = (t - .5 + w1 / g0) / size, b = (t + 1.5 + w3 / g1) / size;
++  return (textureLod(tex_T0, a, l).rgb * g0.x + textureLod(tex_T0, vec2(b.x, a.y), l).rgb * g1.x) * g0.y
++       + (textureLod(tex_T0, vec2(a.x, b.y), l).rgb * g0.x + textureLod(tex_T0, b, l).rgb * g1.x) * g1.y;
++}
+ vec3 cityMetal(vec3 light, vec3 P, vec3 N, vec2 uv, vec3 T0) {
+   float px = max(length(dFdx(eye_rel)), length(dFdy(eye_rel)));
+   vec3 V = normalize(shadow_eye - P), n0 = dot(N, V) < 0. ? -N : N, a = abs(n0), c, g; vec2 s; float rust = 0., shine = 0.;
+   // de l'image d'origine : seulement le dessin (panneaux, rivets). Son agrandissement a cree des taches « camouflage » :
+   // on la lit a sa finesse de 2004 (64 a 128 pixels), lissee ; le grain vient de metalPlane
+   float soft = max(log2(float(max(textureSize(tex_T0, 0).x, 1)) / 96.), 0.);
+-  vec3 low = textureLod(tex_T0, uv, max(textureQueryLod(tex_T0, uv).x, soft)).rgb;
++  float ql = textureQueryLod(tex_T0, uv).x; vec3 low = ql > soft + 1. ? textureLod(tex_T0, uv, ql).rgb : cubicLod(uv, soft);
+   vec3 paint = mix(textureLod(tex_T0, uv, 7.).rgb, low, stone_peel);
+   // peinture de metal : jamais jaune vif ni plus claire que le sable
+   { float y = dot(paint, vec3(.2126, .7152, .0722)), t = y > .30 ? .30 + .16 * (1. - exp(-(y - .30) / .16)) : y;
+-- 
+2.54.0.windows.1
+

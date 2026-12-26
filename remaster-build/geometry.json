@@ -119,7 +119,8 @@
  "wasdoors": {
   "base": "remaster-build/bases/wasdoors.fr3",
   "patches": [
-   "desert-remaster/plants/wasdoors-grass-patch.json"
+   "desert-remaster/plants/wasdoors-grass-patch.json",
+   "rochers/geo/wasdoors-terrasses-patch.json"
   ]
  },
  "ctysluma": {

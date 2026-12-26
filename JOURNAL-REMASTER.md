@@ -811,3 +811,11 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
   (`merc2.vert`, `merc2.frag`). Modèles et textures inchangés.
 - **Regardé** : ville 8 h, 14 h, 18 h, 21 h ; marché 11 h et désert 15 h (ombres seules). Grands cactus revus à 4 m : bons, laissés tels quels.
 - Correctif moteur : 0094.
+
+## 54. Porte du désert (26/12/2026)
+
+- **Dalles et rochers** de `wasdoors` : même refonte que la ville (`rochers/terrasses.py wasdoors`).
+- **Remparts de métal** : l'image d'origine agrandie faisait une trame de tissu. Lecture bicubique (`cubicLod`), grandes tôles rivetées de 5,8 x 3,6 m,
+  teinte propre à chaque tôle, rouille qui coule sous les joints ; motif en croix gardé (`cityMetal`, réglage 15 + 48).
+- **Regardé** : porte à 14 h et 21 h, vue du désert à 14 h. Nouveaux feux du désert vus de jour : bons.
+- Correctif moteur : 0095.

@@ -1,8 +1,9 @@
 """Terrasses rocheuses de Spargus : boites a aretes vives -> roche en strates, bord arrondi et use, sable qui s'arrete irregulierement.
-  <python de Blender> rochers/terrasses.py wascityb|wascitya     -> rochers/geo/<niveau>-terrasses-patch.json (geometrie du jeu : jamais sur GitHub)
+  <python de Blender> rochers/terrasses.py wascityb|wascitya|wasdoors     -> rochers/geo/<niveau>-terrasses-patch.json (geometrie du jeu : jamais sur GitHub)
 Le dessus ne bouge presque pas : les collisions du jeu restent justes."""
 import sys; sys.path.insert(0, 'palais'); from commun import *
 niv = sys.argv[1]; SRC = R / f'city-remaster/cliffs/{niv}-before-cliffs.fr3'
+if not SRC.exists(): SRC = R / f'remaster-build/bases/{niv}.fr3'      # porte du desert
 ROC, SABLE = ['wascity-ditch-wall-top-to-ground', 'wascity-ground2ocean-shore-rocks'], ['wascity-ground-01', 'wascity-ground-2-ditch-03', 'wascity-ground-2-ditch-04', 'wascity-ground-2-ditch-05']
 F = [f for f in exporte(ROC + SABLE, types=('tie',), pal=False, src=SRC) if f['geom'] == 0]
 I = collections.defaultdict(list)
