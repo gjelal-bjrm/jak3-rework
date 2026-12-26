@@ -178,3 +178,8 @@ plants-v4/out/
 plants-v4/textures.json
 plants-v4/geo/
 plants-v4/*.rgba
+
+fontaines/geo/
+fontaines/*.rgba
+jardins/geo/
+jardins/*.rgba

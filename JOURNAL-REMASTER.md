@@ -708,3 +708,25 @@ Même méthode que pour la ville : vraies matières recréées, jugées en taill
 - **Regardé** : égouts sewc (bon), petites cascades du palais (vue avant les derniers réglages). **À reprendre** : fontaines de Haven encore trop
   blanches et bassin trop laiteux ; triangles visibles en haut des chutes (sewm). **Jamais regardé** : forêt, ruines, temple, goo de mhcity, nuit.
 - Correctif moteur : 0083. Les doublures de roche (`*-rocks-doublure.json`) restent locales (géométrie du jeu) : `remodel_rocks.py … -- config.json doublure` les refait.
+
+## 45. Nouveau critère : « un jeu d'aujourd'hui » (26/12/2026)
+
+- Retour de l'utilisateur : fontaines et cascades validées à tort. **On ne valide plus « mieux que l'original », mais « digne d'un jeu récent »** (repère : Genshin Impact).
+- **Revue générale à faire** après les fontaines et les cascades, région par région et dans l'ordre de l'histoire : sols, pierres, murs, plantes, eaux. Tout ce qui échoue est refait.
+- Échecs déjà vus à Haven : fleurs jaunes en cônes, pelouse peinte à plat, buissons en boules, grain brouillé des murs.
+- Le critère vaut pour **tout le jeu**, même ce qui n'est pas cité : arbres, cactus, buissons, balcons, immeubles, mobilier, petits objets (personnages exclus).
+
+## 46. Fontaines, jardins de Haven et toutes les cascades refaits (26/12/2026)
+
+- **Fontaines de Haven** (`CityFountains.h`, `city_fountain.*`, pierre : `fontaines/pierre.py`) : vraie nappe qui déborde, jet, écume, gouttes, brume ;
+  vasques en pierre remodelées. Vues de jour et de nuit (nouveaub, nouveauc). Copie de la cinématique (slumbset) pas encore regardée.
+- **Jardins de Haven** (`jardins/jardins.py`) : pelouse en vrais brins, fleurs avec pétales, massifs. Le vent passe en rafales et chaque brin est
+  ombré du pied à la pointe (`shrub.vert/.frag`), partout dans le jeu. **À regarder** : même herbe à Spargus et dans le désert ; Jak qui écarte l'herbe hors de Spargus.
+- **Cascades de tout le jeu** (`WorldFalls.h`, `world_run.*` = eau qui tombe, `world_fall.*` = pied) : les rubans plats d'origine sont cachés sur les pentes et
+  remplacés par des coulées calculées à partir de la géométrie du jeu (une fois par niveau), déchirées sur les bords, avec relief. Au pied : écume, gouttes, brume.
+  Les anciennes particules blanches y sont cachées, sauf à moins de 5 m de Jak (ses propres éclaboussures) ; l'arc-en-ciel natif est caché la nuit.
+  Le journal du jeu donne les coordonnées des plus hautes chutes (« pied (x, y, z) chute … »), pratique pour placer une vue.
+- **Regardé** : cascade du désert (jour, nuit), forêt (jour), égouts sewc et sewj, palais, templea (en partie). **Pas regardé** : foretb, les autres égouts, vue du hangar, forêt la nuit.
+- **Bug du moteur corrigé** : `interp_time_of_day` oubliait les 3 dernières couleurs de chaque palette ; des objets ajoutés sortaient noirs.
+- Vu au passage, pour la revue générale : bords de roche en dents de scie près de la cascade du désert.
+- Correctif moteur : 0084.

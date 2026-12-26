@@ -24,7 +24,8 @@ ORIGINAL = ROOT.parents[1] / 'active/jak3/data/out/jak3/fr3'
 BRIDGE = ROOT / 'engine-build/bin/Release/palace_mesh_bridge.exe'
 DATA = ROOT / 'data/out/jak3/fr3'
 
-TEXTURE_SETS = [ROOT / 'plants-v4/textures.json',                           # feuillages hors du desert (feuille par feuille)
+TEXTURE_SETS = [ROOT / 'jardins/textures.json',                            # pelouses de Haven
+                ROOT / 'plants-v4/textures.json',                           # feuillages hors du desert (feuille par feuille)
                 ROOT / 'city-remaster/environment/plants-v3/textures.json',   # plantes refaites
                 ROOT / 'arena-remaster/textures/textures-genshin.json',   # arene (76, style Genshin choisi)
                 ROOT / 'textures-remaster/textures.json']                   # tout le decor (kit Codex)

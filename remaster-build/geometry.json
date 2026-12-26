@@ -149,19 +149,25 @@
  "ctyslumb": {
   "base": "remaster-build/bases/ctyslumb.fr3",
   "patches": [
-   "plants-v4/geo/ctyslumb-herbe-quartier-patch.json"
+   "fontaines/geo/ctyslumb-fontaine-patch.json",
+   "plants-v4/geo/ctyslumb-herbe-quartier-patch.json",
+   "jardins/geo/ctyslumb-jardin-patch.json"
   ]
  },
  "ctyslumc": {
   "base": "remaster-build/bases/ctyslumc.fr3",
   "patches": [
-   "plants-v4/geo/ctyslumc-herbe-quartier-patch.json"
+   "fontaines/geo/ctyslumc-fontaine-patch.json",
+   "plants-v4/geo/ctyslumc-herbe-quartier-patch.json",
+   "jardins/geo/ctyslumc-jardin-patch.json"
   ]
  },
  "slumbset": {
   "base": "remaster-build/bases/slumbset.fr3",
   "patches": [
-   "plants-v4/geo/slumbset-herbe-quartier-patch.json"
+   "fontaines/geo/slumbset-fontaine-patch.json",
+   "plants-v4/geo/slumbset-herbe-quartier-patch.json",
+   "jardins/geo/slumbset-jardin-patch.json"
   ]
  },
  "minec": {

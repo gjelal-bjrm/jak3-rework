@@ -1,0 +1,1192 @@
+From 03c1cc1533b2a91d8b3dbeb5714697bbc023309a Mon Sep 17 00:00:00 2001
+From: gjelalb96 <54110206+gjelalb96@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 02:08:01 +0100
+Subject: [PATCH] Fountains, waterfalls and wind-lit grass rebuilt; palette
+ tail fix (AI-assisted)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ game/graphics/opengl_renderer/CityFountains.h | 138 ++++++++++
+ game/graphics/opengl_renderer/GrassAnchors.h  |  13 +-
+ game/graphics/opengl_renderer/GrassContacts.h |   4 +-
+ game/graphics/opengl_renderer/HdrState.h      |   2 +-
+ .../opengl_renderer/OpenGLRenderer.cpp        |   2 +
+ .../graphics/opengl_renderer/OpenGLRenderer.h |   4 +
+ game/graphics/opengl_renderer/WorldFalls.h    | 248 ++++++++++++++++++
+ .../background/PalaceMaterials.h              |   6 +-
+ .../background/PalaceRockNormals.h            |  13 +-
+ .../opengl_renderer/background/TFragment.cpp  |   2 +-
+ .../opengl_renderer/background/Tie3.cpp       |   3 +-
+ .../background/background_common.cpp          |   2 +-
+ .../background/background_common.h            |   5 +-
+ .../shaders/city_fountain.frag                |  42 +++
+ .../shaders/city_fountain.vert                |  29 ++
+ .../opengl_renderer/shaders/foam_cells.glsl   |  10 +
+ .../opengl_renderer/shaders/shrub.frag        |  13 +
+ .../opengl_renderer/shaders/shrub.vert        |  19 +-
+ .../opengl_renderer/shaders/tfrag3.frag       |   6 +-
+ .../opengl_renderer/shaders/water_fall.glsl   |  29 ++
+ .../opengl_renderer/shaders/water_world.glsl  |  43 ++-
+ .../opengl_renderer/shaders/world_fall.frag   |  28 ++
+ .../opengl_renderer/shaders/world_fall.vert   |  24 ++
+ .../opengl_renderer/shaders/world_run.frag    |  36 +++
+ .../opengl_renderer/shaders/world_run.vert    |  12 +
+ .../opengl_renderer/sprite/Sprite3.cpp        |  24 ++
+ game/kernel/jak3/kmachine.cpp                 |   1 +
+ tools/palace_mesh_bridge.cpp                  |   7 +-
+ 28 files changed, 729 insertions(+), 36 deletions(-)
+ create mode 100644 game/graphics/opengl_renderer/CityFountains.h
+ create mode 100644 game/graphics/opengl_renderer/WorldFalls.h
+ create mode 100644 game/graphics/opengl_renderer/shaders/city_fountain.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/city_fountain.vert
+ create mode 100644 game/graphics/opengl_renderer/shaders/foam_cells.glsl
+ create mode 100644 game/graphics/opengl_renderer/shaders/water_fall.glsl
+ create mode 100644 game/graphics/opengl_renderer/shaders/world_fall.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/world_fall.vert
+ create mode 100644 game/graphics/opengl_renderer/shaders/world_run.frag
+ create mode 100644 game/graphics/opengl_renderer/shaders/world_run.vert
+
+diff --git a/game/graphics/opengl_renderer/CityFountains.h b/game/graphics/opengl_renderer/CityFountains.h
+new file mode 100644
+index 00000000..a0cd5089
+--- /dev/null
++++ b/game/graphics/opengl_renderer/CityFountains.h
+@@ -0,0 +1,138 @@
++#pragma once
++#include <cmath>
++#include <vector>
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
++#include "game/graphics/opengl_renderer/background/LiquidSnapshot.h"
++#include "game/graphics/opengl_renderer/loader/Loader.h"
++
++// Eau des fontaines de Haven (la pierre est modelee par fontaines/pierre.py). De vrais volumes : nappe qui passe par-dessus la
++// vasque et tombe en arc, jet du sommet, ecume et anneaux dans le bassin, gouttes, brume. Remplace les cylindres du jeu.
++class CityFountains {
++ public:
++  ~CityFountains() {
++    if (m_vao) glDeleteVertexArrays(1, &m_vao);
++    if (m_buffer) glDeleteBuffers(1, &m_buffer);
++  }
++  // Les anciens voiles gris et gouttes colorees du jeu, dans l'emprise d'une fontaine : remplaces par cette eau.
++  static bool replaces(const std::string& texture, float x, float y, float z) {
++    static const float at[3][5] = {{620.937f, 4.5f, -246.729f, 4.6f, 11.6f}, {497.328f, 1.8f, -28.388f, 4.6f, 8.9f}, {558.4f, 4.f, -556.4f, 11.f, 19.5f}};
++    bool inside = false;
++    for (const auto& f : at) inside |= y > f[1] && y < f[4] && (x - f[0]) * (x - f[0]) + (z - f[2]) * (z - f[2]) < f[3] * f[3];
++    if (!inside) return false;
++    // rien d'autre n'est dessine la : gouttes grises et colorees, points blancs, bouffees beiges
++    for (const char* part : {"spritewave", "lakedrop", "water-", "splash", "droplet", "lasersmoke", "bigpuff", "laser-hit2", "tinyspeck", "dirtpuff"}) if (texture.find(part) != std::string::npos) return true;
++    return false;
++  }
++  void render(SharedRenderState* state) {
++    if (!state->has_pc_data || state->version != GameVersion::Jak3 || !state->loader) return;
++    struct Place { const char* level; int model; float x, y, z; };
++    static const Place places[] = {{"ctyslumb", 0, 620.937f, 4.547f, -246.729f}, {"slumbset", 0, 497.328f, 1.859f, -28.388f},
++                                   {"ctyslumc", 1, 558.4f, 4.10f, -556.4f}};
++    std::vector<const Place*> seen;
++    const auto eye = state->camera_pos / 4096.f;
++    for (const auto& p : places) {
++      const float dx = eye.x() - p.x, dz = eye.z() - p.z;
++      if (dx * dx + dz * dz > 220.f * 220.f) continue;
++      for (const auto* data : state->loader->get_in_use_levels())
++        if (data && data->level && data->level->level_name == p.level) { seen.push_back(&p); break; }
++    }
++    if (seen.empty()) return;
++    if (!m_shader) { m_shader = std::make_unique<Shader>("city_fountain", state->version); build(); }
++    if (!m_shader->okay()) return;
++    GLint program, vao, array, depth_func, active, blend[4], equation[2], cull; GLboolean depth_write, mask[4];
++    glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array);
++    glGetIntegerv(GL_DEPTH_FUNC, &depth_func); glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glGetIntegerv(GL_CULL_FACE_MODE, &cull);
++    glGetIntegerv(GL_BLEND_SRC_RGB, blend); glGetIntegerv(GL_BLEND_DST_RGB, blend + 1); glGetIntegerv(GL_BLEND_SRC_ALPHA, blend + 2); glGetIntegerv(GL_BLEND_DST_ALPHA, blend + 3);
++    glGetIntegerv(GL_BLEND_EQUATION_RGB, equation); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, equation + 1);
++    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write); glGetBooleanv(GL_COLOR_WRITEMASK, mask);
++    const GLenum flags[] = {GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}; GLboolean on[5];
++    for (int i = 0; i < 5; i++) { on[i] = glIsEnabled(flags[i]); glDisable(flags[i]); }
++    m_shader->activate(); const auto id = m_shader->id();
++    m_scene.bind(state, id);
++    weather_bind_world(id);
++    glUniform1i(glGetUniformLocation(id, "tex_T25"), 25); glUniform1i(glGetUniformLocation(id, "tex_T26"), 26);
++    glUniform1f(glGetUniformLocation(id, "fluid_time"), LiquidSnapshot::seconds());
++    glUniformMatrix4fv(glGetUniformLocation(id, "pc_camera"), 1, GL_FALSE, state->prototype_camera);
++    glUniform4fv(glGetUniformLocation(id, "cam_trans"), 1, state->camera_pos.data());
++    glBindVertexArray(m_vao);
++    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_GEQUAL); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD);
++    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    for (const auto* p : seen) {
++      const Model& m = m_models[p->model];
++      glUniform3f(glGetUniformLocation(id, "origin"), p->x, p->y, p->z);
++      glUniform4f(glGetUniformLocation(id, "basin"), m.pool, m.foot, m.radius, m.drop);
++      glUniform1f(glGetUniformLocation(id, "size"), m.size);
++      const GLint side = glGetUniformLocation(id, "inner");
++      glUniform1i(side, 1);
++      glDrawArrays(GL_TRIANGLES, m.foam, m.foam_count);                 // ecume du bassin
++      glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); glDrawArrays(GL_TRIANGLES, m.sheet, m.sheet_count);   // fond du rideau d'abord
++      glUniform1i(side, 0);
++      glCullFace(GL_BACK); glDrawArrays(GL_TRIANGLES, m.sheet, m.sheet_count);
++      glDisable(GL_CULL_FACE); glDrawArrays(GL_TRIANGLES, m.drops, m.drops_count);
++    }
++    glUseProgram(program); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, array); glDepthFunc(depth_func); glDepthMask(depth_write); glCullFace(cull); glActiveTexture(active);
++    glBlendFuncSeparate(blend[0], blend[1], blend[2], blend[3]); glBlendEquationSeparate(equation[0], equation[1]);
++    glColorMask(mask[0], mask[1], mask[2], mask[3]);
++    for (int i = 0; i < 5; i++) on[i] ? glEnable(flags[i]) : glDisable(flags[i]);
++  }
++
++ private:
++  // kind : 0 nappe, 1 ecume, 2 goutte, 3 brume. a : (metres en travers, secondes de chute, force du lobe, descente 0..1)
++  struct Vertex { float p[3], n[3], a[4], kind; };
++  struct Model { int sheet, sheet_count, foam, foam_count, drops, drops_count; float pool, foot, radius, drop, size; };
++  struct Step { float r, y, tau, fall; };
++
++  // suite un profil (rayon, hauteur) puis tombe en arc jusqu'a « pool » ; v0 : vitesse vers l'exterieur
++  static std::vector<Step> path(const std::vector<std::array<float, 2>>& lip, float v0, float up, float pool, float slow) {
++    std::vector<Step> out; float length = 0;
++    std::vector<float> at(lip.size(), 0.f);
++    for (size_t i = 1; i < lip.size(); i++) at[i] = length += std::hypot(lip[i][0] - lip[i - 1][0], lip[i][1] - lip[i - 1][1]);
++    for (size_t i = 0; i < lip.size(); i++) out.push_back({lip[i][0], lip[i][1], (at[i] - length) / slow, 0.f});
++    const auto last = lip.back(); const float g = 9.8f, time = (up + std::sqrt(up * up + 2 * g * (last[1] - pool))) / g;
++    for (int k = 1; k <= 22; k++) { const float t = time * k / 22; out.push_back({last[0] + v0 * t, last[1] + up * t - .5f * g * t * t, t, k / 22.f}); }
++    return out;
++  }
++  void sheet(std::vector<Vertex>& v, const std::vector<Step>& s, int lobes, float bulge) {
++    const int n = 144; const float two_pi = 6.2831853f;
++    auto point = [&](int i, int j) {
++      const auto& q = s[i]; const float th = two_pi * j / n, lobe = .5f + .5f * std::cos(th * lobes), r = q.r + bulge * (lobe - .4f) * q.fall;
++      const auto &a = s[std::max(i - 1, 0)], &b = s[std::min<int>(i + 1, int(s.size()) - 1)];
++      float dr = b.r - a.r, dy = b.y - a.y, l = std::max(std::hypot(dr, dy), 1e-5f);
++      return Vertex{{r * std::cos(th), q.y, r * std::sin(th)}, {-dy / l * std::cos(th), dr / l, -dy / l * std::sin(th)}, {th * s.back().r, q.tau, lobe, q.fall}, 0};
++    };
++    for (int i = 0; i + 1 < int(s.size()); i++)
++      for (int j = 0; j < n; j++) {
++        const Vertex a = point(i, j), b = point(i, j + 1), c = point(i + 1, j + 1), d = point(i + 1, j);
++        for (const auto& x : {a, b, c, a, c, d}) v.push_back(x);
++      }
++  }
++  void build() {
++    std::vector<Vertex> v;
++    auto model = [&](Model& m, const std::vector<std::pair<std::vector<Step>, std::array<float, 2>>>& sheets, int drops, int mist) {
++      m.sheet = int(v.size()); for (const auto& s : sheets) sheet(v, s.first, int(s.second[0]), s.second[1]); m.sheet_count = int(v.size()) - m.sheet;
++      m.foam = int(v.size());
++      const float inner = .3f * m.size; const int n = 96, rings = 6;
++      auto ring = [&](int i, int j) { const float r = inner + (m.radius - inner) * i / rings, th = 6.2831853f * j / n; return Vertex{{r * std::cos(th), m.pool + .035f, r * std::sin(th)}, {0, 1, 0}, {0, 0, 0, 0}, 1}; };
++      for (int i = 0; i < rings; i++) for (int j = 0; j < n; j++) for (const auto& x : {ring(i, j), ring(i, j + 1), ring(i + 1, j + 1), ring(i, j), ring(i + 1, j + 1), ring(i + 1, j)}) v.push_back(x);
++      m.foam_count = int(v.size()) - m.foam;
++      m.drops = int(v.size()); const float corner[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
++      for (int i = 0; i < drops + mist; i++) for (const auto& c : corner) v.push_back({{c[0], c[1], 0}, {0, 0, 0}, {float(i), 0, 0, 0}, i < mist ? 3.f : 2.f});
++      m.drops_count = int(v.size()) - m.drops;
++    };
++    Model b{}; b.pool = 1.20f; b.foot = 2.42f; b.radius = 3.60f; b.drop = 4.3f; b.size = 1.f;
++    model(b, {{path({{.03f, 6.10f}, {.10f, 6.38f}, {.20f, 6.50f}}, .62f, .55f, 5.49f, 1.2f), {6, .05f}},
++              {path({{.55f, 5.49f}, {1.0f, 5.50f}, {1.36f, 5.515f}, {1.54f, 5.50f}, {1.62f, 5.44f}}, .86f, 0.f, 1.20f, .85f), {8, .22f}}}, 260, 46);
++    Model c{}; c.pool = 1.60f; c.foot = 5.95f; c.radius = 9.85f; c.drop = 7.2f; c.size = 2.1f;
++    model(c, {{path({{.10f, 13.62f}, {.55f, 13.60f}, {.80f, 13.48f}, {1.25f, 12.95f}, {1.82f, 12.30f}, {2.30f, 11.45f}, {2.52f, 10.85f}, {2.66f, 10.0f}, {2.70f, 9.30f}}, .35f, 0.f, 8.92f, 3.f), {9, .06f}},
++              {path({{2.7f, 8.90f}, {3.6f, 8.92f}, {4.2f, 9.00f}, {4.46f, 8.98f}, {4.58f, 8.88f}}, 1.16f, 0.f, 1.60f, 1.f), {12, .38f}}}, 420, 80);
++    m_models[0] = b; m_models[1] = c;
++    glGenVertexArrays(1, &m_vao); glGenBuffers(1, &m_buffer); glBindVertexArray(m_vao); glBindBuffer(GL_ARRAY_BUFFER, m_buffer);
++    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(Vertex), v.data(), GL_STATIC_DRAW);
++    const int sizes[4] = {3, 3, 4, 1}; size_t offset = 0;
++    for (int i = 0; i < 4; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offset); offset += sizes[i] * sizeof(float); }
++  }
++  std::unique_ptr<Shader> m_shader;
++  LiquidSnapshot m_scene;
++  Model m_models[2];
++  GLuint m_vao = 0, m_buffer = 0;
++};
+diff --git a/game/graphics/opengl_renderer/GrassAnchors.h b/game/graphics/opengl_renderer/GrassAnchors.h
+index eedc012a..e7a2f370 100644
+--- a/game/graphics/opengl_renderer/GrassAnchors.h
++++ b/game/graphics/opengl_renderer/GrassAnchors.h
+@@ -59,15 +59,20 @@ struct Result {
+   float max_height = 0.f;
+ };
+ 
++// Herbes, roseaux et fleurs modeles brin par brin : meme vent et meme reaction au passage de Jak dans tout le jeu.
++inline bool is_blade(const std::string& name) {
++  if (name == "market-shrub-orange-v1" || name == "city-grass-blade-v3") return true;
++  for (const char* start : {"des-grass-blade", "des-reed-leaf", "herbe-", "roseau-", "fleur-"}) if (name.rfind(start, 0) == 0) return true;
++  return false;
++}
++
+ template <typename Tree, typename Textures>
+-Result build(const Tree& tree, const Textures& textures, const std::string& level) {
++Result build(const Tree& tree, const Textures& textures, const std::string& /*level*/) {
+   Result result;
+-  if (level != "wascitya" && level != "wascityb") return result;
+   std::vector<const typename std::decay_t<decltype(tree.static_draws)>::value_type*> draws;
+   for (const auto& draw : tree.static_draws) {
+     if (draw.tree_tex_id >= 0 && size_t(draw.tree_tex_id) < textures.size() &&
+-        (textures[draw.tree_tex_id].debug_name == "market-shrub-orange-v1" ||
+-         textures[draw.tree_tex_id].debug_name == "city-grass-blade-v3")) draws.push_back(&draw);
++        is_blade(textures[draw.tree_tex_id].debug_name)) draws.push_back(&draw);
+   }
+   if (draws.empty()) return result;
+   const auto& vertices = tree.unpacked.vertices;
+diff --git a/game/graphics/opengl_renderer/GrassContacts.h b/game/graphics/opengl_renderer/GrassContacts.h
+index ca247ce6..94765a2f 100644
+--- a/game/graphics/opengl_renderer/GrassContacts.h
++++ b/game/graphics/opengl_renderer/GrassContacts.h
+@@ -21,11 +21,13 @@ inline float last_seen = -1000.f;
+ inline float last_sample = -1000.f;
+ 
+ inline void push(const float* packet, int level) {
+-  if (level != 1 && level != 2) return;
++  if (level < 1 || level > 3) return;
+   const float x = packet[0] / 4096.f, y = packet[1] / 4096.f,
+               z = packet[2] / 4096.f, now = LiquidSnapshot::seconds();
+   if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+   std::lock_guard<std::mutex> lock(mutex);
++  // 3 = tous les autres lieux ; Spargus (1, 2) envoie deja sa propre position et garde la priorite
++  if (level == 3 && (region == 1 || region == 2) && now - last_seen < .5f) return;
+   const float dx = x - latest[0], dy = y - latest[1], dz = z - latest[2];
+   // A scene change, pause or teleport must not leave a trail across the city.
+   if (region != level || now - last_seen > .25f || dx*dx + dy*dy + dz*dz > 25.f) {
+diff --git a/game/graphics/opengl_renderer/HdrState.h b/game/graphics/opengl_renderer/HdrState.h
+index 7c2aeaa0..71833991 100644
+--- a/game/graphics/opengl_renderer/HdrState.h
++++ b/game/graphics/opengl_renderer/HdrState.h
+@@ -25,7 +25,7 @@ inline std::string wrap_fragment(const std::string& name, std::string src) {
+       "modern_fire_light", "city_interior", "modern_fire_sparks", "modern_ocean_surface", "modern_weather_fog", "modern_beam",
+       "modern_weather_particles", "fire_embers", "fire_lighting", "city_fire", "city_fire_embers", "city_fire_lighting",
+       "palace_fire", "liquid_bloom", "plain_texture", "sprite_distort", "sprite_distort_instanced", "fountain",
+-      "fountain_mist", "water_spray", "coast_breaker", "coast_spray"};
++      "fountain_mist", "water_spray", "coast_breaker", "coast_spray", "city_fountain", "world_fall", "world_run"};
+   if (untouched.count(name)) return src;
+   std::smatch out;
+   static const std::regex out_re(R"(\bout\s+vec4\s+(\w+)\s*;)"), main_re(R"(\bvoid\s+main\s*\(\s*(void)?\s*\))");
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.cpp b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+index 5365afc6..8912a2e5 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.cpp
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.cpp
+@@ -1497,6 +1497,8 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
+       GpuClock::get().mark("mer");
+       m_sand_trail.grains(&m_render_state);   // sable souleve par les pas
+       m_water_fountains.render(&m_render_state);
++      m_city_fountains.render(&m_render_state);
++      m_world_falls.render(&m_render_state);
+       m_water_spray.render(&m_render_state);
+       GpuClock::get().mark("fontaines");
+     }
+diff --git a/game/graphics/opengl_renderer/OpenGLRenderer.h b/game/graphics/opengl_renderer/OpenGLRenderer.h
+index deb1249b..2bb14b5c 100644
+--- a/game/graphics/opengl_renderer/OpenGLRenderer.h
++++ b/game/graphics/opengl_renderer/OpenGLRenderer.h
+@@ -25,6 +25,8 @@
+ #include "game/graphics/opengl_renderer/GroundMap.h"
+ #include "game/graphics/opengl_renderer/ModernFire.h"
+ #include "game/graphics/opengl_renderer/WaterFountains.h"
++#include "game/graphics/opengl_renderer/CityFountains.h"
++#include "game/graphics/opengl_renderer/WorldFalls.h"
+ #include "game/graphics/opengl_renderer/PalaceFire.h"
+ #include "game/graphics/opengl_renderer/CityInteriors.h"
+ #include "game/graphics/opengl_renderer/TextureAnimator.h"
+@@ -144,6 +146,8 @@ class OpenGLRenderer {
+   ModernFire m_modern_fire;
+   ModernOceanSurface m_modern_ocean;
+   WaterFountains m_water_fountains;
++  CityFountains m_city_fountains;
++  WorldFalls m_world_falls;
+   CityInteriors m_city_interiors;
+   PalaceFire m_palace_fire;
+   Profiler m_profiler;
+diff --git a/game/graphics/opengl_renderer/WorldFalls.h b/game/graphics/opengl_renderer/WorldFalls.h
+new file mode 100644
+index 00000000..6b1f0df9
+--- /dev/null
++++ b/game/graphics/opengl_renderer/WorldFalls.h
+@@ -0,0 +1,248 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <numeric>
++#include <unordered_map>
++#include <vector>
++#include "game/graphics/opengl_renderer/GrassContacts.h"
++#include "game/graphics/opengl_renderer/InteriorLights.h"
++#include "game/graphics/opengl_renderer/WeatherWorld.h"
++#include "game/graphics/opengl_renderer/background/LiquidSnapshot.h"
++#include "game/graphics/opengl_renderer/background/PalaceRockNormals.h"
++#include "game/graphics/opengl_renderer/loader/Loader.h"
++
++// Cascades de tout le jeu. Les vieux rubans plats aux bords casses sont remplaces par des coulees : chacune suit la chute du haut
++// vers le bas, lissee, epaisse, tournee vers la camera, bords dechires. Elles se recouvrent et forment une seule masse d'eau.
++// Pied des cascades : la ou l'eau frappe le bassin naissent ecume, anneaux, gouttes et brume. Les points
++// d'impact sont trouves tout seuls dans la geometrie du jeu (bas des nappes raides), une fois par niveau.
++class WorldFalls {
++ public:
++  struct Foot { float p[3], height, dir[2], seed, width; };
++  ~WorldFalls() { for (auto& l : m_levels) l.second.release(); if (m_vao) glDeleteVertexArrays(1, &m_vao); if (m_corners) glDeleteBuffers(1, &m_corners); if (m_data) glDeleteBuffers(1, &m_data); }
++  // Anciennes poussieres blanches du jeu au pied des chutes : remplacees par la brume et l'ecume d'ici.
++  static inline std::vector<std::pair<Foot, float>> m_near;
++  static bool replaces(const std::string& texture, float x, float y, float z) {
++    bool here = false;
++    for (const auto& [f, d] : m_near) { const float r = 9.f + f.height * .45f, dx = x - f.p[0], dz = z - f.p[2]; if (dx * dx + dz * dz < r * r && y > f.p[1] - 4.f && y < f.p[1] + f.height + 6.f) { here = true; break; } }
++    if (!here) return false;
++    static std::vector<std::string> seen; if (std::find(seen.begin(), seen.end(), texture) == seen.end()) { seen.push_back(texture); lg::info("Cascade : sprite du jeu '{}' a ({:.1f}, {:.1f}, {:.1f})", texture, x, y, z); }
++    // gouttes et eclaboussures au pied des chutes : les notres, sauf celles que Jak souleve lui-meme
++    { const auto& j = GrassContacts::latest; const float dx = x - j[0], dy = y - j[1], dz = z - j[2];
++      if (dx * dx + dy * dy + dz * dz > 25.f) for (const char* part : {"splash", "laser-hit2", "water-drops", "lakedrop", "specs", "bigpuff"}) if (texture.find(part) != std::string::npos) return true; }
++    if (WeatherLook::day < .4f && texture.find("rainbow") != std::string::npos) return true;   // pas d'arc-en-ciel la nuit
++    for (const char* part : {"big-cloud", "ceiling-dust", "spritewave", "water-foam", "waterfall", "steam", "mist"}) if (texture.find(part) != std::string::npos) return true;
++    return false;
++  }
++  void render(SharedRenderState* state) {
++    if (!state->has_pc_data || state->version != GameVersion::Jak3 || !state->loader) return;
++    const float ex = state->camera_pos[0] / 4096.f, ey = state->camera_pos[1] / 4096.f, ez = state->camera_pos[2] / 4096.f;
++    m_near.clear(); std::vector<Falls*> lit;
++    for (const auto* data : state->loader->get_in_use_levels()) {
++      if (!data || !data->level) continue;
++      auto it = m_levels.find(data->load_id);
++      if (it == m_levels.end()) {
++        if (m_levels.size() > 24) { for (auto& l : m_levels) l.second.release(); m_levels.clear(); }
++        it = m_levels.emplace(data->load_id, Falls{}).first; analyse(*data->level, it->second);
++        if (!it->second.feet.empty() || !it->second.runs.empty()) { lg::info("Cascades [{}] : {} coulees, {} points d'impact", data->level->level_name, it->second.runs.size(), it->second.feet.size());
++        { auto tall = it->second.feet; std::sort(tall.begin(), tall.end(), [](const Foot& a, const Foot& b) { return a.height > b.height; }); int said = 0;
++          for (size_t i = 0; i < tall.size() && said < 6; i++) { bool apart = true; for (size_t j = 0; j < i; j++) if (std::hypot(tall[i].p[0] - tall[j].p[0], tall[i].p[2] - tall[j].p[2]) < 12.f) apart = false; if (apart) { said++; lg::info("  pied ({:.1f}, {:.1f}, {:.1f}) chute {:.1f} m face ({:.2f}, {:.2f})", tall[i].p[0], tall[i].p[1], tall[i].p[2], tall[i].height, tall[i].dir[0], tall[i].dir[1]); } } } }
++      }
++      it->second.used = state->frame_idx; if (!it->second.runs.empty()) lit.push_back(&it->second);
++      for (const auto& f : it->second.feet) {
++        const float dx = f.p[0] - ex, dy = f.p[1] - ey, dz = f.p[2] - ez, d = std::sqrt(dx * dx + dy * dy + dz * dz);
++        if (d < 60.f + f.height * 4.f) m_near.push_back({f, d});
++      }
++    }
++    if (m_near.empty() && lit.empty()) return;
++    std::sort(m_near.begin(), m_near.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
++    if (m_near.size() > 420) m_near.erase(m_near.begin(), m_near.end() - 420);   // les plus proches
++    if (!m_shader) { m_shader = std::make_unique<Shader>("world_fall", state->version); m_run_shader = std::make_unique<Shader>("world_run", state->version); build(); }
++    if (!m_shader->okay() || !m_run_shader->okay()) return;
++    GLint program, vao, array, depth_func, active, blend[4], equation[2]; GLboolean depth_write, mask[4];
++    glGetIntegerv(GL_CURRENT_PROGRAM, &program); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array);
++    glGetIntegerv(GL_DEPTH_FUNC, &depth_func); glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
++    glGetIntegerv(GL_BLEND_SRC_RGB, blend); glGetIntegerv(GL_BLEND_DST_RGB, blend + 1); glGetIntegerv(GL_BLEND_SRC_ALPHA, blend + 2); glGetIntegerv(GL_BLEND_DST_ALPHA, blend + 3);
++    glGetIntegerv(GL_BLEND_EQUATION_RGB, equation); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, equation + 1);
++    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_write); glGetBooleanv(GL_COLOR_WRITEMASK, mask);
++    const GLenum flags[] = {GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}; GLboolean on[5];
++    for (int i = 0; i < 5; i++) { on[i] = glIsEnabled(flags[i]); glDisable(flags[i]); }
++    auto use = [&](Shader& shader) {
++      shader.activate(); const auto program_id = shader.id(); m_scene.bind(state, program_id); weather_bind_world(program_id);
++      glUniform1i(glGetUniformLocation(program_id, "tex_T25"), 25); glUniform1i(glGetUniformLocation(program_id, "tex_T26"), 26); glUniform1i(glGetUniformLocation(program_id, "run_light"), 24);
++      glUniform1f(glGetUniformLocation(program_id, "fluid_time"), LiquidSnapshot::seconds());
++      glUniformMatrix4fv(glGetUniformLocation(program_id, "pc_camera"), 1, GL_FALSE, state->prototype_camera);
++      glUniform4fv(glGetUniformLocation(program_id, "cam_trans"), 1, state->camera_pos.data());
++      return program_id;
++    };
++    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_GEQUAL); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD);
++    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    if (!lit.empty()) {
++      const auto run_id = use(*m_run_shader); GLint bound; glActiveTexture(GL_TEXTURE24); glGetIntegerv(GL_TEXTURE_BINDING_1D, &bound);
++      for (auto* falls : lit) draw_runs(*falls, run_id, ex, ey, ez);
++      glActiveTexture(GL_TEXTURE24); glBindTexture(GL_TEXTURE_1D, bound);
++    }
++    const auto id = use(*m_shader);
++    std::vector<float> packed; packed.reserve(m_near.size() * 8);
++    for (const auto& [f, d] : m_near) for (float x : {f.p[0], f.p[1], f.p[2], f.height, f.dir[0], f.dir[1], f.seed, f.width}) packed.push_back(x);
++    glBindVertexArray(m_vao); glBindBuffer(GL_ARRAY_BUFFER, m_data); glBufferData(GL_ARRAY_BUFFER, packed.size() * sizeof(float), packed.data(), GL_STREAM_DRAW);
++    const GLint kind = glGetUniformLocation(id, "kind");
++    for (int k = 0; k < 3; k++) { glUniform1i(kind, k); glDrawArraysInstanced(GL_TRIANGLES, 0, kCount[k] * 6, GLsizei(m_near.size())); }   // ecume, brume, gouttes
++    glUseProgram(program); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, array); glDepthFunc(depth_func); glDepthMask(depth_write); glActiveTexture(active);
++    glBlendFuncSeparate(blend[0], blend[1], blend[2], blend[3]); glBlendEquationSeparate(equation[0], equation[1]);
++    glColorMask(mask[0], mask[1], mask[2], mask[3]);
++    for (int i = 0; i < 5; i++) on[i] ? glEnable(flags[i]) : glDisable(flags[i]);
++  }
++
++ private:
++  struct Run { float middle[3], light[8][3]; GLint first; GLsizei count; };
++  struct RunVertex { float p[3], along[3], side, half, drop, total, seed, run, start; };
++  struct Falls {
++    std::vector<Foot> feet; std::vector<Run> runs; std::vector<RunVertex> vertices; GLuint vao = 0, buffer = 0, light = 0; float tint[3]; u64 used = 0;
++    void release() { if (vao) glDeleteVertexArrays(1, &vao); if (buffer) glDeleteBuffers(1, &buffer); if (light) glDeleteTextures(1, &light); vao = buffer = light = 0; }
++  };
++  static constexpr int kCount[3] = {1, 3, 9};
++  struct Sample { float x, y, z, nx, nz; int sheet; const u8* color; u16 index; };
++
++  void draw_runs(Falls& f, GLuint id, float ex, float ey, float ez) {
++    if (!f.vao) {
++      glGenVertexArrays(1, &f.vao); glGenBuffers(1, &f.buffer); glGenTextures(1, &f.light); glBindVertexArray(f.vao); glBindBuffer(GL_ARRAY_BUFFER, f.buffer);
++      glBufferData(GL_ARRAY_BUFFER, f.vertices.size() * sizeof(RunVertex), f.vertices.data(), GL_STATIC_DRAW); f.vertices.clear(); f.vertices.shrink_to_fit();
++      for (int i = 0; i < 3; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, i < 2 ? 3 : 4, GL_FLOAT, GL_FALSE, sizeof(RunVertex), (void*)size_t(i * 12)); }
++      glEnableVertexAttribArray(3); glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(RunVertex), (void*)size_t(40));
++      glBindTexture(GL_TEXTURE_1D, f.light); glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    }
++    // lumiere du jeu a cet endroit et a cette heure, une couleur par coulee
++    std::vector<float> light(f.runs.size() * 4, 1.f);
++    for (size_t i = 0; i < f.runs.size(); i++) for (int c = 0; c < 3; c++) { float v = 0; for (int p = 0; p < 8; p++) v += f.runs[i].light[p][c] * InteriorLights::palette_weights[p][c]; light[i * 4 + c] = std::min(v, 1.6f); }
++    glActiveTexture(GL_TEXTURE24); glBindTexture(GL_TEXTURE_1D, f.light); glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA16F, GLsizei(f.runs.size()), 0, GL_RGBA, GL_FLOAT, light.data());
++    glUniform3fv(glGetUniformLocation(id, "tint"), 1, f.tint);
++    std::vector<std::pair<float, size_t>> order;
++    for (size_t i = 0; i < f.runs.size(); i++) { const auto& m = f.runs[i].middle; const float d = std::hypot(m[0] - ex, m[1] - ey, m[2] - ez); if (d < 700.f) order.push_back({-d, i}); }
++    std::sort(order.begin(), order.end()); glBindVertexArray(f.vao);
++    for (const auto& [d, i] : order) glDrawArrays(GL_TRIANGLE_STRIP, f.runs[i].first, f.runs[i].count);
++  }
++
++  // Coulees : on part du point le plus haut pas encore couvert, on descend la nappe pas a pas, on lisse, on recommence.
++  static void trace(const std::vector<Sample>& steep, const std::vector<int>& sheet, const std::map<int, float>& tops, Falls& f) {
++    const float cell = 1.6f; std::unordered_map<u64, std::vector<int>> grid;
++    auto key = [&](int x, int y, int z) { return (u64(u32(x + 100000)) << 42) ^ (u64(u32(y + 100000)) << 21) ^ u64(u32(z + 100000)); };
++    auto at = [&](float v) { return int(std::floor(v / cell)); };
++    for (size_t i = 0; i < steep.size(); i++) grid[key(at(steep[i].x), at(steep[i].y), at(steep[i].z))].push_back(int(i));
++    std::vector<int> order(steep.size()); std::iota(order.begin(), order.end(), 0); std::sort(order.begin(), order.end(), [&](int a, int b) { return steep[a].y > steep[b].y; });
++    std::vector<char> covered(steep.size(), 0);
++    auto around = [&](float x, float y, float z, int which, auto&& visit) {
++      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) { const auto it = grid.find(key(at(x) + i, at(y) + j, at(z) + k)); if (it != grid.end()) for (int q : it->second) if (sheet[q] == which) visit(q); }
++    };
++    struct Point { float x, y, z, half; };
++    for (int start : order) {
++      if (covered[start] || f.runs.size() >= 1200) continue;
++      std::vector<Point> path; const int which = sheet[start]; float x = steep[start].x, y = steep[start].y, z = steep[start].z, vx = 0, vz = 0; const int first = start;
++      for (int step = 0; step < 400; step++) {
++        // centre et largeur de la nappe autour du point (au plus 1,1 m de chaque cote)
++        float sx = 0, sz = 0, n = 0, reach = 0;
++        around(x, y, z, which, [&](int q) { const auto& s = steep[q]; const float d = std::hypot(s.x - x, s.z - z); if (std::fabs(s.y - y) < .55f && d < 1.1f) { sx += s.x; sz += s.z; n++; } });
++        if (n > 0) { x += (sx / n - x) * .5f; z += (sz / n - z) * .5f; }
++        around(x, y, z, which, [&](int q) { const auto& s = steep[q]; const float d = std::hypot(s.x - x, s.z - z); if (std::fabs(s.y - y) < .55f && d < 1.25f) reach = std::max(reach, d); });
++        path.push_back({x, y, z, std::clamp(reach * 1.12f, .30f, 1.30f)});
++        around(x, y, z, which, [&](int q) { const auto& s = steep[q]; if (std::fabs(s.y - y) < .7f && std::hypot(s.x - x, s.z - z) < std::min(.85f, reach + .1f)) covered[q] = 1; });
++        int next = -1; float best = 1e9f;
++        around(x, y - .6f, z, which, [&](int q) { const auto& s = steep[q]; const float dy = y - s.y; if (dy < .30f || dy > 1.15f) return; const float d = std::hypot(s.x - x - vx, s.z - z - vz); if (d > 1.5f) return; const float cost = d + .35f * std::fabs(dy - .6f); if (cost < best) { best = cost; next = q; } });
++        if (next < 0) break;
++        const auto& s = steep[next]; vx = vx * .6f + (s.x - x) * .4f; vz = vz * .6f + (s.z - z) * .4f; x = s.x; y = s.y; z = s.z;
++      }
++      covered[first] = 1;
++      if (path.size() < 3 || path.front().y - path.back().y < 1.1f) continue;
++      for (int pass = 0; pass < 4; pass++) { auto old = path; for (size_t i = 1; i + 1 < path.size(); i++) { path[i].x = (old[i - 1].x + 2 * old[i].x + old[i + 1].x) / 4; path[i].z = (old[i - 1].z + 2 * old[i].z + old[i + 1].z) / 4; path[i].half = (old[i - 1].half + 2 * old[i].half + old[i + 1].half) / 4; path[i].y = (old[i - 1].y + 2 * old[i].y + old[i + 1].y) / 4; } }
++      // la coulee entre un peu dans le bassin
++      { const auto a = path[path.size() - 2], b = path.back(); path.push_back({b.x + (b.x - a.x) * .5f, b.y - .45f, b.z + (b.z - a.z) * .5f, b.half}); }
++      Run run{}; run.first = GLint(f.vertices.size()); const auto& m = path[path.size() / 2]; run.middle[0] = m.x; run.middle[1] = m.y; run.middle[2] = m.z;
++      const auto& s = steep[first]; for (int p = 0; p < 8; p++) for (int c = 0; c < 3; c++) run.light[p][c] = s.color ? s.color[size_t(s.index / 4) * 128 + p * 16 + size_t(s.index % 4) * 4 + c] / 255.f : .5f;
++      const float top = tops.at(which), total = path.front().y - path.back().y, seed = std::fmod(std::fabs(path[0].x * 3.17f + path[0].z * 7.31f) * 1.7f, 61.f);
++      for (size_t i = 0; i < path.size(); i++) {
++        const auto &a = path[i ? i - 1 : 0], &b = path[std::min(i + 1, path.size() - 1)]; const float l = std::max(std::hypot(b.x - a.x, b.y - a.y, b.z - a.z), 1e-4f);
++        for (float side : {-1.f, 1.f}) f.vertices.push_back({{path[i].x, path[i].y, path[i].z}, {(b.x - a.x) / l, (b.y - a.y) / l, (b.z - a.z) / l}, side, path[i].half, top - path[i].y, total, seed, float(f.runs.size()), path.front().y - path[i].y});
++      }
++      run.count = GLsizei(f.vertices.size()) - run.first; f.runs.push_back(run);
++    }
++  }
++
++  static void analyse(const tfrag3::Level& level, Falls& falls) {
++    auto& out = falls.feet; const bool sewer = level.level_name.rfind("sew", 0) == 0;
++    const float tint[3] = {sewer ? .17f : .12f, sewer ? .34f : .38f, sewer ? .30f : .44f}; std::copy(tint, tint + 3, falls.tint); std::vector<Sample> steep; std::map<std::pair<int, int>, std::vector<float>> pools; std::vector<float> summit;
++    using Key = std::array<s32, 3>; std::map<Key, int> ids; std::vector<int> parent;
++    auto root = [&](int a) { while (parent[a] != a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
++    if (level.tfrag_trees.empty() || level.tfrag_trees[0].empty()) return;
++    for (const auto& source : level.tfrag_trees[0]) {
++      if (!remaster_has_water(level.level_name, source)) continue;
++      const tfrag3::TfragTree* tree = &source; tfrag3::TfragTree copy;
++      if (source.unpacked.vertices.empty()) { copy = source; copy.unpack(); tree = &copy; }
++      const auto& V = tree->unpacked.vertices;
++      auto vertex = [&](u32 i) { const auto& p = V[i]; const Key k{s32(std::lround(p.x / 8.f)), s32(std::lround(p.y / 8.f)), s32(std::lround(p.z / 8.f))}; const auto [it, fresh] = ids.emplace(k, int(parent.size())); if (fresh) parent.push_back(it->second); return it->second; };
++      auto triangle = [&](u32 a, u32 b, u32 c) {
++        if (a == b || b == c || a == c || std::max({a, b, c}) >= V.size()) return;
++        const float A[3] = {V[a].x / 4096.f, V[a].y / 4096.f, V[a].z / 4096.f}, B[3] = {V[b].x / 4096.f, V[b].y / 4096.f, V[b].z / 4096.f}, C[3] = {V[c].x / 4096.f, V[c].y / 4096.f, V[c].z / 4096.f};
++        const float u[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]}, v[3] = {C[0] - A[0], C[1] - A[1], C[2] - A[2]};
++        float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]}; const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
++        if (l < 1e-6f) return;
++        const bool fall = std::fabs(n[1] / l) < .86f; int sheet = -1;
++        if (fall) { const int i = root(vertex(a)), j = vertex(b), k = vertex(c); parent[root(j)] = i; parent[root(k)] = root(i); sheet = i; }
++        const float longest = std::max({std::hypot(u[0], u[1], u[2]), std::hypot(v[0], v[1], v[2]), std::hypot(C[0] - B[0], C[1] - B[1], C[2] - B[2])}); const int m = std::clamp(int(longest / .6f) + 1, 1, 90);
++        for (int i = 0; i <= m; i++) for (int j = 0; j <= m - i; j++) {
++          const float s = float(i) / m, t = float(j) / m, x = A[0] + u[0] * s + v[0] * t, y = A[1] + u[1] * s + v[1] * t, z = A[2] + u[2] * s + v[2] * t;
++          if (fall) steep.push_back({x, y, z, n[0] / l, n[2] / l, sheet, source.colors.color_count > V[a].color_index ? source.colors.data.data() : nullptr, V[a].color_index});
++          else if (std::fabs(n[1] / l) > .9f) { auto& q = pools[{int(std::floor(x / 1.5f)), int(std::floor(z / 1.5f))}]; if (q.empty() || std::none_of(q.begin(), q.end(), [&](float w) { return std::fabs(w - y) < .3f; })) q.push_back(y); }
++        }
++      };
++      for (const auto& draw : tree->draws) {
++        if (!remaster_water_draw(level.level_name, draw.tree_tex_id)) continue;
++        const auto& names = jak3_animated_texture_slots(); if (remaster_water_material(level.level_name, names[size_t(-(draw.tree_tex_id + 1))]) == 5) continue;
++        size_t begin = draw.unpacked.idx_of_first_idx_in_full_buffer, count = 0; for (const auto& group : draw.vis_groups) count += group.num_inds;
++        u32 previous[2] = {}; int run = 0;
++        for (size_t i = begin; i < begin + count; i++) {
++          const u32 current = tree->unpacked.indices.at(i);
++          if (current == UINT32_MAX) { run = 0; continue; }
++          if (tree->use_strips) { if (run >= 2) triangle(previous[0], previous[1], current); previous[0] = previous[1]; previous[1] = current; ++run; }
++          else if (run == 2) { triangle(previous[0], previous[1], current); run = 0; } else previous[run++] = current;
++        }
++      }
++    }
++    if (steep.empty()) return;
++    // carreaux de 1,3 m par nappe : le point le plus bas ; garde s'il n'y a pas plus bas juste a cote
++    struct Cell { float y = 1e9f, top = -1e9f, x = 0, z = 0, nx = 0, nz = 0; int n = 0; }; std::map<std::array<int, 3>, Cell> cells;
++    const float step = 1.3f;
++    for (auto& s : steep) {
++      auto& c = cells[{root(s.sheet), int(std::floor(s.x / step)), int(std::floor(s.z / step))}];
++      if (s.y < c.y) { c.y = s.y; c.x = s.x; c.z = s.z; }
++      c.top = std::max(c.top, s.y); c.nx += s.nx; c.nz += s.nz; c.n++;
++    }
++    std::map<int, float> tops; for (const auto& [k, c] : cells) { const auto it = tops.emplace(k[0], c.top).first; it->second = std::max(it->second, c.top); }
++    { std::vector<int> sheet(steep.size()); for (size_t i = 0; i < steep.size(); i++) sheet[i] = root(steep[i].sheet); trace(steep, sheet, tops, falls); }
++    for (const auto& [k, c] : cells) {
++      const float height = tops[k[0]] - c.y; if (height < 1.6f) continue;
++      bool lowest = true;
++      for (int i = -2; i <= 2 && lowest; i++) for (int j = -2; j <= 2; j++) { const auto it = cells.find({k[0], k[1] + i, k[2] + j}); if (it != cells.end() && it->second.y < c.y - .9f) { lowest = false; break; } }
++      if (!lowest) continue;
++      float y = c.y; bool pool = false; const int px = int(std::floor(c.x / 1.5f)), pz = int(std::floor(c.z / 1.5f));      // surface du bassin a cote : c'est la que l'eau frappe
++      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) { const auto it = pools.find({px + i, pz + j}); if (it != pools.end()) for (float w : it->second) if (w > c.y - .6f && w < c.y + 3.5f && w < tops[k[0]] - 1.f && (!pool || std::fabs(w - c.y) < std::fabs(y - c.y))) { y = w; pool = true; } }
++      bool taken = false; for (const auto& f : out) if (std::hypot(f.p[0] - c.x, f.p[2] - c.z) < 1.05f && std::fabs(f.p[1] - y) < 1.f) { taken = true; break; }
++      if (taken) continue;
++      const float l = std::max(std::hypot(c.nx, c.nz), 1e-4f), seed = std::fmod(std::fabs(c.x * 12.9898f + c.z * 78.233f) * 43.7f, 97.f);
++      out.push_back({{c.x, y, c.z}, std::min(height, 60.f), {c.nx / l, c.nz / l}, seed, pool ? 1.f : 0.f});
++      if (out.size() > 1500) break;
++    }
++  }
++  void build() {
++    const float corner[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}}; std::vector<float> v;
++    for (int i = 0; i < kCount[2]; i++) for (const auto& c : corner) { v.push_back(c[0]); v.push_back(c[1]); v.push_back(float(i)); }
++    glGenVertexArrays(1, &m_vao); glGenBuffers(1, &m_corners); glGenBuffers(1, &m_data); glBindVertexArray(m_vao);
++    glBindBuffer(GL_ARRAY_BUFFER, m_corners); glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STATIC_DRAW);
++    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, nullptr);
++    glBindBuffer(GL_ARRAY_BUFFER, m_data);
++    for (int i = 1; i < 3; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 32, (void*)(size_t((i - 1) * 16))); glVertexAttribDivisor(i, 1); }
++  }
++  std::unordered_map<u64, Falls> m_levels;
++  std::unique_ptr<Shader> m_shader, m_run_shader;
++  LiquidSnapshot m_scene;
++  GLuint m_vao = 0, m_corners = 0, m_data = 0;
++};
+diff --git a/game/graphics/opengl_renderer/background/PalaceMaterials.h b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+index 25f779b7..35c76858 100644
+--- a/game/graphics/opengl_renderer/background/PalaceMaterials.h
++++ b/game/graphics/opengl_renderer/background/PalaceMaterials.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "game/graphics/opengl_renderer/GrassAnchors.h"
+ #include "common/custom_data/Tfrag3Data.h"
+ #include "common/log/log.h"
+ #include "game/graphics/opengl_renderer/BucketRenderer.h"
+@@ -25,7 +26,7 @@ class PalaceMaterials {
+   }
+   void load(const tfrag3::Level& level) {
+     m_kinds.clear();
+-    m_grass_region = level.level_name == "wascitya" ? 1 : (level.level_name == "wascityb" ? 2 : 0);
++    m_grass_region = level.level_name == "wascitya" ? 1 : (level.level_name == "wascityb" ? 2 : 3);
+     m_names.clear();
+     m_high_res.clear();
+     const bool market = level.level_name == "wascityb" || level.level_name == "wascitya" ||
+@@ -230,8 +231,7 @@ class PalaceMaterials {
+     shadow_bind(program);          // ombres portees du soleil
+     const bool palm=kind && (m_names[texture]=="waspala-palmplant-leaf-02" || m_names[texture]=="waspala-shrub-plant" || m_names[texture]=="for-shrub-moss");
+     const bool market_shrub=texture>=0 && size_t(texture)<m_names.size() &&
+-        (m_names[texture]=="market-shrub-orange-v1" || m_names[texture]=="city-grass-blade-v3" ||
+-         m_names[texture].rfind("des-grass-blade",0)==0 || m_names[texture].rfind("des-reed-leaf",0)==0);   // meme vent dans la ville et le desert
++GrassAnchors::is_blade(m_names[texture]);   // meme vent dans la ville et le desert
+     const bool market_wind=kind && m_names[texture]=="market-palm-leaf-v1";
+     glUniform1i(glGetUniformLocation(program,"market_wind_material"),market_wind);
+     glUniform1i(glGetUniformLocation(program,"palace_foliage"),market_shrub?2:(palm?1:0));
+diff --git a/game/graphics/opengl_renderer/background/PalaceRockNormals.h b/game/graphics/opengl_renderer/background/PalaceRockNormals.h
+index d82f27fb..4d71bf59 100644
+--- a/game/graphics/opengl_renderer/background/PalaceRockNormals.h
++++ b/game/graphics/opengl_renderer/background/PalaceRockNormals.h
+@@ -24,6 +24,8 @@ inline std::vector<std::array<float,3>> palace_rock_normals(
+   using Normal=std::array<float,3>;
+   std::map<Key,Normal> accumulated;
+   bool water=false;
++  std::map<Key,Key> parent;   // nappes raides reliees : chaque chute connait son sommet
++  auto root=[&](Key k){auto it=parent.find(k);if(it==parent.end()){parent[k]=k;return k;}while(it->second!=k){k=it->second;it=parent.find(k);}return k;};
+   auto key=[](const tfrag3::PreloadedVertex& p) -> Key {
+     return {s32(std::lround(p.x/8.f)),s32(std::lround(p.y/8.f)),s32(std::lround(p.z/8.f))};
+   };
+@@ -37,7 +39,11 @@ inline std::vector<std::array<float,3>> palace_rock_normals(
+       Normal n={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+       float length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+       if(length<1e-8f)return;
+-      if(water && n[1]<0.f)for(auto& c:n)c=-c;   // nappes a double face : toujours vers le haut
++      if(water)for(auto& c:n)c=std::fabs(c);   // nappes a double face : seule la pente compte, sans signe (sinon annulation)
++      if(water && n[1]/length<.85f) {
++        const Key top=root(key(a)),kb=root(key(b)),kc=root(key(c));
++        parent[kb]=top;parent[root(kc)]=top;
++      }
+       // Equal face weights avoid a large top polygon overwhelming bevel sides.
+       for(auto id:{ai,bi,ci})for(int axis=0;axis<3;axis++)accumulated[key(vertices[id])][axis]+=n[axis]/length;
+     };
+@@ -66,13 +72,16 @@ inline std::vector<std::array<float,3>> palace_rock_normals(
+       }
+     }
+   }
++  std::map<Key,s32> summit;
++  for(const auto& entry:parent){const auto r=root(entry.first);auto it=summit.emplace(r,entry.first[1]).first;it->second=std::max(it->second,entry.first[1]);}
+   std::vector<Normal> result(target.unpacked.vertices.size());
+   for(size_t i=0;i<result.size();i++) {
+     auto found=accumulated.find(key(target.unpacked.vertices[i]));
+     if(found==accumulated.end())continue;
+     const auto& n=found->second;
+     float length=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+-    if(length>1e-6f)for(int axis=0;axis<3;axis++)result[i][axis]=n[axis]/length;
++    const float drop=parent.count(found->first) ? (summit.at(root(found->first))-found->first[1])/512.f : 0.f;
++    if(length>1e-6f)for(int axis=0;axis<3;axis++)result[i][axis]=n[axis]/length*(1.f+drop);
+   }
+   return result;
+ }
+diff --git a/game/graphics/opengl_renderer/background/TFragment.cpp b/game/graphics/opengl_renderer/background/TFragment.cpp
+index 2b52ffe2..00a0500a 100644
+--- a/game/graphics/opengl_renderer/background/TFragment.cpp
++++ b/game/graphics/opengl_renderer/background/TFragment.cpp
+@@ -522,7 +522,7 @@ void TFragment::render_tree(int geom,
+       }
+       // The water shader composes the resolved scene itself. A second alpha blend
+       // would add the old gray veil back on top of the refracted scene.
+-      if (liquid_kind == 4) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
++      if (liquid_kind == 4 || liquid_kind == 6) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
+         glEnable(GL_BLEND);
+         glBlendEquation(GL_FUNC_ADD);
+         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+diff --git a/game/graphics/opengl_renderer/background/Tie3.cpp b/game/graphics/opengl_renderer/background/Tie3.cpp
+index 59d4d524..f94a9264 100644
+--- a/game/graphics/opengl_renderer/background/Tie3.cpp
++++ b/game/graphics/opengl_renderer/background/Tie3.cpp
+@@ -600,6 +600,7 @@ void Tie3::draw_matching_draws_for_tree(int idx,
+     if (render_state->version == GameVersion::Jak3 && draw.tree_tex_id < 0) {
+       const auto& material = jak3_animated_texture_slots().at(-(draw.tree_tex_id + 1));
+       water_kind = remaster_water_material(m_level_name, material);
++      if (water_kind == 6) continue;   // fontaines : eau modelee par CityFountains
+     }
+     const bool modern_water = water_kind != 0;
+     const auto draw_shader = modern_water ? ShaderId::TFRAG3 : shader_id;
+@@ -623,7 +624,7 @@ void Tie3::draw_matching_draws_for_tree(int idx,
+       }
+       glUniform1f(glGetUniformLocation(program, "fluid_time"), LiquidSnapshot::seconds());
+       m_liquid_snapshot.bind(render_state, program);
+-      if (water_kind == 4) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
++      if (water_kind == 4 || water_kind == 6) {   // couches empilees (egouts, fontaines) : vraie transparence entre elles
+         glEnable(GL_BLEND);
+         glBlendEquation(GL_FUNC_ADD);
+         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+diff --git a/game/graphics/opengl_renderer/background/background_common.cpp b/game/graphics/opengl_renderer/background/background_common.cpp
+index 060097c7..7e83de46 100644
+--- a/game/graphics/opengl_renderer/background/background_common.cpp
++++ b/game/graphics/opengl_renderer/background/background_common.cpp
+@@ -366,7 +366,7 @@ void interp_time_of_day(const math::Vector<s32, 4> itimes[4],
+   // change the shader to deal with this.
+   __m128i sat = _mm_set_epi16(128, 255, 255, 255, 128, 255, 255, 255);
+ 
+-  for (u32 color_quad = 0; color_quad < packed_colors.color_count / 4; color_quad++) {
++  for (u32 color_quad = 0; color_quad < (packed_colors.color_count + 3) / 4; color_quad++) {
+     // first, load colors. We put 16 bytes / register and don't touch the upper half because we
+     // convert u8s to u16s.
+     {
+diff --git a/game/graphics/opengl_renderer/background/background_common.h b/game/graphics/opengl_renderer/background/background_common.h
+index 1a167b1f..facc863c 100644
+--- a/game/graphics/opengl_renderer/background/background_common.h
++++ b/game/graphics/opengl_renderer/background/background_common.h
+@@ -110,7 +110,7 @@ u32 make_index_list_from_vis_and_proto_string(std::pair<int, int>* group_out,
+ 
+ // Remaster : eaux dessinees par le rendu d'eau moderne (bassins et cascades du palais, cascades du desert et du
+ // temple). Le nom est celui de la texture animee native de l'eau.
+-// Retour : 0 = rendu natif, 2 = eau moderne du palais (bassins, petites cascades), 3 = grande cascade, 4 = eau du monde, 5 = ruban d'ecume pose dessus (water_world.glsl).
++// Retour : 0 = rendu natif, 2 = eau moderne du palais (bassins, petites cascades), 3 = grande cascade, 4 = eau du monde, 5 = ruban d'ecume pose dessus, 6 = fontaine (water_world.glsl).
+ inline int remaster_water_material(const std::string& level, const std::string& material) {
+   if (level == "waspala") return material == "waspala-water-dest" ? 2 : material == "waspala-waterfall-dest" ? 4 : 0;
+   // noms de texture propres a ces cascades : pas de test sur le nom du niveau (les niveaux du desert ont des noms
+@@ -120,6 +120,7 @@ inline int remaster_water_material(const std::string& level, const std::string&
+   const auto has = [&](const char* part) { return material.find(part) != std::string::npos; };
+   if (!has("-dest") || has("lava")) return 0;
+   if (has("water-wave") || has("highlight") || has("froth")) return 5;
+-  if (has("-water") || has("fountain-fall") || has("base-goo")) return 4;
++  if (has("fountain-fall")) return 6;
++  if (has("-water") || has("base-goo")) return 4;
+   return 0;
+ }
+diff --git a/game/graphics/opengl_renderer/shaders/city_fountain.frag b/game/graphics/opengl_renderer/shaders/city_fountain.frag
+new file mode 100644
+index 00000000..636c9a00
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/city_fountain.frag
+@@ -0,0 +1,42 @@
++#version 410 core
++out vec4 color;
++in vec3 world, normal; in vec4 flow; in vec3 sprite; flat in int kind;
++uniform sampler2D tex_T25, tex_T26; uniform mat4 pc_camera; uniform vec4 cam_trans, fluid_viewport, basin; uniform vec3 origin; uniform float size, fluid_time; uniform int inner;
++uniform vec3 weather_sky, weather_sun_color, weather_sun_dir; uniform float weather_day, weather_cloud;
++float fluidHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
++float fluidNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(fluidHash(i), fluidHash(i+vec2(1,0)), f.x), mix(fluidHash(i+vec2(0,1)), fluidHash(i+vec2(1,1)), f.x), f.y); }
++#include "water_fall.glsl"
++#include "foam_cells.glsl"
++void main() {
++  vec2 px = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / px; vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - world); float dist = length(eye - world), foot = max(length(dFdx(world)), length(dFdy(world)));
++  vec3 light = mix(vec3(dot(weather_sky, vec3(.33))), weather_sky, mix(.45, 1., weather_day)) * .85 + weather_sun_color * .42 * weather_day * (1. - .6 * weather_cloud) + mix(vec3(.28, .335, .42), vec3(.055, .070, .10), weather_day), white = clamp(light * 1.1, 0., 1.05);
++  float z = texture(tex_T26, screen).r, near = smoothstep(.4, 1.6, dist);
++  if (kind == 2) { float r = dot(sprite.xy, sprite.xy), a = (1. - smoothstep(.05, 1., r)) * sprite.z * near; if (a < .01) discard; color = vec4(white * vec3(.93, .98, 1.), a * .75); return; }
++  if (kind == 3) {
++    float r = length(sprite.xy), n = fluidNoise(sprite.xy * 1.7 + world.xz * .9 + fluid_time * .2), soft = clamp((gl_FragCoord.z - z) / max(gl_FragCoord.z, 1e-7) * dist / .7, 0., 1.);
++    float a = (1. - smoothstep(.1, 1., r + (n - .5) * .5)) * sprite.z * .13 * near * soft; if (a < .003) discard; color = vec4(white * .95, a); return;
++  }
++  if (kind == 1) {
++    vec2 q = world.xz - origin.xz; float r = length(q), d = r - basin.y; vec2 dir = q / max(r, .01); float out_ = max(d, 0.) / size, in_ = max(-d, 0.) / size;
++    float f1 = fract(fluid_time * .33), f2 = fract(f1 + .5), w = abs(f1 * 2. - 1.);   // l'ecume derive vers le bord sans jamais sauter
++    vec2 s = q * 1.5 / sqrt(size); float l = mix(lace(s - dir * f1 * 1.5), lace(s - dir * f2 * 1.5 + 5.3), w), churn = fluidNoise(q * 3.3 + fluid_time * vec2(1.7, -1.3)) * .6 + fluidNoise(q * 8.1 - fluid_time * vec2(1.9, 2.3)) * .4;
++    float core = exp(-pow(d / (.30 * size), 2.)), spread = exp(-out_ * 1.15 - in_ * 1.1), rings = cos(d * 8. / size - fluid_time * 6.5) * exp(-abs(d) / (1.1 * size)) * (1. - core);
++    float foam = clamp(core * smoothstep(.18, .55, churn) * 1.1 + smoothstep(.16, .52, l * spread * 1.25 + (churn - .5) * .22 * spread) * .88, 0., 1.);
++    float ripple = clamp(rings, 0., 1.) * (.16 + .3 * pow(1. - abs(V.y), 2.)); foam *= 1. - smoothstep(.90, 1., r / basin.z);
++    float a = max(foam * .92, ripple * (1. - foam)), under = (1. - smoothstep(-.30, .10, d / size)) * .86; a = max(a, under * (1. - foam) ); if (a < .004) discard;
++    color = vec4(mix(mix(mix(weather_sky, white, .5), mix(vec3(.34, .50, .46), vec3(.62, .74, .72), smoothstep(.35, .75, churn)) * clamp(light, 0., 1.), under * 1.1 * (1. - clamp(ripple * 3., 0., 1.))), white * mix(vec3(.80, .91, .95), vec3(1.), smoothstep(.2, .8, churn + foam * .3)), clamp(foam * 1.6, 0., 1.)), a * near); return;
++  }
++  vec3 N = normalize(normal); if (dot(N, V) < 0.) N = -N;
++  float across = flow.x * 1.9, tau = flow.y, lobe = flow.z, fall = flow.w, ground = z > 0. ? clamp((basin.x + origin.y - world.y) * -1., 0., 9.) : 9.;
++  vec2 a = vec2(across, tau - fluid_time * .80); float m = fallMass(a, foot);
++  vec2 bend = (vec2(m, fallMass(a + vec2(.15, 0.), foot)) - .5) * 26. / px * clamp(8. / dist, .2, 1.);
++  vec3 behind = texture(tex_T25, clamp(screen + bend, .001, .999)).rgb;
++  FallWater f = fallShade(across, tau, foot, vec3(.20, .42, .46), light, behind, ground, .22);
++  // la nappe est entiere au bord de la vasque, puis se dechire : pleine sur les lobes, ouverte entre eux
++  float open = smoothstep(.0, .75, fall), strand = lobe + (fluidNoise(vec2(flow.x * 1.3, a.y * 1.5)) - .5) * .55 + (m - .5) * .35, thr = mix(-.6, .46, open);
++  float cover = smoothstep(thr - .09, thr + .13, strand);
++  float fres = pow(1. - abs(dot(N, V)), 3.); vec3 R = reflect(-V, N); vec3 col = f.color + weather_sky * fres * .55 * (1. - f.white);
++  vec3 Hh = normalize(V + normalize(weather_sun_dir)); vec3 Nr = normalize(N + vec3(N.z, 0., -N.x) * (m - .5) * 1.6 + vec3(0., (m - .5) * .8, 0.)); col += weather_sun_color * weather_day * (1. - weather_cloud) * pow(max(dot(Nr, Hh), 0.), 60.) * .55;
++  float alpha = f.alpha * cover * mix(1., .62, float(inner)) * near; alpha = mix(alpha, cover * near, f.white * .8); if (alpha < .004) discard;
++  color = vec4(col, alpha);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/city_fountain.vert b/game/graphics/opengl_renderer/shaders/city_fountain.vert
+new file mode 100644
+index 00000000..b858cbd0
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/city_fountain.vert
+@@ -0,0 +1,29 @@
++#version 410 core
++layout(location=0) in vec3 position_in;
++layout(location=1) in vec3 normal_in;
++layout(location=2) in vec4 flow_in;
++layout(location=3) in float kind_in;
++uniform mat4 pc_camera; uniform vec4 cam_trans; uniform vec3 origin; uniform vec4 basin; uniform float size, fluid_time;
++out vec3 world, normal; out vec4 flow; out vec3 sprite; flat out int kind;
++float hash(float n) { return fract(sin(n * 127.1 + 3.7) * 43758.5453); }
++vec4 project(vec3 p) { vec4 r = -pc_camera * vec4(p * 4096. - cam_trans.xyz, 1.); r.y *= (512. / 416.) * .5; return r; }
++void main() {
++  kind = int(kind_in + .5); normal = normal_in; flow = flow_in; sprite = vec3(0.); vec3 p = position_in;
++  if (kind == 0) {   // la nappe ondule et bat un peu en tombant
++    float t = fluid_time, a = flow_in.x, k = flow_in.w;
++    p += vec3(normal_in.x, 0., normal_in.z) * size * k * (.050 * sin(a * 2.3 + flow_in.y * 9. - t * 7.2) + .030 * sin(a * 5.1 - flow_in.y * 17. + t * 13.));
++  }
++  if (kind < 2) { world = origin + p; gl_Position = project(world); return; }
++  float id = flow_in.x, life = kind == 3 ? 2.6 + hash(id) * 1.8 : .50 + hash(id) * .45, clock = fluid_time / life + hash(id + 9.), age = fract(clock), turn = floor(clock), s = id * 3.1 + turn * 17.;
++  float th = hash(s) * 6.2831853, r = basin.y + (hash(s + 1.) - .5) * .5 * size; vec3 out_dir = vec3(cos(th), 0., sin(th));
++  float t = age * life, radius; vec3 c = vec3(0., basin.x, 0.) + out_dir * r; vec2 corner = position_in.xy;
++  if (kind == 2) {
++    float up = (1.5 + 2.1 * hash(s + 2.)) * sqrt(size); c += out_dir * (hash(s + 3.) - .35) * 1.5 * t; c.y += up * t - 4.9 * t * t; radius = (.012 + .020 * hash(s + 4.)) * sqrt(size);
++    sprite.z = c.y < basin.x ? 0. : 1. - smoothstep(.75, 1., age);
++  } else {
++    c += out_dir * (.3 + .5 * hash(s + 3.)) * t * .5; c.y += (.10 + .55 * age) * size; radius = (.45 + .75 * age) * size * (.8 + .4 * hash(s + 4.)); sprite.z = smoothstep(0., .25, age) * (1. - smoothstep(.35, 1., age));
++  }
++  world = origin + c; vec4 q = project(world); float ratio = pc_camera[0].x;
++  vec3 eye = cam_trans.xyz / 4096., f = normalize(world - eye), right = normalize(cross(f, vec3(0., 1., 0.))), upv = cross(right, f);
++  float stretch = kind == 2 ? 2.2 : 1.; world += (right * corner.x + upv * corner.y * stretch) * radius; sprite.xy = corner; gl_Position = project(world);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/foam_cells.glsl b/game/graphics/opengl_renderer/shaders/foam_cells.glsl
+new file mode 100644
+index 00000000..869e18b1
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/foam_cells.glsl
+@@ -0,0 +1,10 @@
++vec2 foamCell(vec2 i) { return vec2(fluidHash(i), fluidHash(i + 37.7)); }
++float lace(vec2 p) {   // mousse : taches de bulles serrees, trouees de cellules rondes de toutes tailles, jamais des fils
++  p += (vec2(fluidNoise(p * 1.3), fluidNoise(p * 1.3 + 9.)) - .5) * .9; float o = 0.;
++  for (int k = 0; k < 2; k++) {
++    vec2 q = p * (k == 0 ? 1.9 : 4.7) + float(k) * 11.3, i = floor(q), f = fract(q); float a = 9.;
++    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec2 g = vec2(x, y); a = min(a, length(g + foamCell(i + g) - f)); }
++    o += smoothstep(.18, .78, a) * (k == 0 ? .62 : .38);
++  }
++  return o * smoothstep(.12, .62, fluidNoise(p * .8 + 3.) * .7 + fluidNoise(p * 2.3) * .3);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.frag b/game/graphics/opengl_renderer/shaders/shrub.frag
+index 87d059d3..b063c402 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.frag
++++ b/game/graphics/opengl_renderer/shaders/shrub.frag
+@@ -169,6 +169,18 @@ vec3 cityPebble(vec3 light, vec3 P, vec3 N) {
+   return c * y * d1 * mix(clamp(light / max(dot(light, vec3(.2126, .7152, .0722)), 1e-3), vec3(.6), vec3(1.5)), vec3(1.065, .993, .90), .80 * weather_day + .35 * (1. - weather_day));
+ }
+ 
++in float blade_height, blade_gust;
++uniform int palace_foliage;
++uniform vec3 weather_sun_color;
++// Brins et fleurs : pied dans l'ombre des voisins, pointe eclairee, soleil qui passe a travers, rafales qui font briller le champ
++vec3 bladeLight(vec3 c, vec3 P) {
++  float h = blade_height; vec3 V = normalize(P - palace_eye), L = normalize(weather_sun_dir);
++  float through = pow(clamp(dot(V, L), 0., 1.), 3.) * weather_day, sun = weather_day * smoothstep(-.05, .25, L.y);
++  c *= mix(.52, 1.10, smoothstep(.0, .75, h));
++  c += c * vec3(1.25, 1.15, .45) * through * h * 1.1;
++  c *= 1. + vec3(.30, .28, .16) * blade_gust * h * h * sun;
++  return c;
++}
+ #include "room_clip.glsl"
+ void main() {
+   roomClip(arena_world);
+@@ -189,6 +201,7 @@ void main() {
+     { vec3 fn = normalize(cross(dFdx(arena_world), dFdy(arena_world)));
+       if (sand_ground == 14 || sand_ground == 10 || sand_ground == 8) color.rgb = cityPebble(fragment_color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn);
+       color.rgb = lavaRock(color.rgb, arena_world, dot(fn, palace_eye - arena_world) < 0. ? -fn : fn); }
++    if (palace_foliage == 2) color.rgb = bladeLight(color.rgb, arena_world);
+     if (weather_wet > .003) {
+       float wy = dot(color.rgb, vec3(.2126, .7152, .0722));
+       color.rgb = mix(color.rgb, vec3(wy), .22 * weather_wet) * mix(1., .58, weather_wet);
+diff --git a/game/graphics/opengl_renderer/shaders/shrub.vert b/game/graphics/opengl_renderer/shaders/shrub.vert
+index ea4a9326..691e7984 100644
+--- a/game/graphics/opengl_renderer/shaders/shrub.vert
++++ b/game/graphics/opengl_renderer/shaders/shrub.vert
+@@ -31,9 +31,17 @@ layout (location = 4) in vec4 grass_root_in; // actual blade root metres + heigh
+ uniform int grass_contact_count;
+ uniform float grass_contact_time;
+ uniform vec4 grass_contacts[16]; // real Jak ground metres + monotonic sample time
++// hauteur reelle du point sur sa plante (0 = pied, 1 = sommet) ; a defaut, la coordonnee de texture
++float bladeHeight(vec3 position, vec2 rawUV) {
++  return grass_root_in.w > 0. ? clamp((position.y / 4096. - grass_root_in.y) / grass_root_in.w, 0., 1.) : clamp(1. - rawUV.y / 4096., 0., 1.);
++}
++out float blade_height, blade_gust;
++float gustNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1, 0), vec2(127.1, 311.7)), dot(i + vec2(0, 1), vec2(127.1, 311.7)), dot(i + vec2(1, 1), vec2(127.1, 311.7)))) * 43758.5453); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
++// rafales : de larges vagues de vent qui traversent l'herbe
++float gustAt(vec2 xz) { vec2 q = xz * .11 - vec2(.832, .555) * palace_time * .34; return smoothstep(.38, .86, gustNoise(q) * .7 + gustNoise(q * 2.7 + 5.) * .3); }
+ vec3 marketGrassContact(vec3 position, vec2 rawUV) {
+   if (grass_contact_count == 0 || grass_root_in.w <= 0.0) return vec3(0.0);
+-  float height = clamp(1.0 - rawUV.y / 4096.0, 0.0, 1.0);
++  float height = bladeHeight(position, rawUV);
+   if (height == 0.0) return vec3(0.0); // roots remain bit-identical
+   float bend = height * height * (3.0 - 2.0 * height);
+   vec2 p = position.xz / 4096.0;
+@@ -78,7 +86,7 @@ vec3 palaceFoliagePosition(vec3 position,vec2 uv) {
+     // SHRUB UVs enter this shader in native fixed-point units. The rebuilt
+     // closed blades use V=4096 at the root and V=0 at the tip.
+     vec2 leafUV=uv/4096.0;
+-    float height=clamp(1.0-leafUV.y,0.0,1.0);
++    float height=bladeHeight(position,uv);
+     float bend=height*height*(3.0-2.0*height);
+     vec3 p=position/4096.0;
+     float phase=dot(p.xz-vec2(1767.0,-330.0),vec2(.37,.29));
+@@ -89,8 +97,10 @@ vec3 palaceFoliagePosition(vec3 position,vec2 uv) {
+     vec2 direction=normalize(vec2(3.0,2.0));
+     vec2 sideways=vec2(-direction.y,direction.x);
+     vec2 horizontal=direction*sway+sideways*(crosswind+flutter);
+-    float lift=.002*sin(palace_time*1.81+phase*.83)*height;
+-    // The analytic displacement bound is 3.46 cm. Roots remain exactly fixed.
++    float gust=gustAt(grass_root_in.w>0.?grass_root_in.xz:p.xz); blade_height=height; blade_gust=gust;
++    float tall=clamp(grass_root_in.w*1.5,.7,4.5); horizontal=(horizontal*(.6+.8*gust)+direction*.055*gust)*tall;
++    float lift=-.12*dot(horizontal,horizontal)/max(grass_root_in.w,.2)+.002*sin(palace_time*1.81+phase*.83)*height;
++    // Le pied reste exactement fixe ; une rafale couche une herbe haute d'une main.
+     return position+vec3(horizontal.x,lift,horizontal.y)*bend*4096.0
+            +marketGrassContact(position,uv);
+   }
+@@ -107,6 +117,7 @@ vec3 palaceFoliagePosition(vec3 position,vec2 uv) {
+ // PALACE_FOLIAGE_END
+ 
+ void main() {
++  blade_height = 0.; blade_gust = 0.;
+   vec3 palace_position=palaceFoliagePosition(position_in,tex_coord_in.xy);
+   palace_smooth_normal=palace_normal_in;
+   arena_world=palace_position/4096.0;
+diff --git a/game/graphics/opengl_renderer/shaders/tfrag3.frag b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+index af9ad9c6..33b04a67 100644
+--- a/game/graphics/opengl_renderer/shaders/tfrag3.frag
++++ b/game/graphics/opengl_renderer/shaders/tfrag3.frag
+@@ -1019,6 +1019,8 @@ vec3 genshinLook(vec3 c, vec3 n, float relightScale) {
+ #include "materials_v2.glsl"
+ #include "lava_v2.glsl"
+ #include "water_v2.glsl"
++#include "water_fall.glsl"
++#include "foam_cells.glsl"
+ #include "water_world.glsl"
+ #include "sand_trail.glsl"
+ #include "ground_city.glsl"
+@@ -1069,8 +1071,8 @@ void main() {
+     if (fluid_kind == 1) {
+       color = vec4(lava_maps != 0 ? lavaV2(arena_world, arena_light) : shadeModernLava(arena_world),1.0);
+     } else if (fluid_kind == 3) {
+-      color = vec4(shadeWaterfall(arena_world, surface_normal, T0), 1.0);
+-    } else if (fluid_kind == 4) {
++      color = vec4(bigFall(arena_world, world_uv_normal, T0, interior_look > 0. ? interiorLight(arena_light) : arena_light), 1.0);
++    } else if (fluid_kind == 4 || fluid_kind == 6) {
+       color = waterWorld(arena_world, world_uv_normal, T0, interior_look > 0. ? interiorLight(arena_light) : arena_light);
+     } else if (fluid_kind == 5) {
+       color = wwFroth(arena_world, interior_look > 0. ? interiorLight(arena_light) : arena_light, textureLod(tex_T0, tex_coord.xy, 2.5).a * fragment_color.a);
+diff --git a/game/graphics/opengl_renderer/shaders/water_fall.glsl b/game/graphics/opengl_renderer/shaders/water_fall.glsl
+new file mode 100644
+index 00000000..26c463b1
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/water_fall.glsl
+@@ -0,0 +1,29 @@
++// Eau qui tombe, commune a toutes les cascades et fontaines. Un volume d'eau, pas des traits : lisse et teinte en haut, grandes
++// nappes d'ecume douces qui gagnent en descendant, bouillon blanc au pied.
++// q = temps de chute de l'eau vue ici, moins l'heure : le motif accelere et s'etire tout seul, comme de la vraie eau.
++// au-dela de 7 m, l'air freine l'eau : vitesse constante (12 m/s), sinon le motif s'etire en longs traits
++float fallTime(float drop) { return sqrt(clamp(drop, 0., 7.) * .204 + .05) + max(drop - 7., 0.) * .0839; }
++float fallMass(vec2 a, float foot) {          // a.x : metres en travers, a.y : secondes de chute
++  float w = (fluidNoise(vec2(a.x * .33 + 3., a.y * 1.1)) - .5) * 1.5, x = a.x + w;
++  float big = fluidNoise(vec2(x * .75, a.y * 1.9)), mid = fluidNoise(vec2(x * 1.9 + 7., a.y * 3.9 + w * 1.3)), fine = fluidNoise(vec2(x * 4.6 + 2., a.y * 7.6));
++  return big * .50 + mix(mid, .5, smoothstep(.30, .90, foot)) * .33 + mix(fine, .5, smoothstep(.10, .35, foot)) * .17;
++}
++struct FallWater { vec3 color; float alpha; float white; };
++// tint : couleur propre de l'eau ; light : lumiere du lieu ; behind : decor derriere (deja refracte) ; ground : metres jusqu'au decor
++// derriere la nappe ou jusqu'au bassin (le pied bouillonne) ; force : 0 = filet leger de fontaine, 1 = grosse chute
++FallWater fallShade(float across, float tau, float foot, vec3 tint, vec3 light, vec3 behind, float ground, float force) {
++  FallWater o; vec2 a = vec2(across, tau - fluid_time * .80);
++  float m = fallMass(a, foot), e = max(.10, foot * 1.5), mx = fallMass(a + vec2(e, 0.), foot), my = fallMass(a - vec2(0., .05), foot);
++  float drop = tau > 1.2157 ? 7. + (tau - 1.2157) * 11.9 : tau > .22 ? (tau * tau - .05) / .204 : 0., age = smoothstep(.0, mix(5.5, 3.2, force), drop), base = 1. - smoothstep(.05, .90, ground);
++  float line = mix(.74, .40, pow(age, .62)) - .22 * base - .05 * force, soft = mix(.10, .035, force) + min(foot, .4) * .25;
++  float white = smoothstep(line - soft, line + soft, m), veil = smoothstep(line - .20, line + .02, m);
++  float relief = clamp((m - mx) / e * .55 + (m - my) * 2.4, -.5, .5), lum = max(dot(light, vec3(.2126, .7152, .0722)), .02);
++  vec3 lit = light * mix(1., .95 / max(lum, .35), .35), hue = tint / max(max(tint.r, max(tint.g, tint.b)), .02);
++  vec3 body = mix(behind * mix(vec3(1.), hue, .45), tint * lit * 1.5, mix(.22, .62, force));
++  vec3 pale = mix(tint * 1.8, vec3(.62, .82, .90), .55) * lit * .80;                           // eau battue, encore bleutee
++  float thread = mix(fluidNoise(vec2(a.x * 11., a.y * 4.6)) * .6 + fluidNoise(vec2(a.x * 23. + 5., a.y * 7.9)) * .4, .5, smoothstep(.03, .14, foot));   // filets fins dans l'ecume
++  vec3 snow = mix(vec3(.50, .70, .82), vec3(.97, 1., 1.), clamp(.42 + relief + (m - line) * 1.3 + (thread - .5) * 1.5 + base * .25, 0., 1.)) * clamp(lit * 1.06, 0., 1.05);
++  o.color = mix(mix(body, pale, veil * .62), snow, white);
++  o.white = white; o.alpha = mix(mix(.34, .86, force) + veil * .12, 1., white);
++  return o;
++}
+diff --git a/game/graphics/opengl_renderer/shaders/water_world.glsl b/game/graphics/opengl_renderer/shaders/water_world.glsl
+index 742bd5df..4a6e80a6 100644
+--- a/game/graphics/opengl_renderer/shaders/water_world.glsl
++++ b/game/graphics/opengl_renderer/shaders/water_world.glsl
+@@ -38,17 +38,15 @@ vec3 wwPool(vec3 P, vec3 tint, float dense, vec3 light) {
+   float froth = clamp(rim * .30 + wake * smoothstep(.25, .65, fluidNoise(p * 19. + t * vec2(1.9, .7))), 0., .7);
+   return mix(result, mix(vec3(.90, .93, .91), hue, .25) * clamp(lum * 1.5, .12, .95), froth);
+ }
+-vec4 wwFall(vec3 P, vec3 n, vec3 tint, float cover, float dense, vec3 light) {
+-  // chutes plus petites que celle du desert : filets deux fois plus fins.
+-  float k = 1.9, foot = max(length(dFdx(P)), length(dFdy(P))) * k, run = P.y * 1.25;
++vec4 wwFall(vec3 P, vec3 n, float drop, vec3 tint, float cover, float force, vec3 light) {
++  vec2 size = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / size; float foot = max(length(dFdx(P)), length(dFdy(P)));
+   vec2 w = pow(abs(n.xz) + 1e-3, vec2(4.)); w /= w.x + w.y;
+-  vec3 r = fallRelief(P.z * k, run, foot) * w.x + fallRelief(P.x * k + 37., run, foot) * w.y;
+-  float lum = dot(light, vec3(.2126, .7152, .0722)), air = smoothstep(mix(.42, .30, dense), mix(.70, .60, dense), r.x);
+-  vec3 hue = tint / max(max(tint.r, max(tint.g, tint.b)), .02), deep = mix(tint * 1.15, tint * hue, .4);
+-  vec3 foam = mix(vec3(.86, .92, .93), hue, .22) * mix(.80, 1.02, smoothstep(.40, .64, r.x));
+-  float shade = clamp(1. + r.y * .5 - r.z * .5, .72, 1.18);
+-  vec3 col = mix(deep * light * 1.25, foam * clamp(lum * 1.55, .10, 1.) * mix(vec3(1.), light / max(lum, .02), .45), air) * mix(.86, 1.06, smoothstep(.75, 1.15, shade));
+-  return vec4(col, cover * mix(mix(.12, .85, dense), .95, air));   // fontaine : voile entre les filets ; egout : nappe pleine
++  // un seul axe en travers par nappe : pas de melange de deux dessins (« cheveux croises »)
++  float across = w.x > w.y ? P.z : P.x + 37.;
++  vec2 bend = vec2(fluidNoise(vec2(across * 2.1, fallTime(drop) * 5. - fluid_time * 4.)) - .5, 0.) * 14. / size;
++  float z = texture(tex_T26, screen).r, ground = z > 0. ? length(fluidUnproject(screen, z) - P) : 9.;
++  FallWater f = fallShade(across, fallTime(drop), foot, tint, light, texture(tex_T25, clamp(screen + bend, .001, .999)).rgb, ground, force);
++  return vec4(f.color, cover * f.alpha);
+ }
+ // ruban d'ecume pose sur l'eau (rives, courants, pied des chutes) : la texture d'origine dit OU et bouge ; la dentelle est calculee
+ vec4 wwFroth(vec3 P, vec3 light, float native_alpha) {
+@@ -62,17 +60,36 @@ vec4 wwFroth(vec3 P, vec3 light, float native_alpha) {
+   return vec4(mix(vec3(.90, .94, .93), hue, .30) * clamp(lum * 1.45, .10, .95), native_alpha * zone * lace * .85);
+ }
+ vec4 waterWorld(vec3 P, vec3 n, vec4 texel, vec3 light) {
+-  vec4 mean = textureLod(tex_T0, tex_coord.xy, 12.); vec3 tint = clamp(mean.rgb, vec3(.01), vec3(1.)); float va = fragment_color.a * 2., raw = clamp(mean.a * va, 0., 1.);
++  vec4 mean = textureLod(tex_T0, tex_coord.xy, 12.); vec3 tint = clamp(mean.rgb, vec3(.01), vec3(1.)); tint *= min(1., (interior_look > 0. ? .42 : .20) / max(dot(tint, vec3(.2126, .7152, .0722)), .01));   // dehors, une eau n'est jamais laiteuse
++  float va = fragment_color.a * 2., raw = clamp(mean.a * va, 0., 1.);
+   float flatness = smoothstep(.72, .90, abs(n.y)), pa = smoothstep(.0, .14, va); vec4 pool = vec4(0.), fall = vec4(0.);
+   light = clamp(light, vec3(.03), vec3(1.4));
+-  if (flatness > 0.) pool = vec4(wwPool(P, tint, mix(raw, .70, .65), light), pa);
++  if (flatness > 0.) pool = vec4(wwPool(P, tint, interior_look > 0. ? mix(raw, .70, .65) : min(raw, .55), light), pa);
+   if (flatness < 1.) {
+     // le contour de la nappe vient de la texture (bords effiloches des fontaines) lue floue, et du sommet (fondus du jeu)
+     float edge = textureLod(tex_T0, tex_coord.xy, 2.5).a / max(mean.a, .04), side = fluid_edge != 0 ? min(tex_coord.x, 1. - tex_coord.x) : .5;
+     float tear = fluidNoise(vec2((P.x + P.z) * 3.1, (P.y + fluid_time * 7.) * .35));
+     float cover = smoothstep(.08, .55, edge) * smoothstep(0., .14, side - (tear - .3) * .10) * smoothstep(.0, .30, va);
+-    fall = wwFall(P, n, tint, cover, smoothstep(.22, .50, raw), light);
++    cover *= smoothstep(.82, .90, abs(normalize(cross(dFdx(P), dFdy(P))).y));      // parois raides : l'eau est modelee par WorldFalls, plus de ruban plat
++    fall = wwFall(P, n, max(length(palace_smooth_normal) - 1., 0.), tint, cover, fluid_kind == 6 ? 0. : smoothstep(.22, .50, raw), light);
+   }
+   float a = mix(fall.a, pool.a, flatness);
+   return vec4(mix(fall.rgb * fall.a, pool.rgb * pool.a, flatness) / max(a, .001), a);
+ }
++
++// Grandes cascades (desert, temple) : meme eau qui tombe, en plus large ; la texture d'origine dit seulement OU il y a de l'eau.
++vec3 bigFall(vec3 P, vec3 n, vec4 legacy, vec3 light) {
++  vec2 size = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / size, w = pow(abs(n.xz) + 1e-3, vec2(4.)); w /= w.x + w.y;
++  float across = w.x > w.y ? P.z : P.x + 37., drop = max(length(palace_smooth_normal) - 1., 0.), foot = max(length(dFdx(P)), length(dFdy(P)));
++  float steep = 1. - smoothstep(.70, .92, abs(n.y)), side = fluid_edge != 0 ? min(tex_coord.x, 1. - tex_coord.x) : .5, tau = fallTime(drop);
++  float tear = fluidNoise(vec2(across * 1.1, tau * 2.4 - fluid_time * 2.)) * .6 + fluidNoise(vec2(across * 3.7 + 9., tau * 5. - fluid_time * 4.)) * .4, body = smoothstep(.0, .09, side - .012 - (tear - .22) * .16 * steep);
++  float z = texture(tex_T26, screen).r, ground = z > 0. ? length(fluidUnproject(screen, z) - P) : 9.; vec2 bend = vec2(fluidNoise(vec2(across * 1.3, tau * 5. - fluid_time * 4.)) - .5, 0.) * 16. / size;
++  vec3 behind = texture(tex_T25, clamp(screen + bend, .001, .999)).rgb, clear = texture(tex_T25, screen).rgb;
++  FallWater f = fallShade(across * .55, tau, foot * .55, vec3(.09, .33, .40), clamp(light, vec3(.05), vec3(1.3)), behind, ground, 1.);
++  float cover = smoothstep(.01, .10, legacy.a) * body;
++  cover *= smoothstep(.82, .90, abs(normalize(cross(dFdx(P), dFdy(P))).y));      // parois raides : WorldFalls
++  // replats des rebords : eau peu profonde qui file, couverte de bulles qui derivent
++  float f1 = fract(fluid_time * .45), f2 = fract(f1 + .5), l = mix(lace(P.xz * 1.1 - f1 * vec2(.9, .7)), lace(P.xz * 1.1 - f2 * vec2(.9, .7) + 5.3), abs(f1 * 2. - 1.)); l = mix(l, .42, smoothstep(.08, .35, foot));
++  vec3 lit = clamp(light, vec3(.05), vec3(1.1)), shallow = mix(mix(behind * vec3(.55, .80, .86), vec3(.09, .33, .40) * lit, .45), vec3(.92, .98, 1.) * lit, smoothstep(.14, .50, l) * .85);
++  return mix(clear, shallow, cover);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/world_fall.frag b/game/graphics/opengl_renderer/shaders/world_fall.frag
+new file mode 100644
+index 00000000..df217464
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/world_fall.frag
+@@ -0,0 +1,28 @@
++#version 410 core
++out vec4 color;
++in vec3 world; in vec2 uv; in float fade; flat in vec4 foot_at; flat in float power, pool;
++uniform sampler2D tex_T25, tex_T26; uniform vec4 cam_trans; uniform float fluid_time; uniform int kind;
++uniform vec3 weather_sky, weather_sun_color; uniform float weather_day, weather_cloud, weather_outdoor;
++float fluidHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
++float fluidNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(fluidHash(i), fluidHash(i+vec2(1,0)), f.x), mix(fluidHash(i+vec2(0,1)), fluidHash(i+vec2(1,1)), f.x), f.y); }
++#include "foam_cells.glsl"
++void main() {
++  vec3 eye = cam_trans.xyz / 4096.; float dist = length(eye - world), near = smoothstep(.5, 2.2, dist) * (1. - smoothstep(50., 60. + foot_at.w * 4., dist));
++  vec3 open = mix(vec3(dot(weather_sky, vec3(.33))), weather_sky, mix(.45, 1., weather_day)) * .85 + weather_sun_color * .42 * weather_day * (1. - .6 * weather_cloud) + mix(vec3(.28, .335, .42), vec3(.055, .070, .10), weather_day);
++  vec3 light = clamp(mix(vec3(.46, .52, .53), open, weather_outdoor), 0., 1.);     // sous terre : la lumiere des lampes, pas celle du ciel
++  float z = texelFetch(tex_T26, ivec2(gl_FragCoord.xy), 0).r;
++  if (kind == 2) { float a = (1. - smoothstep(.05, 1., dot(uv, uv))) * fade * near * .8; if (a < .01) discard; color = vec4(light * vec3(.93, .98, 1.), a); return; }
++  if (kind == 1) {
++    // brume : une boule tres douce, a peine modelee, sans grain ; elle s'efface avant de toucher la roche
++    float n = fluidNoise(uv * .9 + foot_at.xz * .37 + vec2(0., -fluid_time * .16)), soft = smoothstep(0., 1., (gl_FragCoord.z - z) / max(z, 1e-7) * dist / (1.2 + power * 1.5));
++    float body = exp(-dot(uv, uv) * mix(4.6, 2.6, n)) - .055, a = clamp(body, 0., 1.) * fade * near * soft * mix(.24, .36, power); if (a < .003) discard; color = vec4(light * .97, a); return;
++  }
++  // ecume : bouillon au point d'impact, puis plaques de bulles qui s'eloignent et se dechirent
++  float r = length(uv), f1 = fract(fluid_time * .30), f2 = fract(f1 + .5), w = abs(f1 * 2. - 1.); vec2 q = world.xz * .95, d = uv / max(r, .05); float footprint = max(length(dFdx(world)), length(dFdy(world)));
++  float l = mix(lace(q - d * f1 * 1.3), lace(q - d * f2 * 1.3 + 5.3), w), churn = fluidNoise(world.xz * 2.1 + fluid_time * vec2(1.7, -1.3)) * .6 + fluidNoise(world.xz * 5.3 - fluid_time * vec2(1.9, 2.3)) * .4, spread = 1. - smoothstep(.05, 1., r);
++  l = mix(l, .42, smoothstep(.08, .35, footprint)); churn = mix(churn, .5, smoothstep(.10, .40, footprint));
++  float foam = clamp(smoothstep(.55, .0, r) * smoothstep(.20, .60, churn) * .95 + smoothstep(.14, .52, l * spread * 1.35 + (churn - .5) * .22 * spread) * .72, 0., 1.);
++  // l'ecume n'existe que posee sur l'eau : elle ne deborde pas dans le vide au bord d'une vasque
++  float under = (gl_FragCoord.z - z) / max(z, 1e-7) * dist * abs(normalize(eye - world).y); foam *= 1. - smoothstep(.10, .30, under);
++  float a = foam * near * mix(.55, .92, power); if (a < .004) discard; color = vec4(light * mix(vec3(.74, .87, .92), vec3(1.), smoothstep(.25, .8, churn + foam * .3)), a);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/world_fall.vert b/game/graphics/opengl_renderer/shaders/world_fall.vert
+new file mode 100644
+index 00000000..255cd902
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/world_fall.vert
+@@ -0,0 +1,24 @@
++#version 410 core
++layout(location=0) in vec3 corner_in;      // coin, numero
++layout(location=1) in vec4 foot_in;        // point d'impact, hauteur de chute
++layout(location=2) in vec4 look_in;        // sens de la nappe, graine, bassin trouve
++uniform mat4 pc_camera; uniform vec4 cam_trans; uniform float fluid_time; uniform int kind;
++out vec3 world; out vec2 uv; out float fade; flat out vec4 foot_at; flat out float power, pool;
++float hash(float n) { return fract(sin(n * 127.1 + 3.7) * 43758.5453); }
++vec4 project(vec3 p) { vec4 r = -pc_camera * vec4(p * 4096. - cam_trans.xyz, 1.); r.y *= (512. / 416.) * .5; return r; }
++void main() {
++  uv = corner_in.xy; foot_at = foot_in; pool = look_in.w; float id = corner_in.z + look_in.z * 7.3, size = .55 + .42 * pow(foot_in.w, .55); power = clamp(foot_in.w / 14., .25, 1.);
++  vec3 eye = cam_trans.xyz / 4096.; vec3 side = vec3(-look_in.y, 0., look_in.x), front = vec3(look_in.x, 0., look_in.y); if (dot(front, eye - foot_in.xyz) < 0.) front = -front;
++  if (kind == 0) {       // ecume posee sur l'eau
++    fade = pool; world = foot_in.xyz + vec3(uv.x, .045, uv.y) * vec3(1.2 + size * 1.25, 1., 1.2 + size * 1.25); gl_Position = pool > .5 ? project(world) : vec4(2., 2., 2., 1.); return;
++  }
++  float life = kind == 1 ? 2.4 + 2.2 * hash(id) : (.45 + .35 * hash(id)) * (.8 + .5 * power), clock = fluid_time / life + hash(id + 5.), age = fract(clock), s = id * 1.7 + floor(clock) * 13.1, t = age * life; vec3 c; float radius;
++  if (kind == 1) {       // brume : nait au pied, monte et s'etale
++    c = foot_in.xyz + side * (hash(s) - .5) * 1.8 + front * (.1 + (.35 + .5 * hash(s + 1.)) * size * age); c.y += size * (.15 + .85 * age * (.6 + .7 * hash(s + 2.))); radius = size * (.70 + 1.0 * age) * (.75 + .5 * hash(s + 3.));
++    fade = smoothstep(0., .22, age) * (1. - smoothstep(.40, 1., age));
++  } else {               // gouttes projetees
++    float up = (1.6 + 2.6 * hash(s + 2.)) * (.7 + .8 * power); c = foot_in.xyz + side * (hash(s) - .5) * 1.5 + (front * (hash(s + 1.) * 1.5 - .15) + side * (hash(s + 4.) - .5) * 1.4) * (1. + power) * t; c.y += up * t - 4.9 * t * t;
++    radius = (.016 + .026 * hash(s + 3.)) * (1. + .6 * power); fade = c.y < foot_in.y - .05 ? 0. : 1. - smoothstep(.7, 1., age);
++  }
++  vec3 f = normalize(c - eye), right = normalize(cross(f, vec3(0., 1., 0.))), up = cross(right, f); world = c + (right * uv.x + up * uv.y * (kind == 2 ? 2. : 1.)) * radius; gl_Position = project(world);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/world_run.frag b/game/graphics/opengl_renderer/shaders/world_run.frag
+new file mode 100644
+index 00000000..9fdaf7cb
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/world_run.frag
+@@ -0,0 +1,36 @@
++#version 410 core
++out vec4 color;
++in vec3 world, normal, sideways; in float side, across, drop, start; flat in float seed, total; flat in vec3 native_light;
++uniform sampler2D tex_T25, tex_T26; uniform vec4 cam_trans; uniform float fluid_time; uniform vec3 tint;
++uniform vec3 weather_sky, weather_sun_color, weather_sun_dir; uniform float weather_day, weather_cloud, weather_outdoor;
++float fluidHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
++float fluidNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(fluidHash(i), fluidHash(i+vec2(1,0)), f.x), mix(fluidHash(i+vec2(0,1)), fluidHash(i+vec2(1,1)), f.x), f.y); }
++#include "water_fall.glsl"
++// paquets d'eau qui tombent : larges masses, gerbes en forme de cometes, dechirures fines. p en metres (travers, chute), jamais des cheveux
++float plume(vec2 p, float foot) {
++  float w = (fluidNoise(p * vec2(.45, .13)) - .5) * 1.7, big = fluidNoise(vec2(p.x * .8 + w, p.y * .17)), x = p.x + w * .55;
++  float mid = fluidNoise(vec2(x * 2.1 + 7., p.y * .46 + big * 1.6)), fine = fluidNoise(vec2(x * 5.1 + mid * 1.2, p.y * 1.25 + mid * 2.)), dust = fluidNoise(vec2(x * 11.3 + fine, p.y * 3.1));
++  return big * .40 + mid * .32 + mix(fine, .5, smoothstep(.06, .25, foot)) * .19 + mix(dust, .5, smoothstep(.03, .12, foot)) * .09;
++}
++void main() {
++  vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - world); float dist = length(eye - world), foot = max(length(dFdx(world)), length(dFdy(world))), big = smoothstep(3., 14., total);
++  vec3 open = mix(vec3(dot(weather_sky, vec3(.33))), weather_sky, mix(.45, 1., weather_day)) * .85 + weather_sun_color * .42 * weather_day * (1. - .6 * weather_cloud) + mix(vec3(.28, .335, .42), vec3(.055, .070, .10), weather_day); float y = dot(native_light, vec3(.2126, .7152, .0722));
++  vec3 inside = mix(vec3(y) * vec3(.88, 1.02, 1.08), native_light, .45) * 1.25 + vec3(.05, .06, .065), light = clamp(mix(inside, open * mix(.55, 1., smoothstep(.10, .60, y)), weather_outdoor), .02, 1.1);
++  vec2 p = vec2(across * mix(1.6, 1., big) + seed * 3.7, (fallTime(drop) - fluid_time * .80) * mix(9., 12., big));
++  float m = plume(p, foot), e = max(.09, foot), mx = plume(p + vec2(e, 0.), foot), my = plume(p + vec2(0., .35), foot);
++  vec2 px = vec2(textureSize(tex_T25, 0)), screen = gl_FragCoord.xy / px;
++  float z = texelFetch(tex_T26, ivec2(gl_FragCoord.xy), 0).r, gap = z > 0. ? max((gl_FragCoord.z - z) / max(z, 1e-7) * dist, 0.) : 9.;
++  vec3 behind = texture(tex_T25, clamp(screen + vec2(m - mx, m - my) * 60. / px * clamp(8. / dist, .2, 1.), .001, .999)).rgb;
++  // l'eau blanchit en tombant ; les masses gardent du relief (cote soleil clair, cote oppose bleute)
++  float age = smoothstep(0., mix(4.5, 3., big), drop), line = mix(.68, .44, age), white = smoothstep(line - .13, line + .13, m), veil = smoothstep(line - .30, line, m);
++  vec3 L = normalize(weather_sun_dir), N = normalize(normal + sideways * (m - mx) / e * .9 + vec3(0., (my - m) * 1.6, 0.)); float turn = clamp(dot(N, normalize(L + V)) * .5 + .5, 0., 1.), shade = clamp(turn * 1.15 - .15 + (m - .5) * 1.1, 0., 1.);
++  vec3 water = mix(behind * mix(vec3(1.), tint * 2.2, .45), tint * light * 1.45, mix(.35, .60, big)), pale = mix(tint * 1.9, vec3(.60, .80, .88), .55) * light * .85, snow = mix(vec3(.47, .67, .80), vec3(1.), smoothstep(.20, .85, shade)) * min(light * 1.20, vec3(1.08));
++  vec3 c = mix(mix(water, pale, veil * .7), snow, white);
++  c += (weather_sky * weather_outdoor + light * (1. - weather_outdoor) * .6) * pow(1. - abs(dot(normalize(normal), V)), 3.) * .25 * (1. - white) + weather_sun_color * weather_outdoor * weather_day * (1. - weather_cloud) * pow(max(dot(N, normalize(V + L)), 0.), 60.) * .30 * (1. - white * .6);
++  // bords et naissance : l'eau s'ouvre en meches qui tombent, jamais une ligne droite ni un sommet carre
++  float r = abs(side), body = 1. - r, tear = (m - .5) * 2.1 + (fluidNoise(vec2(p.x * 1.3 + 31., p.y * .24)) - .5) * .7, wide = mix(.22, .42, age);
++  float cover = smoothstep(wide - .20, wide + .20, body + tear * .55) * smoothstep(0., .16, body);
++  cover *= smoothstep(.0, 1., (start + .15) / 1.1 + tear * .5 - .1) * smoothstep(0., .30, gap) * smoothstep(-.42, .25, total - start);
++  float alpha = mix(mix(.45, .74, big) + veil * .16, .97, white) * cover * smoothstep(.4, 1.6, dist); if (alpha < .004) discard;
++  color = vec4(c, alpha);
++}
+diff --git a/game/graphics/opengl_renderer/shaders/world_run.vert b/game/graphics/opengl_renderer/shaders/world_run.vert
+new file mode 100644
+index 00000000..17969fab
+--- /dev/null
++++ b/game/graphics/opengl_renderer/shaders/world_run.vert
+@@ -0,0 +1,12 @@
++#version 410 core
++layout(location=0) in vec3 position_in; layout(location=1) in vec3 along_in; layout(location=2) in vec4 shape_in; layout(location=3) in vec3 id_in;
++uniform mat4 pc_camera; uniform vec4 cam_trans; uniform float fluid_time; uniform sampler1D run_light;
++out vec3 world, normal, sideways; out float side, across, drop, start; flat out float seed, total; flat out vec3 native_light;
++vec4 project(vec3 p) { vec4 r = -pc_camera * vec4(p * 4096. - cam_trans.xyz, 1.); r.y *= (512. / 416.) * .5; return r; }
++void main() {
++  vec3 eye = cam_trans.xyz / 4096., V = normalize(eye - position_in), s = cross(along_in, V); float l = length(s); s = l > .05 ? s / l : normalize(cross(along_in, vec3(.3, 1., .2)));
++  side = shape_in.x; drop = shape_in.z; total = shape_in.w; seed = id_in.x; start = id_in.z; native_light = texelFetch(run_light, int(id_in.y + .5), 0).rgb;
++  float t = fluid_time, k = smoothstep(0., 3., drop), half_ = shape_in.y * mix(1.15, 1.45, smoothstep(2., 20., drop)), wave = sin(drop * 1.3 - t * 5.1 + seed) * .06 + sin(drop * 3.1 - t * 9.3 + seed * 2.) * .03;
++  // la nappe du decor est plaquee sur la roche : l'eau s'en ecarte, vers la camera
++  world = position_in + s * (side * half_ + wave * k) + V * min(.55, .25 + .03 * drop); across = side * half_; sideways = s; normal = normalize(V + s * side * .8); gl_Position = project(world);
++}
+diff --git a/game/graphics/opengl_renderer/sprite/Sprite3.cpp b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+index fe4804b1..71b0998e 100644
+--- a/game/graphics/opengl_renderer/sprite/Sprite3.cpp
++++ b/game/graphics/opengl_renderer/sprite/Sprite3.cpp
+@@ -1,3 +1,5 @@
++#include "game/graphics/opengl_renderer/CityFountains.h"
++#include "game/graphics/opengl_renderer/WorldFalls.h"
+ #include "game/graphics/opengl_renderer/FireField.h"
+ #include <set>
+ #include "Sprite3.h"
+@@ -686,6 +688,28 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
+         }
+       }
+     }
++    // Fontaines de Haven : les anciennes gouttes et voiles du jeu laissent la place a CityFountains.
++    if (render_state->version == GameVersion::Jak3 && render_state->has_pc_data && !bucket->ids.empty()) {
++      const auto sprite_texture = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
++      auto hidden_at = [&](u32 i) {
++        const u32 id = bucket->ids[i];
++        if (id >= m_vertices_3d.size()) return false;
++        const auto& v = m_vertices_3d[id].xyz_sx;
++        return CityFountains::replaces(sprite_texture, v.x() / 4096.f, v.y() / 4096.f, v.z() / 4096.f) || WorldFalls::replaces(sprite_texture, v.x() / 4096.f, v.y() / 4096.f, v.z() / 4096.f);
++      };
++      bool any = false;
++      for (u32 i = 0; i < bucket->ids.size() && !any; i += 5) any = hidden_at(i);
++      if (any) {
++        m_coastal_native_runs.clear();
++        for (u32 i = 0; i < bucket->ids.size(); i += 5) {
++          if (hidden_at(i)) continue;
++          const u32 count = std::min<u32>(5, u32(bucket->ids.size()) - i);
++          if (!m_coastal_native_runs.empty() && m_coastal_native_runs.back().start + m_coastal_native_runs.back().count == i) m_coastal_native_runs.back().count += count;
++          else m_coastal_native_runs.push_back({i, count});
++        }
++        if (m_coastal_native_runs.empty()) continue;
++      }
++    }
+     // Feu du remaster : les flammes natives (flame01) ne sont plus dessinees ; leurs positions sont confiees a
+     // ModernFire, qui dessine le nouveau feu a leur place (dans tous les lieux).
+     if (render_state->version == GameVersion::Jak3 && render_state->has_pc_data && FireField::enabled &&
+diff --git a/game/kernel/jak3/kmachine.cpp b/game/kernel/jak3/kmachine.cpp
+index 6babaea7..0b61f04a 100644
+--- a/game/kernel/jak3/kmachine.cpp
++++ b/game/kernel/jak3/kmachine.cpp
+@@ -53,6 +53,7 @@ static u64 prototype_grass_contact(u32 packet, u32 region) {
+ 
+ static u64 prototype_sand_step(u32 packet, u32 on_sand) {
+   SandTrail::push(Ptr<float>(packet).c(), static_cast<int>(on_sand));
++  { const float* q = Ptr<float>(packet).c(); const float foot[4] = {q[8], q[11], q[10], 0.f}; GrassContacts::push(foot, 3); }
+   return 0;
+ }
+ 
+diff --git a/tools/palace_mesh_bridge.cpp b/tools/palace_mesh_bridge.cpp
+index a74d7e24..18b5466b 100644
+--- a/tools/palace_mesh_bridge.cpp
++++ b/tools/palace_mesh_bridge.cpp
+@@ -1310,7 +1310,12 @@ int main(int argc,char** argv) {
+               {"proto",draw.proto_idx},{"instance",instances.at(a)},{"material",texture.debug_name},{"page",texture.debug_tpage_name},{"vertices",json::array()}};
+             for(u32 id:{a,b,c}) {const auto& v=tree.unpacked.vertices.at(id);
+               face["vertices"].push_back({{"index",id},{"p",{v.x/4096.f,v.y/4096.f,v.z/4096.f}},
+-                {"uv",{v.s,v.t}},{"color",v.color_index},{"rgba",{v.rgba_base[0],v.rgba_base[1],v.rgba_base[2]}}});}
++                {"uv",{v.s,v.t}},{"color",v.color_index},{"rgba",{v.rgba_base[0],v.rgba_base[1],v.rgba_base[2]}}});
++              if(selected && selection.manifest.value("with_palettes",false) && v.color_index<tree.time_of_day_colors.color_count) {
++                json pal=json::array();
++                for(int pi=0;pi<8;pi++)for(int k=0;k<3;k++)pal.push_back(tree.time_of_day_colors.read(v.color_index,pi,k));
++                face["vertices"].back()["pal"]=pal;
++              }}
+             output["faces"].push_back(face);
+           }
+         }
+-- 
+2.54.0.windows.1
+

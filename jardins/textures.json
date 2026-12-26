@@ -1,0 +1,17 @@
+{
+ "textures": [
+  {
+   "name": "ctyslumc-grass",
+   "page": "remaster-jardins",
+   "width": 1024,
+   "height": 1024,
+   "rgba_file": "C:\\Users\\Gjelal\\Documents\\OpenGoal\\prototypes\\spargus-arena-v0.1\\jardins\\gazon-sol.rgba"
+  },
+  {
+   "name": "ctyslumc-flowerbed-flowers-a",
+   "width": 64,
+   "height": 64,
+   "rgba_file": "C:\\Users\\Gjelal\\Documents\\OpenGoal\\prototypes\\spargus-arena-v0.1\\jardins\\vide.rgba"
+  }
+ ]
+}
